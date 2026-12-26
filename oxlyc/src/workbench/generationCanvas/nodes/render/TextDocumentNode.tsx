@@ -34,7 +34,7 @@ import { FOCUS_GENERATION_NODE_EVENT } from '../nodeSizing'
 import { toast } from '../../../../ui/toast'
 import { confirmDialog } from '../../../../design'
 import { useGenerationModelOptions } from '../../adapters/modelOptionsAdapter'
-import { buildBatchModelAspectPatch } from '../buildBatchModelAspectPatch'
+import { buildBatchModelAspectPatch, markdownBatchAspectSettings } from '../buildBatchModelAspectPatch'
 import { markdownResolutionPatch, markdownResolutionTiers } from '../markdownVideoSettings'
 import { resolveRenderedControls } from '../nodeModelArchetype'
 import { captureMarkdownSource, prepareMarkdownVideoAssets } from '../../../project/prepareMarkdownVideoAssets'
@@ -175,8 +175,6 @@ function TextDocumentNodeImpl({ node }: Props): JSX.Element {
       : '重新读取关联 MD 文件并同步未修改的节点；手动修改发生冲突时询问'
   const isLinkedMarkdown = Array.isArray(node.meta?.markdownPromptOptions) || /\.md$/i.test(node.title || '')
   const batchNodeKind = node.meta?.markdownBatchNodeKind === 'image' ? 'image' : 'video'
-  const batchAspectRatio =
-    typeof node.meta?.markdownBatchAspectRatio === 'string' ? node.meta.markdownBatchAspectRatio : '16:9'
   const batchModelOptions = batchNodeKind === 'image' ? imageModelOptions : videoModelOptions
   const batchModelMetaKey = batchNodeKind === 'image' ? 'markdownBatchImageModel' : 'markdownBatchVideoModel'
   const batchModelVendorMetaKey =
@@ -192,6 +190,10 @@ function TextDocumentNodeImpl({ node }: Props): JSX.Element {
     ) || batchModelOptions[0]
   const batchModelValue = batchModelOption?.value || ''
   const batchModelVendor = batchModelOption?.vendor || ''
+  const { options: aspectOptions, value: batchAspectRatio, supported: supportedRatios } = React.useMemo(
+    () => markdownBatchAspectSettings(batchNodeKind, isLinkedMarkdown ? batchModelOption : undefined, node.meta?.markdownBatchAspectRatio),
+    [batchNodeKind, isLinkedMarkdown, batchModelOption, node.meta?.markdownBatchAspectRatio],
+  )
   const batchModelSelectValue = batchModelOption ? `${batchModelVendor}\u001f${batchModelValue}` : ''
   const resolutionOptions = React.useMemo(() => {
     if (!isLinkedMarkdown || batchNodeKind !== 'video' || !batchModelOption) return []
@@ -594,12 +596,9 @@ function TextDocumentNodeImpl({ node }: Props): JSX.Element {
                     })
                   }
                 >
-                  <option value="16:9">16:9</option>
-                  <option value="9:16">9:16</option>
-                  <option value="21:9">21:9</option>
-                  <option value="1:1">1:1</option>
-                  <option value="4:3">4:3</option>
-                  <option value="3:4">3:4</option>
+                  {aspectOptions.map(ratio => (
+                    <option key={ratio} value={ratio} disabled={supportedRatios && !supportedRatios.includes(ratio)}>{ratio}</option>
+                  ))}
                 </select>
               </label>
               {batchNodeKind === 'video' && (

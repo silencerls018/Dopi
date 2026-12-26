@@ -36,18 +36,6 @@ function recentRevision(history: readonly WorkbenchAiMessage[], canvasId: string
   return { requests, target }
 }
 
-function targetQuestion(canvasId: string, candidates: readonly GenerationCanvasNode[]): CanvasChatQuestion {
-  const nodes = candidates.slice(0, 5).map((node, i) => ({
-    id: 'node:' + node.id,
-    label: (node.kind === 'video' ? '视频节点 · ' : '画布节点 · ') + (node.title.trim() || '未命名 ' + (i + 1)),
-    value: '请用画布节点「' + node.title + '」的原提示词。',
-  }))
-  return { id: crypto.randomUUID(), directionCanvasId: canvasId, promptTarget: true,
-    prompt: '你想改哪一处的提示词？',
-    options: [{ id: 'library', label: '全剧资产库的资产提示词', value: '请用全剧资产库里对应资产卡的原提示词。' },
-      ...(nodes.length ? nodes : [{ id: 'canvas', label: '画布节点的提示词', value: '请在画布上定位我要改词的节点。' }])] }
-}
-
 export function resolvePromptRevision(text: string, nodes: readonly GenerationCanvasNode[], selected: string[], canvasId: string,
   previous?: CanvasChatQuestion, history: readonly WorkbenchAiMessage[] = [], choice?: CanvasChoiceReply, attachedId?: string) {
   const pending = previous?.promptTarget && previous.directionCanvasId === canvasId ? previous : undefined
@@ -79,17 +67,19 @@ export function resolvePromptRevision(text: string, nodes: readonly GenerationCa
   const candidates = matches.length ? matches : selection.length ? selection : available
   const node = target?.source === 'canvas' ? (target.nodeId ? available.find(n => n.id === target.nodeId)
     : candidates.length === 1 && (matches.length || pointsAtSelection) ? candidates[0] : undefined) : undefined
-  const needsChoice = !target || (target.source === 'canvas' && (target.nodeId && !node || !node && candidates.length > 1 && !answer))
-  // Without a name match or a selection, the first nodes on the board are
-  // unrelated to this request. Offer the source types instead.
-  const question = needsChoice ? targetQuestion(canvasId, matches.length ? matches : selection) : undefined
+  // A mention of prompt editing may be a question about the UI. Pass only
+  // relevant candidates to the assistant, never infer a write or a question.
+  const unresolved = !target || (target.source === 'canvas' && !node)
+  const relevant = matches.length ? matches : selection
   const sourceHint = target?.source === 'library'
-    ? '本轮原词来自全剧资产库。用 oxlyc_asset_prompt_rewrite 的 read_card 读取已核实的目标卡。多张卡都匹配时先等待用户选择。'
+    ? '本轮原词来自全剧资产库。用 oxlyc_asset_prompt_rewrite 的 read_card 读取已核实的目标卡。'
     : target?.source === 'canvas' ? node ? '本轮只读取用户指定的画布节点：' + JSON.stringify({ nodeId: node.id, title: node.title })
-      : '本轮原词来自画布节点。读取画布核对目标；多个节点相符时用 oxlyc_ask_user 列出实际节点供选择。'
+      : '若确需改稿，读取画布核对目标节点。'
     : target?.source === 'chat' ? '本轮使用用户提供的原词。' : ''
-  const reference = [sourceHint, (answer || pending || followup) && prior.requests.length
+  const reference = [sourceHint, unresolved && relevant.length > 0 &&
+    '可能相关的节点，仅供参考：' + JSON.stringify(relevant.slice(0, 6).map(n => ({ id: n.id, title: n.title.slice(0, 100), kind: n.kind }))),
+    (answer || pending || followup) && prior.requests.length
     ? '用户先前对这次改词的要求：\n' + prior.requests.join('\n') : ''].filter(Boolean).join('\n\n')
   return { mode: 'prompt' as const, target: node, targets: node ? [node] : [], source: target?.source,
-    question, competingNodes: !target && matches.length > 0, context: text, reference }
+    unresolved, competingNodes: !target && matches.length > 0, context: text, reference }
 }

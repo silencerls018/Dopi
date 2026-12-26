@@ -23,7 +23,7 @@ import { atCover, canvasRim, type NodeHideout, type PetHideout } from './petHide
 import { petRoute } from './petVisitPath'
 import { dashImpact } from './petDash'
 import { visitValid } from './petVisits'
-import { playTogether, stillBeat, stories, type PetStory } from './petStories'
+import { beatDuration, playTogether, stillBeat, stories, type PetStory, type PetTap } from './petStories'
 
 export type { PetFrame, PetMemory, PetAction } from './petFrames'
 
@@ -239,7 +239,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show: render,
     lastShow = Date.now()
     memory.lastPlay = name
     // Most performances are silent while the user edits the canvas.
-    const silent = spontaneous && lastShow - (memory.lastAside ?? 0) < 70000
+    const silent = spontaneous && (!canSpeak() || lastShow - (memory.lastAside ?? 0) < 70000)
     const game = spot ? peekGame() : undefined
     const beats = motion.matches ? [stillBeat(name)] : stories[name]
     const play = (index: number) => {
@@ -273,8 +273,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show: render,
         }
         reveal()
       } else show(frame)
-      const slow = !game && spontaneous && leisure.active && beat.ms > 200
-      delayed(() => play(index + 1), slow ? beat.ms * random(1.45, 1.95) : beat.ms)
+      delayed(() => play(index + 1), beatDuration(name, beat, !game && spontaneous && leisure.active))
     }
     play(0)
   }
@@ -400,6 +399,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show: render,
     // A quiet milestone can interrupt between rounds, never in mid-bite.
     // Keep the current interest so she can return to it after the prank.
     if (cards.playTrick()) return
+    if (playNearby(friend)) return
     if (leisure.continuing) { performing = true; leisure.play(cards); return }
     if (bed.wantsToPlay()) { performing = true; lastShow = Date.now(); bed.play(true); return }
     if (leisure.between(++step, input.pointer, rimAfter, Math.max(cardDashAfter, bumpAfter), lastRim)) return
@@ -542,7 +542,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show: render,
     menu = true
     post.open(bookmark)
   }
-  function action(name: PetAction) {
+  function action(name: PetAction, tap: PetTap = 'pat') {
     if (paused || input.lift) return
     stop()
     menu = false
@@ -567,7 +567,7 @@ export function startPetLife({ host, layer, garden, actor, memory, show: render,
         perform('comfort')
         return
       }
-      perform(playTogether(name, memory, Date.now()))
+      perform(playTogether(name, memory, Date.now()) === 'gift' ? 'gift' : tap)
     } else if (name === 'home') {
       if (!field.home) { idle(); return }
       post.notice('garden')
@@ -595,6 +595,10 @@ export function startPetLife({ host, layer, garden, actor, memory, show: render,
     get walk() { return walk }, get directedWalk() { return directedWalk },
     get chatting() { return chatting }, get waiting() { return phase === 'waiting' },
     get performing() { return performing }, get lastShow() { return lastShow },
+    joinGame() {
+      if (friend.busy || duet || walk || cards.active || motion.matches || layer.dataset.offered || layer.dataset.wiring) return
+      if (leisure.join()) performing = true
+    },
     beginPress() {
       const keepPlaying = (leisure.active || cards.gripping) && !menu && !workPose
       if (keepPlaying) walk?.pause()

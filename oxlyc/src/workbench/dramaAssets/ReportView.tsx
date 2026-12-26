@@ -1,6 +1,7 @@
 import { isProductionAsset } from '../../../electron/shared/drama/productionRules'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { wardrobeEditPrompt } from '../../../electron/shared/drama/wardrobeEdit'
+import { wardrobeCardInstruction } from '../../../electron/shared/drama/wardrobeEdit'
+import { copyTextToClipboard } from '../../utils/copyTextToClipboard'
 import type { LibraryDocument } from './librarySession'
 import type { DramaAsset, DramaAssetCategory } from './model'
 import { categoryLabels, categoryOrder, getReportImage, getReportRows, type DramaReportRow } from './reportExport'
@@ -25,11 +26,9 @@ function Prompt({ label, value }: { label: string; value: string }) {
   const [status, setStatus] = useState('')
   return <details className="dr-report-prompt" onToggle={() => setStatus('')}>
     <summary>{label}</summary><p>{value}</p>
-    <button type="button" onClick={async () => {
-      try {
-        await navigator.clipboard.writeText(value)
-        setStatus('已复制')
-      } catch { setStatus('请选中上方文字后复制') }
+    <button type="button" onClick={async event => {
+      const copied = await copyTextToClipboard(value, event.currentTarget.ownerDocument)
+      setStatus(copied ? '已复制' : '请选中上方文字后复制')
     }}>复制{label}</button> <small role="status">{status}</small>
   </details>
 }
@@ -67,7 +66,7 @@ export function ReportView({ doc, sceneId, sceneJump, onScene, onFilterScene, on
     setTab('scenes'); setQuery(''); onScene(id)
   }
   function card(a: DramaAsset) {
-    const wardrobe = wardrobeEditPrompt(a)
+    const wardrobe = wardrobeCardInstruction(a)
     const image = getReportImage(doc, a.id)
     const scenes = [...new Set(a.usages.map(u => u.sceneId))]
     return <article tabIndex={-1} data-asset-id={a.id} className="dr-report-card" key={a.id}>

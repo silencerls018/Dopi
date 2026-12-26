@@ -1,6 +1,6 @@
 import { isProductionAsset } from '../../../electron/shared/drama/productionRules'
 import type { DramaAsset, DramaAssetCategory, DramaUsage } from './model'
-import { wardrobeEditPrompt } from '../../../electron/shared/drama/wardrobeEdit'
+import { wardrobeCardInstruction } from '../../../electron/shared/drama/wardrobeEdit'
 import type { LibraryDocument } from './librarySession'
 import { sceneLabel } from './manualSceneChoice'
 
@@ -54,7 +54,7 @@ export function renderDramaReportHtml(doc: LibraryDocument): string {
     : escape(a.canonicalName + (a.propProduction?.decision === 'integrated' ? '（随场景／造型制作）' : '（待确认）'))
   const prompt = (label: string, content: string) => '<details><summary>' + label + '</summary><pre>' + escape(content) + '</pre><button class="copy">复制' + label + '</button></details>'
   function card(a: DramaAsset) {
-    const wardrobe = wardrobeEditPrompt(a)
+    const wardrobe = wardrobeCardInstruction(a)
     const url = getReportImage(doc, a.id)
     const scenes = [...new Set(a.usages.map(u => u.sceneId))]
     const refs = a.dependencies.map(dep => {
@@ -88,5 +88,10 @@ export function renderDramaReportHtml(doc: LibraryDocument): string {
     'html{scroll-padding-top:4em}body{max-width:1160px;margin:auto;padding:1rem;color:#272720;background:#f7f6f0;font:16px/1.6 system-ui,sans-serif}nav{position:sticky;top:0;background:#f7f6f0;padding:.6rem 0;border-bottom:1px solid #aaa}nav a{margin-right:1.2em}a{color:#365744}a:hover{text-decoration:underline}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:.8rem}article,.record{padding:1rem;background:white;border:1px solid #d6d5cb;border-radius:.55rem;overflow-wrap:anywhere}img{display:block;max-width:100%;height:145px;object-fit:contain;margin:auto}h1,h2,h3,p{margin:.4em 0}h1{margin-top:1.2em}summary,button{cursor:pointer}pre{white-space:pre-wrap;font:inherit}.record{margin:.5em 0}article:target,section:target{outline:2px solid #66806e}</style>' +
     '<header><h1>' + escape(doc.library.title) + '</h1><p>' + doc.library.scenes.length + ' 场 · ' + assets.length + ' 项资产 · 已选图 ' + imageCount + '</p></header>' +
     '<nav><a href="#catalog">资产清单</a><a href="#roles">按人查看</a><a href="#scenes">按场查看</a></nav><main>' + todos + '<h1 id="catalog">资产清单</h1>' + body +
-    '</main><script>document.addEventListener("click",async e=>{const b=e.target.closest("button.copy");if(!b)return;const p=b.previousElementSibling;try{await navigator.clipboard.writeText(p.textContent);b.textContent="已复制"}catch{const r=document.createRange();r.selectNodeContents(p);const s=getSelection();s.removeAllRanges();s.addRange(r);b.textContent="已选中，可复制"}})</script></html>'
+    '</main><script>document.addEventListener("click",async e=>{' +
+    'const b=e.target.closest("button.copy");if(!b)return;const p=b.previousElementSibling;' +
+    'try{await navigator.clipboard.writeText(p.textContent);b.textContent="已复制"}catch{' +
+    'const r=document.createRange();r.selectNodeContents(p);const s=getSelection();s.removeAllRanges();s.addRange(r);' +
+    'let copied=false;try{copied=document.execCommand("copy")}catch{}if(copied)s.removeAllRanges();' +
+    'b.textContent=copied?"已复制":"已选中，可复制"}})</script></html>'
 }

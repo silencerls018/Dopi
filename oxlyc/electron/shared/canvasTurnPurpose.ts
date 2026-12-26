@@ -17,6 +17,24 @@ const forbiddenProject = /(?:不要|不许|无需|不用|禁止|别|不必|先�
 
 export const referencesProject = (command: string) => project.test(command)
 
+// Only self-contained conversation. A greeting followed by an action must still be routed by that action.
+const smallTalk = /^(?:(?:你们好|您好|你好|嗨|哈[啰喽罗]|在吗|晚上好|早上好|早安|晚安|谢了|谢谢你?|多谢|你叫什么名字|你叫什么|你是谁|我叫什么|介绍一下你自己|hello|hi|hey|thanks|who are you)(?:呀|啊|呢|啦|吗|哦|～|~)*|(?:我叫|叫我|以后叫我|记住我的名字是|我给你起个名字叫|我刚才给你起的名字是|我叫什么|你还记得我叫)[^，。！？\n]{1,30}|[\d\s.+\-*/÷×()=^]+(?:等于几|等于多少|是多少|怎么算|=))$/iu
+
+const personal = /^(?:请|你|帮我|要|以后|一直|务必|记得|记住|一下|我想让你)*(?:我(?:的名字|的昵称)?叫.{1,30}|我的(?:名字|昵称|代号|暗号|偏好)是.{1,50}|(?:你还|你)?记(?:得|不记得|住)我(?:的名字|的昵称|叫什么|是谁|的暗号).{0,20}|我是[谁哪]|我(?:的名字|的代号|的暗号)(?:是|叫)?什么|(?:my name is|call me|what is my name|do you remember my name)\b.{0,40})$/iu
+
+// Terse adjustments inherit the writing task even when a background node is selected.
+// Explicit actions and source references are checked separately before taking this path.
+export const writingAdjustment = /^(?:请|帮我|能不能|可以|那|就|再|写得|稍微|更)*(?:(?:太|更)?(?:短|长|简洁|精简|简短|详细|具体|自然|口语化?|通俗|生动|正式|温柔|含蓄|押韵|幽默|直白|有趣|清楚|清晰|文艺|丰富|紧凑)(?:一点|一些|点|些|了|点儿)?|(?:换|改)(?:一?个|种|下)(?:风格|语气|说法|版本|结尾|开头)|(?:缩短|精简|扩写|简写|展开|续写|润色|重写|翻译|改写|再写|再来)(?:一下|成.{1,12}|到.{1,10}|一版|一个)?|(?:控制在|不超过|只要|只留|压缩到).{1,8}(?:字|句|行|段)|为什么|然后呢|还有呢|那后来呢|什么意思|(?:make (?:it|that) |a little )?(?:shorter|longer|more formal|simpler)|continue|go on|try again|another version|rewrite it)(?:吧|点|呢|好吗|吗|啊|呀|啦|[!！?？。.])*$/iu
+
+// Describing a camera move in a draft does not by itself reference a video
+// node. The caller must still check for project targets and generation verbs.
+export function adjustsWriting(text: string) {
+  const line = text.trim()
+  if (writingAdjustment.test(line)) return true
+  if (line.length > 300 || /[\r\n]|查看|读取|分析|检查|导出|发布|生成|出图|生图|上传|下载|保存|制作|创建|渲染|剪辑|素材|附件|文件|清空|工具|技能|任务|工作区|模型|进度|\bskill\b/iu.test(line)) return false
+  return /(?:镜头|运镜|画面|光线|构图|视角|色调|节奏|动作|台词|结尾|开头|角色名|第[一二三四五六七八九十\d]+[段句行]).{0,18}(?:慢|快|往|推|拉|移|摇|些|一点|更|太|改|换|删掉|去掉|保留|不变|不要|减少|增加|加强)/u.test(line)
+}
+
 export function turnPurpose(text: string) {
   // A pasted screenplay, a document body and fenced content are data.
   const head = text.trim().slice(0, 2400).split(/\x60{3}|(?:^|\n)\s*(?:第[零一二三四五六七八九十\d]+[集场话]|(?:场景|场次)?\s*\d{1,4}-\d{1,4}\s+)|\n\s*(?:原文|原词|原稿|原提示词)\s*[:：]/u, 1)[0]
@@ -29,7 +47,9 @@ export function turnPurpose(text: string) {
   const creates = projectChange.test(command)
   const renders = media.test(command.replace(/(?:生成|生图|出图|视频|图片)(?:用的?|的)?提示词/gu, '提示词'))
   const usesProject = referencesProject(command)
-  const writing = prose.test(command) || newPrompt.test(command) && !/(?:原|修改|改写|重写|重新写|优化|润色|改一下|调整).{0,16}提示词/u.test(command)
+  const writing = prose.test(command) || !usesProject && (smallTalk.test(command) || personal.test(command) ||
+    /^(?:请|帮我|你|务必)*(?:记住我.{1,72}|(?:我的?)?(?:昵称|代号|暗号|名字)(?:叫|是)什么|我的?.{1,12}叫什么(?:名字)?)$/u.test(command)) ||
+    newPrompt.test(command) && !/(?:原|修改|改写|重写|重新写|优化|润色|改一下|调整).{0,16}提示词/u.test(command)
   const questionIndex = active.findIndex(part => consultation.test(part))
   const explanation = asksHow && !active.slice(questionIndex < 0 ? 1 : questionIndex + 1)
     .some(part => !consultation.test(part) && (projectChange.test(part) || media.test(part)))

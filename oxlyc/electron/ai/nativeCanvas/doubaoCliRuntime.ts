@@ -4,7 +4,7 @@ import { beginCanvasAssistantTurn } from '../../capabilityCore/canvasAssistantSc
 import { isDramaAssetWritingTurn, needsFinalDramaReply } from '../../shared/dramaSkill'
 import type { NativeCanvasResult } from '../../shared/nativeCanvas'
 import type { RpcLaunch } from '../codexAgent/rpcClient'
-import { findDoubaoCli } from '../doubaoCli/service'
+import { discoverDoubaoCli } from '../doubaoCli/service'
 import { buildNativeAccountEnv } from '../nativeAccountNetwork'
 import { AcpRpc, acpAbortable, isAcpObject } from './acpRpc'
 import { doubaoBreakdownOutputContract, doubaoCanvasOutputContract, doubaoCanvasToolReceipt, parseDoubaoCanvasDecision, validateDoubaoCanvasCalls } from './doubaoProtocol'
@@ -14,11 +14,11 @@ import { providerCanvasTools } from './providerCanvasTools'
 import { assetPreviewInstructions } from './assetPreviewTools'
 import { replyWaitNotice } from './replyWaitNotice'
 import type { NativeCanvasTurnInput } from './runtime'
-import { nativeCanvasSessionStore } from './sessionStore'
+import { nativeCanvasSessionStore, resolveAcpSessionId } from './sessionStore'
 import { nativePromptSkills, prepareNativeCanvasSkills } from './skillWorkspace'
 import { nativeCanvasToolsHash } from './toolCatalogCompatibility'
 
-type Dependencies = { locate?: typeof findDoubaoCli; launch?: RpcLaunch; createMcp?: typeof createCanvasMcpClient }
+type Dependencies = { locate?: () => string | null; launch?: RpcLaunch; createMcp?: typeof createCanvasMcpClient }
 
 function cliError(value: unknown): Error {
   const message = value instanceof Error ? value.message : String(value)
@@ -32,9 +32,10 @@ function cliError(value: unknown): Error {
 export async function runDoubaoCliCanvasTurn(input: NativeCanvasTurnInput, deps: Dependencies = {}): Promise<NativeCanvasResult> {
   input.signal.throwIfAborted()
   if (!input.message.trim()) throw new Error('请输入消息')
-  const attachmentError = doubaoChatAttachmentError('doubaocli', input.attachments)
+  const attachmentError = doubaoChatAttachmentError('doubaocli', input.attachments, input.message)
   if (attachmentError) throw new Error(attachmentError)
-  const executable = (deps.locate || findDoubaoCli)()
+  const executable = deps.locate ? deps.locate() : await discoverDoubaoCli()
+  input.signal.throwIfAborted()
   if (!executable) throw new Error('未检测到豆包官方 CLI，请先安装。')
   const identity = { ...input, agent: 'doubaocli' as const }
   const store = nativeCanvasSessionStore(identity)
@@ -110,8 +111,7 @@ export async function runDoubaoCliCanvasTurn(input: NativeCanvasTurnInput, deps:
     const session = await connection.request(saved ? 'session/load' : 'session/new', {
       cwd: store.workspace, mcpServers: [], ...(saved && { sessionId: saved.nativeThreadId }),
     })
-    if (saved && session.sessionId !== undefined && session.sessionId !== saved.nativeThreadId) throw new Error('豆包 CLI 返回了其他会话，原记录已保留。')
-    sessionId = saved?.nativeThreadId || (typeof session.sessionId === 'string' ? session.sessionId : '')
+    sessionId = resolveAcpSessionId(saved, session.sessionId, '豆包 CLI 返回了其他会话，原记录已保留。')
     controller.signal.throwIfAborted()
     if (input.model && isAcpObject(session.models) && typeof session.models.currentModelId === 'string' && input.model !== session.models.currentModelId) {
       throw new Error('豆包 CLI 会话返回的模型与当前选择不一致，请重新选择模型。')

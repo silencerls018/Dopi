@@ -1,0 +1,82 @@
+dialog.dv-dialog {
+  width: min(1080px, 96vw);
+  max-width: 96vw;
+  max-height: 92dvh;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: var(--oxlyc-radius-lg);
+  background: var(--oxlyc-paper);
+  color: var(--oxlyc-ink);
+  padding: 0;
+  font: 14px/1.55 var(--oxlyc-font-sans);
+}
+.dv-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+.dv-dialog::backdrop { background: rgb(0 0 0 / 56%); }
+.dv-dialog * { box-sizing: border-box; min-width: 0; }
+.dv-dialog small { font-size: 13px; color: var(--oxlyc-ink-70); }
+.dv-row { display: flex; gap: 10px; align-items: center; }
+.dv-dialog header, .dv-dialog footer { padding: 15px 20px; flex: none; flex-wrap: wrap; }
+.dv-dialog header { border-bottom: 1px solid var(--oxlyc-line); }
+.dv-dialog footer { border-top: 1px solid var(--oxlyc-line); }
+.dv-title, .dv-dialog footer small { flex: 1 1 135px; overflow-wrap: anywhere; }
+.dv-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.dv-title strong { font-size: 18px; }
+.dv-title small { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; max-width: 44vw; }
+.dv-grid { display: grid; grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr); min-height: 0; }
+.dv-fields, .dv-preview { overflow: auto; padding: 17px 20px; min-height: 0; }
+.dv-preview { display: flex; flex-direction: column; gap: 12px; background: var(--oxlyc-bg); overflow-wrap: anywhere; }
+.dv-preview > :not(.dv-text) { flex: none; }
+.dv-preview-top { flex-wrap: wrap; gap: 6px; }
+.dv-preview-top b { margin-inline-end: auto; }
+.dv-text { flex: 1; min-height: 112px; overflow: auto; font-size: 15px; line-height: 1.8; white-space: pre-wrap; user-select: text; }
+.dv-dialog :is(input, textarea, select), .dv-dialog button:where(:not(.dp-palette button)) {
+  border: 1px solid var(--oxlyc-line);
+  color: inherit;
+  background: var(--oxlyc-paper);
+  min-height: 33px;
+  font: inherit;
+  border-radius: 7px;
+  padding: 5px 9px;
+}
+.dv-dialog :is(input, textarea, select) { background: var(--oxlyc-bg); width: 100%; user-select: text; }
+.dv-dialog button:where(:not(.dp-palette button)) {
+  cursor: pointer;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: center;
+  white-space: nowrap;
+}
+.dv-dialog button:not(:disabled):hover, .dv-dialog button[aria-pressed=true], .dv-dialog button[aria-expanded=true] {
+  color: var(--oxlyc-accent);
+  border-color: var(--oxlyc-accent);
+}
+.dv-dialog :focus-visible { outline: 2px solid var(--oxlyc-accent); outline-offset: 1px; }
+.dv-dialog button:disabled { cursor: default; opacity: .4; }
+.dv-dialog input:read-only { color: var(--oxlyc-ink-70); background: var(--oxlyc-paper); }
+.dv-dialog button.dv-save { background: var(--oxlyc-accent); color: var(--oxlyc-bg); padding-inline: 15px; font-weight: 600; }
+.dv-dialog button.dv-save:hover { color: var(--oxlyc-bg); filter: brightness(1.06); }
+.dv-field { display: grid; grid-template-columns: 74px minmax(0, 1fr) 42px 35px; align-items: center; gap: 6px; margin-top: 9px; }
+.dv-field[data-current=true] label { color: var(--oxlyc-accent); }
+.dv-field label { cursor: pointer; }
+.dv-field button.dv-tag { border: 0; padding: 0; color: var(--oxlyc-ink-70); font-size: 12px; }
+.dv-field button[data-type=fact] { color: var(--oxlyc-accent); }
+.dv-field button[data-type=inference] { text-decoration: underline dotted; text-underline-offset: 3px; }
+.dv-source, .dv-evidence { padding: 12px; border: 1px solid var(--oxlyc-line); border-radius: 8px; }
+.dv-source { margin-bottom: 12px; }
+.dv-source textarea { min-height: 150px; resize: vertical; margin-block: 7px; }
+.dv-evidence { display: grid; gap: 6px; margin-top: 12px; font-size: 13px; }
+.dv-evidence span { color: var(--oxlyc-ink-70); overflow-wrap: anywhere; user-select: text; }
+.dv-evidence input { flex: 1; }
+.dv-palette { margin-top: 14px; flex-wrap: wrap; }
+.dv-palette .dp-palette { flex: 1 1 130px; }
+@media (max-width: 780px) {
+  .dv-grid { display: block; overflow: auto; }
+  .dv-fields { overflow: visible; }
+  .dv-preview { max-height: 52dvh; }
+}
+@media (max-width: 440px) {
+  .dv-fields, .dv-preview, .dv-dialog header, .dv-dialog footer { padding: 10px; }
+  .dv-field { grid-template-columns: minmax(0,1fr) 42px 35px; }
+  .dv-field input { grid-column: 1 / -1; grid-row: 2; }
+}

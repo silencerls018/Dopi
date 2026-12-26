@@ -69,16 +69,35 @@ it('never renews spend on a numeral, a fabricated quote, another canvas, a relea
 
 it('captures feedback without granting spend and restores the original card after explicit regeneration', async () => {
   const correction = '颜色不要变啊，文字都是英文，我靠'
-  const { anchor, activity, plan } = await run(input(correction,generated))
+  const { activity, plan } = await run(input(correction,generated))
+  const anchor = plan.revision
   expect(anchor?.stage).toBe('revision')
-  expect(plan.prompt).toBeUndefined()
-  expect(activity[0].question?.options[0].label).toContain('生成')
+  expect(plan.prompt).toEqual({ instruction: correction })
+  expect(plan.local).toBeUndefined()
+  expect(activity).toEqual([])
   const ctx = input('生成啊',[...generated,user(correction,'change',anchor),reply('',activity)])
   const resume = canvasTaskPlan(ctx)
   expect(resume.prompt?.feedback?.requests.at(-1)).toContain('[one]')
   expect(resume.prompt?.feedback?.reference).toContain(correction)
   expect(resume.prompt?.cardImages?.[0].url).toBe(base)
   expect(resume.correctionId).toBe('change')
+})
+
+it('still honors a saved generation choice only for its original image', async () => {
+  const previous = user('颜色不要变', 'change', { ...link, stage: 'revision' })
+  const question = { id: 'old', originCanvasId: 'c', prompt: '再生成一张吗？', options: [
+    { id: 'render', label: '生成', value: '按新要求使用原底图重新生成一张' },
+    { id: 'keep', label: '保留现图', value: '保留现图，暂不生成' },
+  ] }
+  const last = reply('', [{ id: 'ask', kind: 'question', toolName: 'canvas.imageCorrection', status: 'done', label: '确认', question }])
+  const choose = (option: typeof question.options[number]) => ({
+    ...input('关于“' + question.prompt + '”：' + option.value, [...generated, previous, last]),
+    choice: { messageId: last.id, questionId: question.id, optionId: option.id },
+  })
+  const render = choose(question.options[0])
+  expect(canvasTaskPlan(render).prompt?.feedback?.mode).toBe('cardGenerate')
+  expect((await run({ ...render, nodes: [] })).text).toContain('没有重新生成')
+  expect((await run(choose(question.options[1]))).text).toContain('已保留')
 })
 
 describe('publish the verified image only', () => {

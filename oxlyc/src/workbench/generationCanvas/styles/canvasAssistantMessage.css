@@ -15,6 +15,10 @@
 .canvas-chat__notice { margin: 0 0 10px; padding: 8px 10px; border-left: 2px solid var(--oxlyc-studio-accent); background: var(--oxlyc-ink-05); border-radius: 4px; font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
 .canvas-chat__notice strong { font-size: 12px; font-weight: 500; }
 .canvas-chat__notice p { margin: 3px 0 0; color: var(--workbench-muted); white-space: pre-wrap; }
+.canvas-chat__draft-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.canvas-chat__draft-file > div { flex: 1 1 190px; }
+.canvas-chat__draft-file [role="alert"] { color: var(--oxlyc-danger); }
+.canvas-chat__draft-file button:focus-visible { outline: 2px solid var(--oxlyc-focus); outline-offset: 2px; }
 .canvas-chat__blocking-plan ul { list-style: none; margin: 4px 0; padding: 0; }
 .canvas-chat__blocking-plan li { display: flex; flex-wrap: wrap; gap: 0 0.55em; }
 .canvas-chat__blocking-plan li b { font-weight: 600; }

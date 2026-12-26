@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { createPastimes, pastimeKinds, pastimeRound } from './petPastimes'
+import { createPastimes, pastimeKinds, pastimeReply, pastimeRound } from './petPastimes'
 
 describe('independent play', () => {
   it('uses every game before refilling, including for fixed random sources', () => {
@@ -13,6 +13,19 @@ describe('independent play', () => {
         last = names.at(-1)
       }
     }
+  })
+
+  it('answers a tap with a distinct short ending for every game, without flipping the prop', () => {
+    const replies = new Set<string>()
+    for (const kind of pastimeKinds) {
+      const { beats } = pastimeReply(kind, true)
+      expect(beats.every(b => b.left && b.ms >= 200)).toBe(true)
+      expect(beats.reduce((duration, b) => duration + b.ms, 0)).toBeLessThan(7000)
+      expect(beats.at(-1)?.memoryLine?.every(Boolean)).toBe(true)
+      expect(pastimeReply(kind, false).beats.every(b => !b.left)).toBe(true)
+      replies.add(beats.map(b => b.pose).join(' '))
+    }
+    expect(replies.size).toBe(pastimeKinds.length)
   })
 
   it.each(pastimeKinds)('keeps %s for six variations with three localized outcomes', kind => {

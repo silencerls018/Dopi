@@ -12,6 +12,7 @@ export async function verifyManualAsset({ app, page, native, pageErrors, root, t
   if (native) surface.on('pageerror', error => pageErrors.push(error.message))
   surface.setDefaultTimeout(8000)
   const lib = surface.locator('dialog.drama-workspace')
+  await button(lib, '资产列表').click()
   const inspector = lib.locator('.drama-inspector[aria-label="资产详情"]')
   const form = lib.locator('section.drama-manual')
   const field = name => form.getByRole('textbox', { name, exact: true })

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createDoubaoCanvasConnection, createDoubaoCanvasModelInventory } from './doubaoModelInventory'
-vi.mock('../doubaoAgent/runtime', () => ({ resolveDoubaoLocation: () => null, probeDoubao: vi.fn(), doubaoConnectionStatus: vi.fn() }))
+import { invalidateNativeAccount } from '../nativeAccountGuard'
+vi.mock('../doubaoAgent/runtime', () => ({ discoverDoubaoLocation: async () => null, probeDoubao: vi.fn(), doubaoConnectionStatus: vi.fn() }))
 const location = { executablePath: 'doubao.exe', dataDir: 'data' }
 const inventory = { account: 'a'.repeat(64), version: '1', models: [{ id: '快速', name: '快速', nativeId: '0', isDefault: true, protocol: { key: '0', ndt: 0, provider: '' } }] }
 
@@ -26,6 +27,19 @@ describe('Doubao native canvas model inventory', () => {
     const read = createDoubaoCanvasModelInventory({ resolve: () => location, check: async () => ({ available: false }), probe })
     expect(await read(false)).toMatchObject({ installed: true, loggedIn: false, models: [], message: expect.stringContaining('打开豆包并连接') })
     expect(probe).not.toHaveBeenCalled()
+  })
+  it('awaits discovery once per read and drops the old account when the desktop disappears', async () => {
+    const resolve = vi.fn<() => Promise<typeof location | null>>().mockResolvedValue(location)
+    const probe = vi.fn(async () => inventory)
+    const read = createDoubaoCanvasModelInventory({ resolve, probe, check: async () => ({ available: true }) })
+    expect((await read(true)).accountKey).toBe(inventory.account)
+    resolve.mockResolvedValueOnce(null)
+    expect(await read(false)).toMatchObject({ installed: false, loggedIn: false, models: [] })
+    probe.mockResolvedValueOnce({ ...inventory, account: 'b'.repeat(64) })
+    expect((await read(false)).accountKey).toBe('b'.repeat(64))
+    expect(resolve.mock.calls).toEqual([[true], [false], [false]])
+    invalidateNativeAccount('doubao')
+    expect((await read(false)).accountKey).toBe(inventory.account)
   })
   it('verifies the new account after an older background probe finishes', async () => {
     let finish!: (value: typeof inventory) => void

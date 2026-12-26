@@ -98,24 +98,29 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-romp'
       assert.deepEqual(await snapshot(), before)
       assert.equal(await dog.getAttribute('data-tethered'), 'true')
       console.log('PASS', name, 'climbing, shooing, dirty face, cleanup, reunion')
-      if (animal === dog) {
-        const games = { kiss: 'kiss', nap: 'doze', tag: 'truce', mess: 'dirty', wrestle: 'tussle' }
-        const seen = new Set()
-        for (let i = 0; i < Object.keys(games).length; i++) {
-          await page.evaluate(() => { window.beats = [] })
-          await near(dog)
-          const game = await actor.getAttribute('data-romp-game')
-          assert.ok(games[game] && !seen.has(game), 'Unexpected repeat or missing game: ' + game)
-          seen.add(game)
-          await beat(games[game])
-          await shot('dog-' + game)
-          await end()
-          assert.equal(await dog.getAttribute('data-tethered'), 'true')
-        }
-        assert.deepEqual(await snapshot(), before)
-        assert.equal(await page.evaluate(() => window.petTest.requests.length), 0)
-        console.log('PASS all six games with repeated drags')
+      const games = animal === dog ? {
+        kiss: 'kiss', nap: 'doze', tag: 'truce', mess: 'dirty', wrestle: 'tussle',
+        snapshot: 'pawPrint', twins: 'encore', audition: 'takeTwo',
+      } : { peekaboo: 'found', copycat: 'copy', pollen: 'achoo' }
+      // Both animals share the first six games. Draw the cat-only cards
+      // from the tail of her deck after the first climb.
+      if (animal === cat) await page.evaluate(() => { Math.random = () => .999 })
+      const seen = new Set()
+      for (let i = 0; i < Object.keys(games).length; i++) {
+        await page.evaluate(() => { window.beats = [] })
+        await near(animal)
+        const game = await actor.getAttribute('data-romp-game')
+        assert.ok(games[game] && !seen.has(game), 'Unexpected repeat or missing game: ' + game)
+        seen.add(game)
+        await beat(games[game])
+        await page.waitForTimeout(270)
+        await shot(name + '-' + game)
+        await end()
+        assert.equal(await dog.getAttribute('data-tethered'), 'true')
       }
+      assert.deepEqual(await snapshot(), before)
+      assert.equal(await page.evaluate(() => window.petTest.requests.length), 0)
+      console.log('PASS repeated drags', name, [...seen])
     }
     await page.setViewportSize({ width: 1440, height: 1120 })
     await open('scale=3')
@@ -134,6 +139,19 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-romp'
     await open('')
     await near(dog, true)
     assert.equal(await actor.getAttribute('data-romp'), null)
+    await open('seed=.5')
+    const stationary = await dog.boundingBox()
+    // Advance the idle grace period only. Keep real timers, motion and
+    // scheduling so the two pets have to find one another on their own.
+    await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 35000 })
+    await beat('approach')
+    await beat('waltz')
+    assert.equal(await actor.getAttribute('data-romp'), 'dog')
+    assert.equal(await dog.getAttribute('data-pose'), 'roll')
+    assert.deepEqual(await dog.boundingBox(), stationary)
+    await drag({ x: 860, y: 700 })
+    await end()
+    console.log('PASS spontaneous approach, shared spin and interruption')
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await open('')
     await near(dog)

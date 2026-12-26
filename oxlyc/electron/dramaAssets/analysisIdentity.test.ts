@@ -38,6 +38,17 @@ it('keeps one role across key changes and maps outfits, props and relations to t
   expect(again.library).toEqual(library)
 })
 
+it('保留同名人物卡的不同年龄原型，避免将后来阶段误接到既有底图', () => {
+  const previous = breakdown('1', [['GU', '顾南', '顾南']])
+  const incoming = breakdown('2', [['GU', '顾南', '顾南']])
+  previous.assets[0].ageStage = '幼年'
+  incoming.assets[0].ageStage = '成年'
+  const { library, added, reviewCount } = appendAnalysisCards(incoming, previous)
+  expect({ added, reviewCount }).toEqual({ added: 1, reviewCount: 1 })
+  expect(library.assets[0]).toEqual(previous.assets[0])
+  expect(library.assets[1]).toMatchObject({ ageStage: '成年', dependencies: [] })
+})
+
 it('retains a new look for an existing person without altering the prior look', () => {
   const previous = breakdown('1', [['GU', '顾南', '顾南']])
   const incoming = breakdown('2', [['gu', '顾南', '顾南（礼服）']])

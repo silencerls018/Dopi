@@ -1,7 +1,11 @@
 import type { WebGLRenderer } from 'three'
 
 /** The host owns the image and renderer. A scene owns only its geometry, materials and textures. */
-export type SceneFactory = (renderer: WebGLRenderer, source: HTMLImageElement) => {
-  render: (timeSeconds: number, pointerX: number, pointerY: number, zoom: number) => void
-  dispose: () => void
+export interface SceneFactory {
+  (renderer: WebGLRenderer, source: HTMLImageElement): {
+    // scale is the subtle illustration zoom. A perspective camera also needs the uncropped viewport ratio.
+    render: (timeSeconds: number, pointerX: number, pointerY: number, scale: number, viewportZoom: number) => void
+    dispose: () => void
+  }
+  budget?: { maxPixels: number; frameInterval: number; antialias: boolean }
 }

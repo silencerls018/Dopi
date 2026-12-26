@@ -10,7 +10,7 @@ import { previewPathFromUrl } from '../media/previewCachePaths';
 import { promptCoverPath } from '../promptLibrary/promptCoverStorage';
 
 let hermesRendererOrigin = '';
-export function setHermesRendererOrigin(url: string): void { hermesRendererOrigin = new URL(url).origin; }
+export function setHermesRendererOrigin(url: string): void { hermesRendererOrigin = url ? new URL(url).origin : ''; }
 
 function withLocalAssetHeaders(headers?: HeadersInit): Headers {
   const next = new Headers(headers);

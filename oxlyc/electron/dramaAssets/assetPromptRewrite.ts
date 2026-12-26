@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { createHash } from 'node:crypto'
 import { absolutePathFromLocalAssetUrl } from '../assets/localAssetFile'
 import { WRITING_SELECTION_PATH } from '../shared/assetPromptRewriteTool'
 import type { CanvasWritingFilter } from '../shared/canvasWritingFilter'
@@ -6,17 +7,21 @@ import { dramaPromptPreviewLink } from '../shared/dramaAnalysisTool'
 import { bundledDramaSkillId, type DramaSkillSource, type WritingSkillResource } from '../shared/dramaSkill'
 import { restorePromptReview, reviewedWritingProfile, type PromptReview, type WritingRules } from '../shared/drama/assetPromptReview'
 import { assetReviewPrompt, assetWritingInput, prepareAssetPrompt } from '../shared/drama/assetWriting'
+import { isVisualWriter, visualSubjectRule, visualWritingContext, visualWritingRule } from '../shared/drama/visualProfile'
 import { ensureCharacterBases } from '../shared/drama/characterBases'
 import type { DramaImageVersions } from '../shared/drama/imageVersions'
 import { assetNeedsWriting, readStatePrompts, type DramaAsset, type DramaLibrary } from '../shared/drama/model'
 import { record } from '../shared/drama/originalBreakdownMerge'
-import { basicPortraitRule, characterIdentityRule, imageContextRule, includedProps } from '../shared/drama/productionRules'
-import { wardrobeEditPrompt } from '../shared/drama/wardrobeEdit'
+import { authoredCharacterRule, basicPortraitRule, characterIdentityRule, imageContextRule, includedProps } from '../shared/drama/productionRules'
+import { assetCardPrompt } from '../shared/drama/wardrobeEdit'
+import { isUserPromptTemplate } from '../shared/drama/importedPromptProfile'
 import { cleanWritingFields } from '../shared/drama/writingReport'
 import { digest } from './analysisStore'
 import { readSkillDraft, saveSkillDraft } from './draftStore'
 import { readDramaDocument, writeDramaDocument } from './libraryStore'
 import { materialPage } from './materialPage'
+import { promptReadback } from './promptReadback'
+import { promptReceiptInput } from '../shared/drama/promptReceipt'
 import { cardPromptSpans, editCardPrompt, findPromptCards } from './cardPromptEdit'
 import { readWritingSkillResource, resolveDramaSkill } from './skillBinding'
 import { bindWritingSkillPackage } from './writingSkillBinding'
@@ -65,7 +70,7 @@ function material(root: string, projectId: string, writing: WritingRules, args: 
 
 const cardResource = 'dopi://asset-writing/'
 const cardPageChars = 6000
-const cardInput = (asset: DramaAsset, library: DramaLibrary) => assetWritingInput(asset, undefined, undefined, undefined, library.assets)
+const cardInput = (asset: DramaAsset, library: DramaLibrary) => assetWritingInput(asset, undefined, undefined, undefined, library.assets, library.visualProfile)
 
 // An asset can have an empty card prompt and still have a final, provisional
 // or candidate image. A reference input or a pending job is not a card image.
@@ -103,7 +108,7 @@ function submittedChange(asset: DramaAsset, row: Args, writing: WritingRules, li
   const [main] = readStatePrompts([{ ...row, label: asset.name }], asset.name)
   const fields = (state: typeof main) => assetReviewPrompt(asset, cleanWritingFields({
     ...state, editPrompt: asset.dependencies.length ? state.editPrompt : undefined,
-  }, asset.name))
+  }, asset.name), writing.profile)
   const change = fields(main)
   if (row.statePrompts !== undefined) {
     change.statePrompts = readStatePrompts(row.statePrompts, asset.name).map(state => {
@@ -134,11 +139,17 @@ async function singleCard(root: string, projectId: string, args: Args,
     choices: matches.map(({ id, name, category, variant, scope }) => ({ id, name, category, variant, scope })),
     guide: matches.length ? '找到多张资产卡，请用户确认后用选定的 assetId 重新 read_card。' : '没有找到这张在用资产卡，请核对名称。' }
   const asset = matches[0]
-  const prompt = wardrobeEditPrompt(asset) ?? asset.prompt
+  if (args.promptView && document) return promptReadback(root, projectId, args, document, ensureCharacterBases(stored), asset)
+  const prompt = assetCardPrompt(asset)
   const editable = Object.fromEntries(Object.entries(cardPromptSpans(prompt)).map(([key, span]) => [key, span.text]))
-  const scope = { assetId: asset.id, ...(args.promptSkill !== undefined && { promptSkill: args.promptSkill }) }
+  const scope = { assetId: asset.id, ...(args.promptSkill !== undefined && { promptSkill: args.promptSkill }),
+    ...(args.rules !== undefined && { rules: args.rules }) }
   const read = { action: 'read_card', ...scope }
-  const promptSource = { kind: 'asset_card', label: '资产卡 · 编辑用词' } as const
+  const profile = asset.writingProfile ?? asset.importedWritingProfile
+  const separateEdit = isUserPromptTemplate(profile) && asset.dependencies.length === 1 &&
+    asset.dependencies[0].editPrompt && asset.dependencies[0].editPrompt !== prompt ? asset.dependencies[0].editPrompt : undefined
+  const promptSource = { kind: 'asset_card', label: '资产卡 · 编辑用词',
+    ...(profile && { profile }), ...(asset.prompt !== asset.sourcePrompt && { userEdited: true }) } as const
   if (updating && choiceRequired) return choiceRequired
   let writing: WritingRules | undefined
   let writingError: string | undefined
@@ -153,37 +164,44 @@ async function singleCard(root: string, projectId: string, args: Args,
   }
   // Other cards and image progress may change between chat turns. The save still compares the
   // whole document revision immediately before writing the new prompt onto its latest snapshot.
-  const version = digest(['card-prompt-v2', projectId, asset, stored.title, document?.skillSource, document?.importedScript,
+  const version = digest(['card-prompt-v2', projectId, asset, stored.title, stored.visualProfile, document?.skillSource, document?.importedScript,
     writing?.skillId, writing?.profile, writing?.rules, writing?.attachments])
   const conflict = { status: 'version_conflict', read, assetId: asset.id,
     guide: '本次未写入。请按 read 的范围重新读取当前原词和 version，依据新原词修订后用同一 assetId 和写词规则提交。' }
   if (readDramaDocument(root, projectId, { readOnly: true }).revision !== revision) return conflict
   if (!updating) {
-    const content = { prompt, editable }
+    const content = { prompt, editable, ...visualWritingContext(stored.visualProfile, asset), ...(separateEdit && { editPrompt: separateEdit }) }
     const serialized = JSON.stringify(content)
     if (args.offset && args.version !== version) return conflict
     return { status: 'card_ready', assetId: asset.id, name: asset.name, category: asset.category, scope, promptSource,
       version, ...(writing && { writingProfile: writing.profile, materialPaths: [writing.bound ? 'SKILL.md' : 'writing-rules'] }),
       ...(choiceRequired && { writingChoice: choiceRequired }), ...(writingError && { writingError }),
       ...(serialized.length <= cardPageChars ? content : { contentPage: materialPage('card-prompt.json', serialized, args.offset, cardPageChars) }),
-      guide: '只在聊天交付时回复正文。用户要求保存到此卡时，保留 scope 和 version，update_card 的 edits 只填 editable 中需要修改的语言。仅在 contentPage.complete=false 时，用同一 assetId 和 version 按 contentPage.nextOffset 续读。' }
+      guide: '这是正式卡当前原词。writingProfile 是本次改写设置，原词来源看 promptSource。待审核候选需另用 read_card 和 promptView=candidate 核对。用户要求保存到此卡时，保留 scope 和 version，update_card 的 edits 只填 editable 中需要修改的语言。仅在 contentPage.complete=false 时，用同一 scope 和 version 按 contentPage.nextOffset 续读。' }
   }
   if (args.version !== version) return conflict
   const updated = editCardPrompt(prompt, args.edits)
   if (updated !== prompt) {
     const replacement = { ...asset, prompt: updated }
-    if (asset.category === 'character' && asset.dependencies.length === 1)
+    if (!separateEdit && asset.category === 'character' && asset.dependencies.length === 1)
       replacement.dependencies = asset.dependencies.map(dep => ({ ...dep, editPrompt: updated }))
     const saved = writeDramaDocument(root, projectId, revision, { ...document, library: {
       ...stored, assets: stored.assets.map(card => card.id === asset.id ? replacement : card) } })
     if (!saved.ok) return conflict
   }
   return { status: 'card_updated', assetId: asset.id, name: asset.name, changed: updated !== prompt, promptSource,
+    promptReceipts: [{ assetId: asset.id, fingerprint: digest(promptReceiptInput(projectId, asset.id, updated)) }],
     languages: Object.keys(args.edits as object), guide: updated !== prompt ? '已保存到资产详情的「编辑用词」，生成时选择「资产卡提示词」可用此版。' : '卡上的对应提示词已与提交内容一致。' }
 }
 
 export async function runAssetPromptRewrite(root: string, projectId: string, args: Args, filter?: CanvasWritingFilter): Promise<Args> {
   if (typeof args.action !== 'string' || !['read', 'material', 'submit', 'read_card', 'update_card'].includes(args.action)) throw new Error('请选择有效的资产写词操作')
+  if (args.rules !== undefined && (typeof args.rules !== 'string' || !args.rules.trim())) throw new Error('请提供本次模板的完整写词规则')
+  const manual = typeof args.rules === 'string' ? args.rules.trim() : ''
+  if (args.promptView !== undefined && (args.action !== 'read_card' || !['candidate', 'saved'].includes(String(args.promptView)) ||
+      typeof args.promptView !== 'string' || manual || args.edits !== undefined))
+    throw new Error('promptView 仅用于只读查询候选或已保存的写词成品。')
+  if (manual && args.promptSkill !== undefined) throw new Error('使用用户模板时请省略 promptSkill，以免混用写词规则。')
   if (args.action === 'material' && args.path === WRITING_SELECTION_PATH) {
     if (args.promptSkill !== undefined) throw new Error('查询当前写词设置时请省略 promptSkill')
     const { preferred, choices, hasWritingSelection } = projectWritingOptions(root, projectId)
@@ -194,9 +212,13 @@ export async function runAssetPromptRewrite(root: string, projectId: string, arg
   const { revision, document } = readDramaDocument(root, projectId, { readOnly: true })
   const stored = document?.library as DramaLibrary | undefined
   if (!stored?.assets?.length) throw new Error('项目资产库尚无已有资产可改写')
-  const setting = args.promptSkill === undefined ? projectWritingOptions(root, projectId) : undefined
+  const setting = !args.promptView && !manual && args.promptSkill === undefined ? projectWritingOptions(root, projectId) : undefined
   const source = document?.skillSource as DramaSkillSource | undefined
-  const resolveWriter = () => writingRules(root, projectId, source?.skillId || bundledDramaSkillId, setting ? setting.preferred?.id : args.promptSkill)
+  const skillId = source?.skillId || bundledDramaSkillId
+  const resolveWriter = async (): Promise<WritingRules> => manual
+    ? { skillId, rules: manual, profile: { mode: 'external', source: '用户自定义模板',
+      fingerprint: createHash('sha256').update(manual).digest('hex') } }
+    : writingRules(root, projectId, skillId, setting ? setting.preferred?.id : args.promptSkill)
   if (filter && (args.action === 'read_card' || args.action === 'update_card'))
     throw new Error('本次按条件批量写词，请用 read 读取目标卡，再用 submit 暂存候选。')
   if (args.action === 'read_card' || args.action === 'update_card')
@@ -222,11 +244,12 @@ export async function runAssetPromptRewrite(root: string, projectId: string, arg
   if (args.action === 'material') return material(root, projectId, writing, args)
   const selected = selectAssets(active, args.assetIds)
   const ids = selected.map(asset => asset.id)
-  const scope = { ...(args.assetIds !== undefined && { assetIds: ids }), ...(args.promptSkill !== undefined && { promptSkill: args.promptSkill }) }
+  const scope = { ...(args.assetIds !== undefined && { assetIds: ids }), ...(args.promptSkill !== undefined && { promptSkill: args.promptSkill }),
+    ...(manual && { rules: manual }) }
   const versionAt = (previewRevision: number) => digest([projectId, revision, previewRevision, writing.skillId, writing.profile, ids])
   const previous = readSkillDraft(root, projectId, 'library')
   const basis = digest([library.title, source?.script || document?.importedScript || ''])
-  const selection = writing.promptSkillId || ''
+  const selection = manual ? 'analysis:rules' : writing.promptSkillId || ''
   const initial: PromptReview = { basis, category: 'all', scene: '', selection, wanted: [], accepted: [], changed: [] }
   const { review, outdated } = restorePromptReview(previous.value, initial, library)
   const compatible = !review.changed.length || digest(reviewedWritingProfile(review.writing) ?? null) === digest(writing.profile)
@@ -242,7 +265,7 @@ export async function runAssetPromptRewrite(root: string, projectId: string, arg
     const hasCharacters = page.some(a => a.category === 'character')
     return { version, scope, ...(targetFilter && { targetFilter }),
       selectedCount: selected.length, title: library.title, writingProfile: writing.profile,
-      ruleSource: !setting ? '本次指定' : setting.hasWritingSelection ? '项目写词设置' : '默认写词规则',
+      ruleSource: manual ? writing.profile.source : !setting ? '本次指定' : setting.hasWritingSelection ? '项目写词设置' : '默认写词规则',
       ...(writing.promptSkillId && { promptSkillId: writing.promptSkillId }),
       materialPaths: [writing.bound ? 'SKILL.md' : 'writing-rules', ...(writing.attachments || []).map(a => a.id)],
       ...(inlineIndex ? { available } : { availableMaterial: { path: indexPath, characters: indexCharacters, count: active.length } }),
@@ -262,8 +285,10 @@ export async function runAssetPromptRewrite(root: string, projectId: string, arg
       guidance: [filter && (filter.missing === 'image'
         ? '已按类别筛出尚未出图的卡片。已有提示词的卡也要处理，不能再用 needsWriting 排除。'
         : '已按类别筛出缺少提示词的卡片，已有图片的卡也要处理。'),
-        imageContextRule, hasCharacters && characterIdentityRule, hasCharacters && basicPortraitRule,
-        '按所选 Skill 交付一份可直接用于出图的完整正文，原样保留成品的格式和模型原生语法。省略自检、统计和交付说明。',
+        imageContextRule, visualWritingRule, hasCharacters && (writing.profile.mode === 'external' ? authoredCharacterRule : characterIdentityRule),
+        isVisualWriter(writing.profile) && visualSubjectRule,
+        hasCharacters && !manual && basicPortraitRule,
+        (manual ? '按用户模板' : '按所选 Skill') + ' 交付一份可直接用于出图的完整正文，原样保留成品的格式和模型原生语法。省略自检、统计和交付说明。',
         hasCharacters && '有 wardrobeIssue 时先核对相关资产的穿着依据，仅写已知改动，不猜测。完全缺少依据时先处理其他卡，集中提示缺项。',
         '卡片有 contextMaterial 时用 material 取得原词、出场依据与参考图要求。资料仅在 complete=false 时按 nextOffset 续读。availableMaterial 是查找卡片 ID 的目录，已知目标时直接读目标。相同写词规则沿用已读资料。多状态可分别交 statePrompts，有底图的资产附 editPrompt。'].filter(Boolean).join(' ') }
   }
@@ -283,7 +308,7 @@ export async function runAssetPromptRewrite(root: string, projectId: string, arg
     return { ...submittedChange(asset, row, writing, library), included: includedProps(asset.id, library.assets) }
   })
   const changed = [...review.changed, ...batch]
-  const next: PromptReview = { ...review, selection, writing, started: true, changed,
+  const next: PromptReview = { ...review, selection, writing, started: true, changed, visualProfile: library.visualProfile,
     wanted: [...new Set([...review.wanted, ...ids])],
     accepted: [...review.accepted, ...batch.filter(c => c.asset.prompt === c.asset.sourcePrompt).map(c => c.asset.id)] }
   const nextRevision = saveSkillDraft(root, projectId, previous.revision, next, 'library')
@@ -291,6 +316,8 @@ export async function runAssetPromptRewrite(root: string, projectId: string, arg
   const candidateCount = filter ? active.filter(asset => ready.has(asset.id)).length + batch.length : changed.length
   const filterRemaining = active.length - candidateCount
   return { status: 'preview', savedCount: batch.length, candidateCount, selectedCount: ids.length,
+    promptReceipts: batch.map(({ asset, prompt, editPrompt }) => ({ assetId: asset.id,
+      fingerprint: digest(promptReceiptInput(projectId, asset.id, prompt, editPrompt)) })),
     ...(targetFilter && { targetFilter, filterRemaining, previewTotal: changed.length }),
     remainingCount, version: versionAt(nextRevision), scope, libraryLink: '[查看候选提示词](' + dramaPromptPreviewLink(projectId) + ')',
     guide: remainingCount ? '已暂存本批。继续处理选区内尚无候选的卡片。'

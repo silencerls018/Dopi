@@ -17,7 +17,7 @@ import { CANVAS_CHAT_ATTACHMENT_TOOL } from '../../shared/canvasAttachments'
 import { bindFixtureBreakdownTurn, bindFixtureWritingTurn, entryMarker, referenceMarker, writingReadTool } from './fixtures/boundWriting'
 afterEach(() => vi.unstubAllEnvs())
 
-vi.mock('../doubaoAgent/runtime', () => ({ resolveDoubaoLocation: () => null, probeDoubao: vi.fn(), doubaoConnectionStatus: vi.fn(), runDoubaoCanvasConversation: vi.fn() }))
+vi.mock('../doubaoAgent/runtime', () => ({ discoverDoubaoLocation: async () => null, probeDoubao: vi.fn(), doubaoConnectionStatus: vi.fn(), runDoubaoCanvasConversation: vi.fn() }))
 const directories: string[] = []
 const account = crypto.createHash('sha256').update('fixture-account').digest('hex')
 const tools = [{ name: 'oxlyc_read_canvas', inputSchema: { type: 'object' } }, { name: 'oxlyc_set_node_prompt', inputSchema: { type: 'object' } }]
@@ -135,13 +135,13 @@ describe('Doubao isolated canvas desktop loop', () => {
     const original = nativeCanvasSessionStore(data).read()!
     const added = [...tools, loader, { name: CANVAS_CHAT_ATTACHMENT_TOOL, inputSchema: { type: 'object' } }]
     for (let turn = 0; turn < 2; turn++) {
-      const next = fixture([json('', [canvasRun(CREATIVE_SKILL_LOADER_TOOL, { name: 'quick-video-prompts' }),
+      const next = fixture([json('', [canvasRun(CREATIVE_SKILL_LOADER_TOOL, { name: 'scene-reference' }),
         canvasRun(CANVAS_CHAT_ATTACHMENT_TOOL, { attachmentId: 'attached-1' })]), json('完成')])
       await runDoubaoCanvasTurn(data, { ...next.dependencies, createMcpClient: () => ({ listTools: async () => added, callTool: next.callTool }) })
       expect(next.run.mock.calls[0][6]).toBe('123456789012345')
       expect(next.run.mock.calls[0][3]).toContain('oxlyc_canvas_directory')
       expect(next.callTool).toHaveBeenCalledTimes(2)
-      expect(next.callTool).toHaveBeenCalledWith(CREATIVE_SKILL_LOADER_TOOL, { name: 'quick-video-prompts' })
+      expect(next.callTool).toHaveBeenCalledWith(CREATIVE_SKILL_LOADER_TOOL, { name: 'scene-reference' })
       expect(next.callTool).toHaveBeenCalledWith(CANVAS_CHAT_ATTACHMENT_TOOL, { attachmentId: 'attached-1' })
       expect(next.run.mock.calls[0][3]).not.toContain('REAL_HOST_RESULT')
       expect(next.run.mock.calls[1][3]).toContain('REAL_HOST_RESULT')

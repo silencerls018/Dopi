@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ReactNode } from 'react'
-import { copyTextToClipboard } from '../../utils/copyTextToClipboard'
+import { PromptTextActions } from './PromptTextActions'
 import type { ImagePromptText } from './generationWriting'
 import { imagePromptBody } from './imagePromptBody'
 import { PromptRevisionBar } from './PromptRevisionBar'
@@ -27,29 +27,19 @@ export function PromptText({ label, text, onChange, clearable, autoFocus, revisi
   const fieldId = useId()
   const field = useRef<HTMLTextAreaElement>(null)
   const revision = usePromptRevision()
-  const [status, setStatus] = useState('')
   const count = text.length.toLocaleString() + ' 字符'
-  const copy = async () => {
-    const copied = await copyTextToClipboard(text).catch(() => false)
-    if (!copied) {
-      field.current?.focus()
-      field.current?.select()
-    }
-    setStatus(copied ? '已复制' : '已选中全文，可用系统复制快捷键复制')
-  }
   return <div className="drama-writing-field">
     <div className="drama-writing-field-heading">
       <label htmlFor={fieldId}>{label}</label><small title={source ? count : undefined}>{source || count}</small>
-      <button type="button" aria-label={'复制' + label} disabled={!text.trim()} onClick={copy}>复制</button>
+      <PromptTextActions label={label} text={text} field={field} onChange={onChange} />
       {clearable && onChange && <button type="button" aria-label={'清空' + label} disabled={!text}
-        onClick={() => { setStatus(''); onChange(''); field.current?.focus() }}>清空</button>}
+        onClick={() => { onChange(''); field.current?.focus() }}>清空</button>}
       {actions}
     </div>
     <textarea id={fieldId} ref={field} readOnly={!onChange} rows={2} value={text} autoFocus={autoFocus}
-      onChange={onChange && (event => { setStatus(''); onChange(event.target.value) })} />
-    {status && <small role="status">{status}</small>}
+      onChange={onChange && (event => onChange(event.target.value))} />
     {revision && revisionKey && onChange && !!text.trim() && <PromptRevisionBar key={revisionKey}
-      scopeKey={revisionKey} field={field} text={text} onEdit={value => { setStatus(''); onChange(value) }} />}
+      scopeKey={revisionKey} field={field} text={text} onEdit={onChange} />}
   </div>
 }
 

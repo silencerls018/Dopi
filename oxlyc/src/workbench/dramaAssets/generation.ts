@@ -6,6 +6,9 @@ import { characterLookDraft, lookRequirement } from '../../../electron/shared/dr
 import { wardrobePromptIssue } from '../../../electron/shared/drama/wardrobeContext'
 import { generateDramaImage, recoverDramaImage, DramaProviderFailure } from './generationTransport'
 import { CatalogTaskFailure } from '../generationCanvas/runner/catalogTaskFailure'
+import { creditRefundNotice } from '../observability/creditRefundNotice'
+import { narrateCreditRefund } from '../observability/narrate'
+import i18n from '../../i18n'
 import type { DramaImageRef } from './persistence'
 import { resolveDramaImageWriting, type DramaImageWriting, type ImagePromptText } from './generationWriting'
 import { singleBodyWriting } from './imagePromptBody'
@@ -74,6 +77,12 @@ export function dramaGenerationErrorText(record?: DramaGenerationRecord): string
     }
   }
   const error = cleanDramaErrorText(raw)
+  const refund = record?.status === 'failed' && creditRefundNotice(error, record.query?.taskId)
+  if (refund) {
+    const { reason, hint } = narrateCreditRefund(refund)
+    const id = refund.taskId ? i18n.t('generationCommon.error.taskId', { id: refund.taskId }) : ''
+    return [reason, hint, id].filter(Boolean).join(' · ')
+  }
   // Older LibTV receipts stored the first 600 characters of a node dump, including the user's prompt.
   if (record?.query?.vendor !== 'libtv-live') return error
   const legacy = /^\s*\{\s*"nodeKey"\s*:\s*"([\w-]+)"[\s\S]*\s+\(taskId=libtv, kind=\w+\)$/u.exec(raw)

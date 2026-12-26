@@ -54,13 +54,115 @@ function fixture(run?: (options: Options, message: SDKUserMessage) => Promise<vo
       }
       yield { type: 'result', subtype: 'success', is_error: false, session_id: id, result: messages.final, usage: { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 3 } };
     })();
-    return Object.assign(iterator, { close, initializationResult: async () => { await call('tools/list'); return { models }; } });
+    return Object.assign(iterator, { close, initializationResult: async () => {
+      if (options.mcpServers?.oxlyc_canvas) await call('tools/list');
+      return { models };
+    } });
   }) as QoderQueryFactory;
   return { createQuery, close, call, get options() { return options; }, get message() { return message; } };
 }
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
 describe('native Qoder canvas lifecycle', () => {
-  it.each(['started', 'discarded'] as const)('uses non-interrupting input and waits for its matching %s receipt', async state => {
+  it('resumes one Qoder session across writing, canvas editing and follow-ups without keeping idle tools', async () => {
+    const data = input(), store = nativeCanvasSessionStore(data);
+    const callTool = vi.fn(async () => ({ content: [{ type: 'text', text: '已核对节点' }] }));
+    const createMcpClient = vi.fn(() => ({ listTools: async () => tools, callTool }));
+    let nativeId: string | undefined;
+    const turns = [
+      { message: '写一首关于西湖的诗', plain: true },
+      { message: '换成五言', plain: true },
+      { message: '读取选中的节点', plain: false },
+      { message: '改写提示词', plain: true },
+      { message: '再短一点', plain: true },
+      { message: '核对当前选中的节点', plain: false },
+    ];
+    for (const { message, plain } of turns) {
+      const f = fixture(async options => {
+        expect(options.strictMcpConfig).toBe(true);
+        expect(options.tools).toEqual([]);
+        expect(options.allowedMcpServerNames).toEqual(plain ? [] : ['oxlyc_canvas']);
+        expect(Object.keys(options.mcpServers!)).toEqual(plain ? [] : ['oxlyc_canvas']);
+        const request = { signal: data.signal, toolUseID: 'call' };
+        if (plain) {
+          expect(options.systemPrompt).not.toContain('old-selection');
+          expect(options.allowedTools).toEqual([]);
+          expect(await options.canUseTool!('mcp__oxlyc_canvas__oxlyc_canvas_run', {}, request)).toMatchObject({ behavior: 'deny' });
+          expect(await options.canUseTool!('Bash', {}, request)).toMatchObject({ behavior: 'deny' });
+        } else {
+          expect(options.systemPrompt).toContain('old-selection');
+          const result = await f.call('tools/call', canvasRun('oxlyc_read_canvas'));
+          expect(result.result.content[0].text).toBe('已核对节点');
+        }
+      });
+      createMcpClient.mockClear();
+      await runQoderCanvasTurn({ ...data, selectedNodeIds: ['old-selection'], message,
+        ...(plain && { assetFeedback: 'independent' as const }),
+      }, { resolveEntry: () => entry, createMcpClient, createQuery: f.createQuery });
+      expect(f.message.message.content).toEqual([{ type: 'text', text: message }]);
+      expect(createMcpClient).toHaveBeenCalledTimes(plain ? 0 : 1);
+      expect(f.options.resume).toBe(nativeId);
+      nativeId ??= f.options.sessionId;
+      expect(nativeId).toBeTruthy();
+      expect(store.read()).toMatchObject({ nativeThreadId: nativeId, toolsHash: nativeCanvasToolsHash(canvasDirectoryTools) });
+    }
+    expect(callTool).toHaveBeenCalledTimes(2);
+  });
+  it('does not accept an unrecognized catalog just because the new request is plain writing', async () => {
+    const data = input(), store = nativeCanvasSessionStore(data), f = fixture();
+    store.write('existing-session', 'unrecognized');
+    const original = store.read();
+    await expect(runQoderCanvasTurn({ ...data, message: '写一首诗', assetFeedback: 'independent' }, {
+      resolveEntry: () => entry, createQuery: f.createQuery,
+      createMcpClient: () => ({ listTools: async () => tools, callTool: vi.fn() }),
+    })).rejects.toThrow('画布工具已更新');
+    expect(f.options).toBeUndefined();
+    expect(store.read()).toEqual(original);
+  });
+  it('retains the independent task relay when a document must be read', async () => {
+    const data = input(), f = fixture();
+    await runQoderCanvasTurn({ ...data, message: '总结附件', assetFeedback: 'independent',
+      attachments: [{ id: 'file-1', fileName: 'note.txt', contentType: 'text/plain', url: 'oxlyc-local://asset/note', kind: 'file' }],
+    }, { resolveEntry: () => entry, createQuery: f.createQuery });
+    expect(f.options.allowedMcpServerNames).toEqual(['oxlyc_canvas']);
+    expect(f.options.allowedTools).toContain('mcp__oxlyc_canvas__oxlyc_canvas_run');
+  });
+  it('does not open a turn if cancelled during client discovery', async () => {
+    const data = input(), f = fixture(), controller = new AbortController(), beginTurn = vi.fn(() => vi.fn());
+    await expect(runQoderCanvasTurn({ ...data, signal: controller.signal }, {
+      beginTurn, createQuery: f.createQuery, resolveEntry: () => { controller.abort(); return entry; },
+    })).rejects.toThrow();
+    expect(beginTurn).not.toHaveBeenCalled();
+    expect(f.options).toBeUndefined();
+  });
+  it('refuses model requests for another main session even after a successful init', async () => {
+    const data = input();
+    const f = fixture(async options => {
+      await options.resolveModel!({ purpose: 'main', sessionId: 'foreign', turnIndex: 1, availableModels: [model] });
+    });
+    await expect(runQoderCanvasTurn(data, { createQuery: f.createQuery, resolveEntry: () => entry })).rejects.toThrow('会话');
+    expect(f.close).toHaveBeenCalledOnce();
+  });
+  it('ignores unrelated stream and fallback text in a resumed conversation', async () => {
+    const data = input(), f = fixture();
+    nativeCanvasSessionStore(data).write('existing-session', nativeCanvasToolsHash(canvasDirectoryTools));
+    const createQuery: QoderQueryFactory = options => {
+      const original = f.createQuery(options);
+      const iterator = (async function* () {
+        for await (const frame of original) {
+          yield frame;
+          if (frame.type !== 'system' || frame.subtype !== 'init') continue;
+          yield { type: 'assistant', session_id: 'foreign', message: { content: [{ type: 'text', text: '旧回复' }] } };
+          yield { type: 'stream_event', session_id: 'foreign', event: { delta: { type: 'text_delta', text: '迟到内容' } } };
+        }
+      })();
+      return Object.assign(iterator, { close: original.close, initializationResult: original.initializationResult }) as ReturnType<QoderQueryFactory>;
+    };
+    const result = await runQoderCanvasTurn(data, { createQuery, resolveEntry: () => entry });
+    expect(f.options.resume).toBe('existing-session');
+    expect(result.text).toBe('完成。');
+    expect(data.onEvent.mock.calls.flatMap(([event]) => event.type === 'content-delta' ? [event.delta] : [])).toEqual(['完成。']);
+  });
+  it.each(['started', 'discarded', 'stalled', 'unconfirmed', 'write-error'] as const)('uses non-interrupting input and waits for its matching %s receipt', async state => {
     const f = fixture(), ready = vi.fn<NonNullable<NativeCanvasTurnInput['onSteerReady']>>(), submitted = vi.fn();
     let post!: (message: SDKUserMessage) => void, release!: () => void;
     const incoming = new Promise<SDKUserMessage>(resolve => { post = resolve; });
@@ -76,11 +178,15 @@ describe('native Qoder canvas lifecycle', () => {
           yield { ...receipt, state: 'queued' as const };
           yield { ...receipt, command_uuid: 'another-command', state: 'completed' as const };
           await releaseReceipt;
-          yield { ...receipt, state };
+          if (state !== 'unconfirmed' && state !== 'write-error') yield { ...receipt, state: state === 'stalled' ? 'completed' as const : state };
         }
       })();
       return Object.assign(iterator, { close: original.close, initializationResult: original.initializationResult,
-        streamInput: async (source: AsyncIterable<SDKUserMessage>) => { for await (const item of source) post(item); },
+        streamInput: async (source: AsyncIterable<SDKUserMessage>) => {
+          for await (const item of source) post(item);
+          if (state === 'stalled' || state === 'unconfirmed') await new Promise<void>(() => {});
+          if (state === 'write-error') { await releaseReceipt; throw new Error('write failed'); }
+        },
       }) as ReturnType<QoderQueryFactory>;
     };
     const pending = runQoderCanvasTurn({ ...input(), onSteerReady: ready, onPromptSubmitted: submitted },
@@ -94,8 +200,9 @@ describe('native Qoder canvas lifecycle', () => {
     await new Promise(resolve => setImmediate(resolve));
     expect(outcome).not.toHaveBeenCalled();
     release();
-    await Promise.all([delivered, pending]);
-    expect(outcome).toHaveBeenCalledWith(state === 'started');
+    await pending;
+    await vi.waitFor(() => expect(outcome).toHaveBeenCalledWith(state === 'started' || state === 'stalled'));
+    await delivered;
     expect(submitted).toHaveBeenCalledOnce();
     expect(ready).toHaveBeenLastCalledWith(null);
     await expect(steer('late', '补充')).rejects.toThrow();
@@ -186,7 +293,7 @@ describe('native Qoder canvas lifecycle', () => {
       const attachmentResult = { content: [{ type: 'text', text: 'ATTACHMENT_BODY' }, { type: 'image', data: 'aW1hZ2U=', mimeType: 'image/png' }] };
       const callTool = vi.fn(async (name: string) => name === CANVAS_CHAT_ATTACHMENT_TOOL ? attachmentResult : { content: [{ type: 'text', text: 'SKILL_BODY' }] });
       const next = fixture(async () => {
-        expect((await next.call('tools/call', canvasRun(CREATIVE_SKILL_LOADER_TOOL, { name: 'quick-video-prompts' }))).result.content[0].text)
+        expect((await next.call('tools/call', canvasRun(CREATIVE_SKILL_LOADER_TOOL, { name: 'scene-reference' }))).result.content[0].text)
           .toBe('SKILL_BODY');
         expect((await next.call('tools/call', canvasRun(CANVAS_CHAT_ATTACHMENT_TOOL, { attachmentId: 'attached-1' }))).result).toEqual(attachmentResult);
       });

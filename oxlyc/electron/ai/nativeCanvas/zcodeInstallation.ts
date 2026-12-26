@@ -1,4 +1,5 @@
-import { execFile } from 'node:child_process'
+import { readClientPath, isClientFilename } from '../clientDiscovery/clientPaths'
+import { discoverWindowsClientPaths } from '../clientDiscovery/windowsClients'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -14,9 +15,10 @@ export type ZCodeInstallation = {
 type DiscoveryOptions = {
   env?: NodeJS.ProcessEnv; home?: string; platform?: NodeJS.Platform
   windowsLocations?: () => Promise<string[]>
+  force?: boolean
 }
 
-function installationPaths(platform: NodeJS.Platform, home: string, env: NodeJS.ProcessEnv) {
+function installationPaths(platform: NodeJS.Platform, home: string, env: NodeJS.ProcessEnv, discovered: string[]) {
   const override = env.OXLYC_ZCODE_DESKTOP_PATH?.trim().replace(/^"|"$/g, '')
   const name = platform === 'win32' ? 'ZCode.exe' : platform === 'darwin' ? 'ZCode.app' : 'zcode'
   if (override) {
@@ -26,9 +28,13 @@ function installationPaths(platform: NodeJS.Platform, home: string, env: NodeJS.
   if (platform === 'darwin') return [path.join('/Applications', name), path.join(home, 'Applications', name)]
   if (platform === 'win32') {
     const local = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local')
-    return [path.join(local, 'Programs'), env.ProgramFiles, env['ProgramFiles(x86)']]
+    const standard = [path.join(local, 'Programs'), env.ProgramFiles, env['ProgramFiles(x86)']]
       .filter((root): root is string => !!root && path.isAbsolute(root))
       .map(root => path.join(root, 'ZCode', name))
+    const selected = env === process.env ? readClientPath('zcode') : ''
+    const candidates = discovered.filter(file => path.isAbsolute(file) && !/^[/\\]{2}/.test(file))
+      .map(file => path.basename(file).toLowerCase() === 'zcode.exe' ? file : path.join(file, name))
+    return [selected, ...candidates, ...standard].filter(Boolean)
   }
   return [path.join('/opt/ZCode', name), path.join('/opt/zcode', name)]
 }
@@ -48,11 +54,11 @@ const allowedEnv = new Set([
 ])
 
 /** Locate the desktop distribution's own CLI. Opening preferences never starts ZCode or reads login data. */
-export function resolveZCodeInstallation(options: DiscoveryOptions = {}): ZCodeInstallation | null {
+export function resolveZCodeInstallation(options: DiscoveryOptions = {}, discovered: string[] = []): ZCodeInstallation | null {
   const env = options.env ?? process.env
   const platform = options.platform ?? process.platform
   let incomplete = false
-  for (const desktopPath of installationPaths(platform, options.home ?? os.homedir(), env)) {
+  for (const desktopPath of installationPaths(platform, options.home ?? os.homedir(), env, discovered)) {
     const mac = platform === 'darwin'
     if (!isFile(mac ? path.join(desktopPath, 'Contents/MacOS/ZCode') : desktopPath)) continue
     const resources = mac ? path.join(desktopPath, 'Contents/Resources') : path.join(path.dirname(desktopPath), 'resources')
@@ -79,35 +85,20 @@ export function resolveZCodeInstallation(options: DiscoveryOptions = {}): ZCodeI
   return null
 }
 
-// The official NSIS installer lets users choose another drive. Read only its
-// uninstall key, and never execute a command or uninstall string from the registry.
-const registryQuery = [
-  '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
-  "$key = 'Microsoft\\Windows\\CurrentVersion\\Uninstall\\268ce9e6-a30b-5890-ad18-d4b3ebba5377'",
-  "foreach ($root in 'HKCU:\\Software', 'HKLM:\\Software', 'HKLM:\\Software\\WOW6432Node') {",
-  '  Get-ItemPropertyValue -LiteralPath (Join-Path $root $key) -Name InstallLocation -ErrorAction SilentlyContinue',
-  '}',
-].join('\n')
-
-function windowsLocations(): Promise<string[]> {
-  const shell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe')
-  return new Promise(resolve => {
-    execFile(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', registryQuery],
-      { windowsHide: true, timeout: 5000, encoding: 'utf8', maxBuffer: 32768 },
-      (_error, stdout) => resolve(stdout.trim().split(/\r?\n/)))
-  })
+export function inspectZCodeExecutable(file: string): string | null {
+  if (!isClientFilename('zcode', file) || !isFile(file)) return null
+  const resources = path.join(path.dirname(file), 'resources')
+  return isFile(path.join(resources, 'glm/zcode.cjs')) && isFile(path.join(resources, 'config/provider/zcode-builtin.json')) ? file : null
 }
 
 export async function discoverZCodeInstallation(options: DiscoveryOptions = {}): Promise<ZCodeInstallation | null> {
-  const standard = resolveZCodeInstallation(options)
-  if (standard || (options.platform ?? process.platform) !== 'win32') return standard
-  for (const location of await (options.windowsLocations ?? windowsLocations)()) {
-    if (!path.isAbsolute(location) || /^[/\\]{2}/.test(location) || !isFile(path.join(location, 'ZCode.exe'))) continue
-    return resolveZCodeInstallation({ ...options, env: {
-      ...(options.env ?? process.env), OXLYC_ZCODE_DESKTOP_PATH: location,
-    } })
+  const env = options.env ?? process.env
+  if ((options.platform ?? process.platform) !== 'win32' || env.OXLYC_ZCODE_DESKTOP_PATH?.trim()) {
+    return resolveZCodeInstallation(options)
   }
-  return null
+  if (env === process.env && inspectZCodeExecutable(readClientPath('zcode'))) return resolveZCodeInstallation(options)
+  const candidates = await (options.windowsLocations?.() ?? discoverWindowsClientPaths('zcode', options.force)).catch(() => [])
+  return resolveZCodeInstallation(options, candidates)
 }
 
 /** The desktop launcher passes the user's relocated data directory to the CLI.

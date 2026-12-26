@@ -8,15 +8,12 @@ export function observeCanvasReadiness(
   onReady: (partial: boolean) => void,
   timeoutMs = 15_000,
 ): () => void {
-  let stopped = false, timer = 0, paint1 = 0, paint2 = 0, quietSince = 0
+  let stopped = false, timer = 0, paint1 = 0, paint2 = 0
   const started = performance.now()
   const decoded = new WeakMap<HTMLImageElement, { src: string; done: boolean }>()
   const stop = () => { stopped = true; clearTimeout(timer); cancelAnimationFrame(paint1); cancelAnimationFrame(paint2) }
-  const finish = (partial: boolean) => {
-    // Let React's image/placeholder updates and the decoded media reach a paint.
-    paint1 = requestAnimationFrame(() => { paint2 = requestAnimationFrame(() => { if (!stopped) { stop(); onReady(partial) } }) })
-  }
-  const scan = () => {
+  const finish = (partial: boolean) => { stop(); onReady(partial) }
+  const scan = (confirming = false) => {
     if (stopped) return
     const section = root.querySelector<HTMLElement>('.generation-canvas-v2')
     const stage = root.querySelector<HTMLElement>('.generation-canvas-v2__stage')
@@ -54,11 +51,12 @@ export function observeCanvasReadiness(
       }
       onProgress({ phase: 'previews', progress: total ? 55 + 40 * completed / total : 95, total, completed, partial })
       if (completed === total) {
-        if (!quietSince) quietSince = performance.now()
-        if (performance.now() - quietSince >= 160) { finish(partial); return }
-      } else quietSince = 0
+        // Recheck after paint so newly mounted previews count, without a fixed quiet period.
+        if (confirming) { finish(partial); return }
+        paint1 = requestAnimationFrame(() => { paint2 = requestAnimationFrame(() => scan(true)) })
+        return
+      }
     } else {
-      quietSince = 0
       onProgress({ phase: 'nodes', progress: 25, completed: 0, total: 0, partial: false })
     }
     if (performance.now() - started >= timeoutMs) { finish(true); return }

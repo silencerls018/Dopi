@@ -96,6 +96,46 @@ async function openByNumber(n) {
   await page.keyboard.press('Enter')
   await menu.locator('[data-choice^="canvas-"]').first().waitFor()
 }
+async function checkInProjectSwitch() {
+  const stage = page.locator('.generation-canvas-v2[data-viewport-ready=true] .generation-canvas-v2__stage')
+  const origin = stage.locator('[data-node-id="keep"]')
+  await origin.waitFor()
+  await page.locator('.canvas-loading-overlay').waitFor({ state: 'detached' })
+  // Playwright clicks auto-wait through a blocking cover. Observe the whole round trip.
+  const monitor = await page.evaluateHandle(() => {
+    const blocker = '.canvas-loading-overlay, .canvas-loading-underlay[data-loading=true], [inert] .generation-canvas-v2__stage'
+    let blockedBy = null
+    const observer = new MutationObserver(records => {
+      let active = document.querySelector(blocker)
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node instanceof Element) active ??= node.matches(blocker) ? node : node.querySelector(blocker)
+        }
+      }
+      if (active) {
+        blockedBy = active.className
+        observer.disconnect()
+      }
+    })
+    observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ['inert', 'data-loading'] })
+    return () => {
+      observer.disconnect()
+      return blockedBy
+    }
+  })
+  await episode(1).click()
+  await option('1-2').click()
+  await current.filter({ hasText: /^1-2$/ }).waitFor()
+  await stage.waitFor()
+  assert.equal(await stage.locator('[data-node-id]').count(), 0, 'Empty canvas must not retain the previous scene')
+  await episode(1).click()
+  await option('1-1').click()
+  await current.filter({ hasText: /^1-1$/ }).waitFor()
+  await origin.click()
+  await stage.locator('[data-node-id="keep"][data-selected=true]').waitFor()
+  assert.equal(await monitor.evaluate(stop => stop()), null, 'Switching within a project must never block the canvas')
+  await monitor.dispose()
+}
 try {
   await page.waitForURL(/index\.html/, { waitUntil: 'load' })
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1520, 980))
@@ -139,6 +179,7 @@ try {
   assert.equal(await current.textContent(), '1-1')
   assert.equal(await episode(1).count(), 0)
   await dock.locator(':scope > button[aria-label="上一页"]').click()
+  await checkInProjectSwitch()
   for (const [n, count] of [[2, 30], [3, 40], [4, 50], [5, 50]]) {
     await openByNumber(n)
     assert.equal(await options.count(), count)

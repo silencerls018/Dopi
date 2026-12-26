@@ -210,7 +210,9 @@
   margin-inline-start: auto;
   background: transparent;
 }
-.drama-card-prompt[open] { display: flex; flex-direction: column; }
+.drama-card-prompt[open] { display: flex; flex-direction: column; width: min(900px, 94dvw); overscroll-behavior: contain; }
+.drama-card-prompt .drama-version-fields { grid-template-columns: minmax(0, 1fr); overscroll-behavior: contain; }
+.drama-card-prompt .drama-version-fields select { max-width: 100%; }
 .drama-workspace .drama-card-prompt header { display: flex; gap: 12px; align-items: center; justify-content: flex-start; }
 .drama-card-prompt img { width: 76px; height: 56px; object-fit: contain; border-radius: 6px; background: var(--oxlyc-media-ground); }
 .drama-prompt-versions { display: flex; gap: 8px; overflow-x: auto; padding: 3px; }
@@ -228,10 +230,13 @@
   border-color: var(--oxlyc-accent);
 }
 .drama-card-prompt header h2 { overflow-wrap: anywhere; }
-.drama-workspace .drama-card-prompt .drama-version-fields .drama-writing-field textarea {
+.drama-workspace .drama-card-prompt .drama-version-fields .drama-writing-field > textarea {
   field-sizing: content;
-  min-height: min(24dvh, 9em);
-  max-height: min(50dvh, 34em);
+  min-height: min(32dvh, 16em);
+  max-height: min(58dvh, 36em);
+  font-size: 15px;
+  line-height: 1.75;
+  padding: 12px 16px;
   user-select: text;
 }
 

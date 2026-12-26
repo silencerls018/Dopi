@@ -154,15 +154,48 @@ const scenes = {
 export type Pastime = keyof typeof scenes
 export const pastimeKinds = Object.keys(scenes) as Pastime[]
 
+// A tap changes the ending of the current round, with the prop still in
+// the same hand. Durations allow its existing SVG animation to finish.
+const together: Record<Pastime, Take> = {
+  bubbles: { steps: [['reach', 2040], ['blink', 280], ['giggle', 1850]],
+    line: ['啵！碰到你的手指啦。', 'Pop! Right on your fingertip.'] },
+  tower: { steps: [['toyInnocent', 1530], ['reach', 920], ['cheer', 1990]],
+    line: ['你扶这边，我插旗！', 'You held it steady! I got the flag!'] },
+  drum: { steps: [['brace', 470], ['reachOut', 990], ['brace', 450], ['reachOut', 1900], ['wink', 1900]],
+    line: ['你敲一下，我回两下。', 'One beat from you, two from me.'] },
+  magic: { steps: [['nose', 940], ['hide', 650], ['reachOut', 1390], ['wink', 1950]],
+    line: ['你一点，兔兔就变成鸭鸭了！', 'One tap and my bunny is a duck!'] },
+  pinwheel: { steps: [['inhale', 750], ['reach', 1320], ['giggle', 2000]],
+    line: ['原来你也偷偷吹了！', 'You blew on it too!'] },
+  goldfish: { steps: [['toyPick', 1560], ['toyHug', 1510], ['reachOut', 1300], ['wave', 1900]],
+    line: ['它摇尾巴跟你说谢谢呢。', 'That little tail wiggle was for you.'] },
+  hoop: { steps: [['brace', 680], ['toyToe', 1200], ['reachOut', 1360], ['cheer', 1880]],
+    line: ['你帮我数，我就不会数乱了！', 'I can spin if you count!'] },
+  kite: { steps: [['brace', 980], ['reachOut', 1250], ['toyWatch', 1700], ['wave', 1900]],
+    line: ['你拉着线，我跟它挥手。', 'You hold the string. I’ll wave!'] },
+  flowers: { steps: [['reach', 1910], ['flower', 1300], ['bouquet', 1990]],
+    line: ['你碰过的那朵，开得最大。', 'The one you touched grew the biggest.'] },
+  boat: { steps: [['inhale', 910], ['reach', 1700], ['wave', 2250]],
+    line: ['船长，下一站去你那边！', 'Captain, next stop is your side!'] },
+}
+
+function sequence(kind: Pastime, script: Step[], line: PetText, left: boolean, random?: () => number) {
+  const beats = script.map(([pose, ms], index): PetFrame & { ms: number } => ({
+    pose, ms: random ? Math.round(ms * (.94 + random() * .12)) : ms, left,
+    memoryLine: index === script.length - 1 ? line : undefined,
+  }))
+  return { kind, beats }
+}
+
+export function pastimeReply(kind: Pastime, left: boolean) {
+  const { steps, line } = together[kind]
+  return sequence(kind, steps, line, left)
+}
+
 export function pastimeRound(kind: Pastime, round: number, random = Math.random) {
   const { setup, takes } = scenes[kind]
   const { steps, line } = takes[round % takes.length]
-  const script: Step[] = [...setup[round % setup.length], ...steps]
-  const left = random() < .5
-  const beats = script.map(([pose, ms], index): PetFrame & { ms: number } => ({
-    pose, ms: Math.round(ms * (.94 + random() * .12)), left, memoryLine: index === script.length - 1 ? line : undefined,
-  }))
-  return { kind, beats }
+  return sequence(kind, [...setup[round % setup.length], ...steps], line, random() < .5, random)
 }
 
 export function createPastimes(random = Math.random) {

@@ -38,7 +38,8 @@ export function createPetRig(canvas: HTMLCanvasElement, input: PetRigInput, cell
   const grid = new Float32Array((GRID + 1) ** 2 * 2)
   const world: PetAttention = {}
   let ctx: CanvasRenderingContext2D | null = null
-  let frame: ImageData
+  let frame: ImageData | undefined
+  let still: ImageData | undefined
   let current: PetPose | undefined, timer = 0, nextFocus = 0, nextPaint = 0
   let failed = false, slow = 0, focused = document.hasFocus()
 
@@ -59,16 +60,17 @@ export function createPetRig(canvas: HTMLCanvasElement, input: PetRigInput, cell
   }
 
   function prepare(size: number) {
-    if (frame && canvas.width === size) return
+    if (canvas.width === size && canvas.height === size) return
     canvas.width = canvas.height = size
-    ctx!.imageSmoothingQuality = 'high'
-    frame = ctx!.createImageData(size, size)
+    frame = undefined
     textures.clear()
   }
 
   function drawCell(sheet: HTMLImageElement, width: number, x: number, y: number) {
+    still = undefined
     const scale = sheet.naturalWidth / width
     const size = canvas.width
+    ctx!.imageSmoothingQuality = 'high'
     ctx!.clearRect(0, 0, size, size)
     ctx!.drawImage(sheet, x * scale, y * scale, CELL * scale, CELL * scale, 0, 0, size, size)
   }
@@ -140,18 +142,27 @@ export function createPetRig(canvas: HTMLCanvasElement, input: PetRigInput, cell
     const large = drawing === 'pinch' || drawing === 'squish' || drawing === 'pucker' || drawing === 'surprise'
     const size = resolution(large ? ceiling : Math.min(CELL, ceiling))
     prepare(size)
-    const pixels = texture(drawing)?.(motion)
-    if (!pixels) {
+    const face = texture(drawing)
+    if (!face) {
       stop(true)
       // The CSS fallback stays visible during decode or if a sheet fails.
       if (drawing !== current) schedule(now, 64)
       return
     }
+    const pixels = face.sample(motion)
     if ((large && (motion.held || motion.release)) || (drawing === 'wave' && motion.age < 1.25)) {
+      still = undefined
+      frame ??= ctx.createImageData(size, size)
       skin(grid, drawing, motion, size)
       drawSkin(grid, pixels, frame.data, size)
-    } else frame.data.set(pixels)
-    ctx.putImageData(frame, 0, 0)
+      ctx.putImageData(frame, 0, 0)
+    } else if (still?.data === pixels && face.bounds) {
+      // A cached, unwarped pose changes only under the eye mask.
+      ctx.putImageData(still, 0, 0, ...face.bounds)
+    } else {
+      still = new ImageData(pixels, size)
+      ctx.putImageData(still, 0, 0)
+    }
     if (canvas.dataset.petDrawing !== drawing) canvas.dataset.petDrawing = drawing
     if (motion.held || motion.release) {
       const rotate = motion.swing * 20

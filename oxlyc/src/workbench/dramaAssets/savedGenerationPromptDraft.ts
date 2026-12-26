@@ -1,15 +1,16 @@
-import { dramaPromptReadingVersions, inspectDramaPromptText, type DramaPromptLanguage } from '../../../electron/shared/drama/promptLanguage'
+import { builtinPortraitText, dramaPromptReadingVersions, inspectDramaPromptText, type DramaPromptLanguage } from '../../../electron/shared/drama/promptLanguage'
 import { wardrobePromptIssue } from '../../../electron/shared/drama/wardrobeContext'
 import { dramaWritingSource, savedDramaSkillPrompt, type DramaImageWriting, type ImagePromptText } from './generationWriting'
 import { withoutWritingReport } from '../../../electron/shared/drama/writingReport'
 import { inspectImagePrompt } from './imagePromptSelection'
 import { imagePromptBody } from './imagePromptBody'
+import { studioKey } from '../../../electron/shared/drama/studioPrompt'
 import type { LibraryDocument } from './librarySession'
 import type { DramaAsset } from './model'
 import type { PromptProfile } from './originalBreakdownMerge'
 import { poolNames, sourceWritingProfile } from './promptRewrite'
 
-export type SavedGenerationPromptSource = { kind: 'asset' } | { kind: 'skill'; id?: string }
+export type SavedGenerationPromptSource = { kind: 'asset' | 'template' } | { kind: 'skill'; id?: string }
 type PromptFields = { prompt: string; negativePrompt: string }
 export type SavedGenerationPromptDrafts = Record<string, {
   signature: string
@@ -21,39 +22,47 @@ export function savedGenerationPromptKey(assetId: string, source: SavedGeneratio
   return JSON.stringify([assetId, source.kind, source.kind === 'skill' ? source.id : undefined])
 }
 
-function cardMatchesSkill(doc: LibraryDocument, asset: DramaAsset, profile: PromptProfile | undefined, id?: string) {
-  if (id === undefined || !profile || !asset.sourcePrompt.trim()) return false
+export function cardWritingProfile(doc: LibraryDocument, asset: DramaAsset): PromptProfile | undefined {
+  const profile = sourceWritingProfile(doc.skillSource?.raw, asset)
+  if (!profile || !asset.sourcePrompt.trim()) return
   const source = doc.skillSource
-  if (!asset.writingProfile) {
+  if (!asset.writingProfile && !asset.importedWritingProfile) {
     // Independently added cards can share a project's global profile. Confirm this exact asset row.
     const pools = source?.raw.assets as Record<string, unknown> | undefined
     const rows = pools?.[poolNames[asset.category]]
     if (!Array.isArray(rows) || !rows.some(row => Array.isArray(row) && row[0] === asset.canonicalName &&
-      typeof row[2] === 'string' && row[2].trim() === asset.sourcePrompt.trim())) return false
+      typeof row[2] === 'string' && row[2].trim() === asset.sourcePrompt.trim())) return
   }
-  if (profile.promptSkillId !== undefined) return profile.promptSkillId === id
-  if (profile.mode === 'builtin') return id === ''
+  if (profile.promptSkillId !== undefined || profile.mode === 'builtin') return profile
   // Older analyses recorded the binding on the document. Its global profile must also match this card.
   const meta = source?.raw.meta as { prompt_profile?: PromptProfile } | undefined
   const documentProfile = meta?.prompt_profile
-  return !!id && !!profile.fingerprint && source?.promptSkillId === id && source.promptSource === profile.source &&
+  const id = source?.promptSkillId
+  return id && !!profile.fingerprint && source?.promptSource === profile.source &&
     documentProfile?.mode === profile.mode && documentProfile.source === profile.source && documentProfile.fingerprint === profile.fingerprint &&
     (documentProfile.promptSkillId === undefined || documentProfile.promptSkillId === id)
+    ? { ...profile, promptSkillId: id } : profile
 }
 
 export function readSavedGenerationPrompt(doc: LibraryDocument, asset: DramaAsset, source: SavedGenerationPromptSource, language: DramaPromptLanguage) {
   const direct = source.kind === 'asset'
-  const skill = direct ? undefined : savedDramaSkillPrompt(doc, asset.id, source.id)
-  const profile = sourceWritingProfile(doc.skillSource?.raw, asset)
-  const showCard = !skill && (direct || cardMatchesSkill(doc, asset, profile, source.id))
+  const profile = cardWritingProfile(doc, asset)
+  const cardId = profile?.promptSkillId ?? (profile?.mode === 'builtin' ? '' : undefined)
+  const matches = source.kind === 'skill' && source.id !== undefined && source.id === cardId
+  const adopted = matches && asset.writingProfile && !asset.studio?.texts[studioKey(asset.statePrompts?.[0]?.label ?? '', cardId!)] &&
+    !doc.preparedImageWritingBySkill?.[asset.id]?.[cardId!] &&
+    doc.preparedImageWriting?.[asset.id]?.promptSkillId !== cardId
+  const skill = source.kind === 'skill' && !adopted ? savedDramaSkillPrompt(doc, asset.id, source.id) : undefined
+  const showCard = !skill && (direct || matches || source.kind === 'template' && profile?.mode === 'external' && cardId === undefined)
   const state = showCard ? asset.statePrompts?.[0] : undefined
   const cardText = direct ? asset.prompt : asset.sourcePrompt
   const fromCard = (value: string) => !direct && showCard ? withoutWritingReport(value) : value
-  const rawPrompt = skill?.prompt ?? fromCard(showCard && cardText.trim() ? cardText : state?.prompt ?? '')
+  const sourceText = skill?.prompt ?? fromCard(showCard && cardText.trim() ? cardText : state?.prompt ?? '')
+  const editedCard = direct && asset.prompt !== asset.sourcePrompt
+  const rawPrompt = showCard && !editedCard ? builtinPortraitText(asset, sourceText, profile) : sourceText
   const card = skill?.verbatimPromptFields
     ? { versions: { kind: 'single' as const, text: rawPrompt }, hasNegative: false, negativePrompt: undefined, issue: undefined }
     : inspectImagePrompt(rawPrompt)
-  const editedCard = direct && asset.prompt !== asset.sourcePrompt
   const rawNegative = skill?.negativePrompt ?? (card.hasNegative || editedCard ? card.negativePrompt : state?.negativePrompt && fromCard(state.negativePrompt))
   const savedNegative = inspectDramaPromptText(rawNegative ?? '')
   const positive = card.issue ? { kind: 'ambiguous' as const, text: rawPrompt } : skill?.verbatimPromptFields ? card.versions : dramaPromptReadingVersions(card.versions)
@@ -75,15 +84,15 @@ export function readSavedGenerationPrompt(doc: LibraryDocument, asset: DramaAsse
     prompt, negativePrompt, editedFrom,
     promptLanguage: positive.kind === 'pair' ? language : skill?.promptLanguage,
     key: savedGenerationPromptKey(asset.id, source),
-    signature: JSON.stringify([skill ? 'skill' : showCard ? 'card' : 'empty', rawPrompt, rawNegative, skill?.profile ?? (showCard ? profile : undefined), skill?.promptLanguage]),
+    signature: JSON.stringify([skill ? 'skill' : showCard ? 'card' : 'empty', sourceText, rawNegative, skill?.profile ?? (showCard ? profile : undefined), skill?.promptLanguage]),
   }
 }
 
 export type SavedGenerationPrompt = ReturnType<typeof readSavedGenerationPrompt>
 
 /** The inherited project Skill and an explicitly selected Skill share the same saved text. */
-export function reusableSavedSkillWriting(doc: LibraryDocument, asset: DramaAsset, skillId: string, visible: boolean) {
-  const row = readSavedGenerationPrompt(doc, asset, { kind: 'skill', id: skillId }, doc.imagePromptLanguage ?? 'en')
+export function reusableSavedSkillWriting(doc: LibraryDocument, asset: DramaAsset, skillId: string, visible: boolean, template = false) {
+  const row = readSavedGenerationPrompt(doc, asset, template ? { kind: 'template' } : { kind: 'skill', id: skillId }, doc.imagePromptLanguage ?? 'en')
   const saved = row.original
   if (!saved?.prompt.trim() || wardrobePromptIssue(asset, saved.prompt, doc.library.assets)) return
   // A clearly separated, unlabelled pair can be adopted from the visible editor.

@@ -42,7 +42,7 @@ let writes = 0
 canvas.subscribe((state, previous) => {
   if (state.nodes.find(node => node.id === 'target')?.meta !== previous.nodes.find(node => node.id === 'target')?.meta) writes++
 })
-function load({ reference = 'edge', synced = false, vendorMissing = false, empty = false } = {}) {
+function load({ reference = 'edge', synced = false, vendorMissing = false, empty = false, omitSeed = false } = {}) {
   const source = { ...createGenerationNode({ id: 'source', kind: 'image', x: 900, y: 120 }),
     result: { type: 'image' as const, url: '/image/reference.png', createdAt: 1 }, status: 'success' as const,
     meta: { modelKey: 'fixture-other', modelVendor: 'fixture', vendor: 'fixture' },
@@ -54,7 +54,7 @@ function load({ reference = 'edge', synced = false, vendorMissing = false, empty
       ...(vendorMissing || empty ? {} : { modelVendor: 'libtv-live', vendor: 'libtv-live', imageModelVendor: 'libtv-live' }),
       ...(synced ? { libtvSchema: structuredClone(schema) } : {}),
       archetype: { id: synced ? `libtv-schema:${modelKey}` : 'libtv-lib-image-25-pro', modeId: reference === 'none' ? 't2i' : 'i2i' },
-      ratio: '16:9', resolution: '2K', seed: 1234, userCustomField: 'keep-me',
+      ratio: '16:9', resolution: '2K', ...(!omitSeed && { seed: 1234 }), userCustomField: 'keep-me',
       ...(reference === 'local' ? { referenceImageUrls: ['/image/local-reference.png'] } : {}),
     },
   }

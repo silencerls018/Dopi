@@ -1,4 +1,5 @@
 import type { BreakdownRequest, BreakdownSource } from './canvasBreakdownRequest'
+import { CanvasOperationRejected } from '../shared/canvasOperationRejected'
 
 const chatScript: BreakdownSource = { attachmentId: 'chat-script', title: '聊天剧本' }
 const normalize = (text: string) => text.normalize('NFKC').trim().toLowerCase()
@@ -73,7 +74,7 @@ export function canvasBreakdownSource(request: BreakdownRequest, current: Breakd
     const exact = matches.filter(item => item.attachmentId === chosen.attachmentId)
     if (exact.length === 1) return exact[0]
     if (matches.length === 1 && request.sources.filter(item => item.title === chosen.title).length === 1) return matches[0]
-    throw new Error('无法唯一定位上次选择的剧本，请单独附加要拆解的文件。')
+    throw new CanvasOperationRejected('无法唯一定位上次选择的剧本，请单独附加要拆解的文件。', 'analysis_source_missing')
   }
   const sources = request.script ? [...current, chatScript] : current
   if (sources.length) {
@@ -86,6 +87,6 @@ export function canvasBreakdownSource(request: BreakdownRequest, current: Breakd
   if (named.length === 1) return named[0]
   if (named.length > 1) return sourceRequired(named)
   if (mentionsSource.test(request.command))
-    throw new Error('找不到指定的剧本，请重新附加文件或粘贴正文。')
+    throw new CanvasOperationRejected('找不到指定的剧本，请重新附加文件或粘贴正文。', 'analysis_source_missing')
   return undefined
 }

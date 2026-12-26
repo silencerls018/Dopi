@@ -9,12 +9,12 @@ import type { RpcLaunch } from '../codexAgent/rpcClient';
 import { acpAbortable as abortable } from './acpRpc';
 import { replyWaitNotice } from './replyWaitNotice';
 import { buildNativeAccountEnv } from '../nativeAccountNetwork';
-import { resolveConfiguredWorkBuddyEntry } from '../workbuddyAgent/service';
+import { discoverConfiguredWorkBuddyEntry, type resolveConfiguredWorkBuddyEntry } from '../workbuddyAgent/service';
 import { buildWorkBuddyEnv } from '../workbuddyAgent/workerLaunch';
 import type { WorkBuddyEntry } from '../workbuddyAgent/installationDiscovery';
 import { createCanvasMcpClient } from './mcpClient';
 import type { NativeCanvasTurnInput } from './runtime';
-import { nativeCanvasSessionStore } from './sessionStore';
+import { nativeCanvasSessionStore, resolveAcpSessionId } from './sessionStore';
 import { nativePromptSkills, prepareNativeCanvasSkills } from './skillWorkspace';
 import { createWorkBuddyMcpRelay } from './workbuddyMcpRelay';
 import { WorkBuddyCanvasRpc, type WorkBuddyFrame } from './workbuddyRpc';
@@ -70,11 +70,13 @@ function requestedOperation(tool: Json): string {
   return '使用本轮清单以外的工具';
 }
 function historyUpdate(params: Json, update: Json): boolean {
+  // Older clients may supply replay metadata instead of a boolean. Explicit false is live.
+  const replay = (value: unknown) => value !== undefined && value !== false;
   for (const meta of [params._meta, update._meta]) {
     if (!object(meta)) continue;
-    if (meta['codebuddy.ai/historyReplay'] !== undefined) return true;
+    if (replay(meta['codebuddy.ai/historyReplay'])) return true;
     const nested = meta['codebuddy.ai'];
-    if (object(nested) && (nested.mode === 'history' || nested.historyReplay !== undefined)) return true;
+    if (object(nested) && (nested.mode === 'history' || replay(nested.historyReplay))) return true;
   }
   return false;
 }
@@ -83,7 +85,8 @@ function historyUpdate(params: Json, update: Json): boolean {
 export async function runWorkBuddyCanvasTurn(input: NativeCanvasTurnInput, dependencies: Dependencies = {}): Promise<NativeCanvasResult> {
   if (input.signal.aborted) throw new Error('已停止');
   if (!input.message.trim()) throw new Error('请输入消息');
-  const entry = (dependencies.resolveEntry || resolveConfiguredWorkBuddyEntry)();
+  const entry = dependencies.resolveEntry ? dependencies.resolveEntry() : await discoverConfiguredWorkBuddyEntry();
+  input.signal.throwIfAborted();
   if (!entry) throw new Error('未找到本机 WorkBuddy 官方 CLI，请在模型连接中安装并登录');
   const identity = { ...input, agent: 'workbuddy' as const };
   // Script breakdowns have their own execution scope. Asset previews use a fresh
@@ -250,12 +253,11 @@ export async function runWorkBuddyCanvasTurn(input: NativeCanvasTurnInput, depen
     let response = await abortable(connection.request(saved ? 'session/load' : 'session/new', {
       ...(saved ? { sessionId: saved.nativeThreadId } : {}), cwd: store.workspace, mcpServers: [],
     }), controller.signal);
+    sessionId = resolveAcpSessionId(saved, response.sessionId, 'WorkBuddy 恢复了不同会话，本轮未发送，原记录已保留。');
     if (relay) {
       status('正在连接 WorkBuddy 画布工具');
       await abortable(relay.listed, controller.signal);
     }
-    sessionId = saved?.nativeThreadId || (typeof response.sessionId === 'string' ? response.sessionId : '');
-    if (!sessionId) throw new Error('WorkBuddy 未返回原生会话标识');
     const changeModel = requestedModel && requestedModel !== 'auto' && (!object(response.models) || response.models.currentModelId !== requestedModel)
       ? requestedModel : undefined;
     if (input.reasoningEffort !== undefined) {

@@ -56,6 +56,7 @@ try {
   await page.evaluate(() => {
     localStorage.setItem('oxlyc:locale:v1', 'zh-CN')
     localStorage.setItem('oxlyc-color-scheme', 'dark')
+    localStorage.setItem('oxlyc.creation-presets.character-turnaround-prompt.v1', '已有的人物预设')
     for (const key of ['oxlyc:splash:v1', 'oxlyc:journey-tour:v1', 'oxlyc:canvas-gesture-hint:v1']) localStorage.setItem(key, 'seen')
     location.hash = '/studio'
   })
@@ -91,6 +92,19 @@ try {
   await page.getByRole('tab', { name: '通用', exact: true }).click()
   await page.locator('[data-interface-scale-settings] [data-interface-scale="system"]:checked').waitFor()
   assert.equal(await page.getByRole('tab', { name: '自动化与权限', exact: true }).count(), 0)
+  assert.equal(await page.getByRole('tab', { name: '创作预设', exact: true }).count(), 0)
+  const row = page.locator('[data-settings-section="creation-presets"]')
+  await row.getByRole('button', { name: '人物三视图' }).click()
+  const prompt = page.getByRole('dialog', { name: '人物三视图提示词' })
+  const editor = prompt.getByRole('textbox')
+  await expect(editor).toHaveValue('已有的人物预设')
+  await editor.fill('新的人物预设')
+  await prompt.getByRole('button', { name: '保存', exact: true }).click()
+  await prompt.waitFor({ state: 'hidden' })
+  assert.equal(await page.evaluate(() => localStorage.getItem('oxlyc.creation-presets.character-turnaround-prompt.v1')), '新的人物预设')
+  assert.equal(await page.evaluate(() => localStorage.getItem('oxlyc.creation-presets.scene-turnaround-prompt.v1')), null)
+  await row.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: path.join(output, 'three-view-settings.png') })
   const notifications = page.getByRole('switch', { name: '批量生成完成时系统通知', exact: true })
   const sound = page.getByRole('switch', { name: '批量生成完成提示音', exact: true })
   await page.waitForFunction(() => {

@@ -72,7 +72,7 @@ export function AssetLibraryToolbar({
   return <div ref={toolbar} className="drama-views" role="group" aria-label="资产制作">
     <div className="drama-view-tools">
       {preview}
-      <BatchWritingEntry key={projectId} projectId={projectId} disabled={!hasAssets} open={() => open('rewrite')} />
+      <BatchWritingEntry key={projectId} disabled={!hasAssets} open={() => open('rewrite')} />
       {analysis}
       {!preview && optionalActions}
     </div>

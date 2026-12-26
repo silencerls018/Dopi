@@ -1,16 +1,134 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getActiveThreadId, getActiveThread, syncActiveMessages } from './conversationThreads'
-import { flushConversationsNow, flushPendingConversationWrite, initConversationPersistence, loadProjectConversations, persistActiveProjectConversations, updateRoleConversationMessages } from './conversationPersistence'
+import {
+  flushConversationsNow, flushPendingConversationWrite, getConversationStorageIssue,
+  initConversationPersistence, isProjectConversationReady, loadProjectConversations,
+  persistActiveProjectConversations, retryConversationStorage, startNewConversation,
+  subscribeConversations, updateRoleConversationMessages,
+} from './conversationPersistence'
 import { startCanvasAssistantTurn } from '../generationCanvas/agent/canvasAssistantTurn'
 import { createCanvasReplyPublisher } from '../generationCanvas/agent/canvasReplyPublisher'
 import { useWorkbenchStore } from '../workbenchStore'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 
 const api = vi.hoisted(() => ({ read: vi.fn(async () => ({ ok: true, conversations: null })), write: vi.fn(async () => ({ ok: true })) }))
-vi.mock('../../desktop/bridge', () => ({ getDesktopBridge: () => ({ conversations: api }) }))
+vi.mock('../../desktop/bridge', () => ({ getDesktopBridge: () => ({ conversations: api, agents: {} }) }))
 
 let dispose: (() => void) | undefined
 afterEach(() => { dispose?.(); dispose = undefined; vi.useRealTimers(); vi.clearAllMocks() })
+
+describe('project conversation recovery', () => {
+  it('blocks writes and thread changes after a failed reread and retains late replies until recovery', async () => {
+    vi.useFakeTimers()
+    const id = 'failed-reread', role = 'canvas-assistant'
+    dispose = initConversationPersistence(() => id)
+    await loadProjectConversations(id)
+    const thread = getActiveThreadId(id, 'generation', 1, role)
+    const reply = { id: 'a', role: 'assistant' as const, content: '第一段', status: 'streaming' as const }
+    updateRoleConversationMessages('generation', role, thread, () => [reply], id)
+    await persistActiveProjectConversations(id)
+    api.write.mockClear()
+    api.read.mockResolvedValueOnce({ ok: false, conversations: null })
+    await loadProjectConversations(id)
+    expect(getConversationStorageIssue(id)).toBe('read')
+    expect(isProjectConversationReady(id)).toBe(false)
+    // Project navigation clears the visible panel. It must never erase the owning model.
+    useGenerationCanvasStore.getState().setGenerationAiMessages([])
+    startNewConversation('generation')
+    expect(getActiveThread(id, 'generation', 1, role).messages).toEqual([reply])
+    await expect(persistActiveProjectConversations(id)).rejects.toThrow()
+    updateRoleConversationMessages('generation', role, thread, messages =>
+      messages.map(m => ({ ...m, status: 'done', content: '全部完成' })), id)
+    flushConversationsNow(id)
+    expect(api.write).not.toHaveBeenCalled()
+    api.read.mockRejectedValueOnce(new Error('unavailable'))
+    await retryConversationStorage(id)
+    expect(getConversationStorageIssue(id)).toBe('read')
+    await retryConversationStorage(id)
+    expect(isProjectConversationReady(id)).toBe(true)
+    expect(getConversationStorageIssue(id)).toBeUndefined()
+    expect(useGenerationCanvasStore.getState().generationAiMessages[0]).toMatchObject({ status: 'done', content: '全部完成' })
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(api.write).toHaveBeenCalledTimes(1)
+  })
+
+  it('notifies on save failures and retries only the latest snapshot of the owning project', async () => {
+    vi.useFakeTimers()
+    const id = 'failed-write', role = 'canvas-assistant'
+    let visible = id
+    dispose = initConversationPersistence(() => visible)
+    await loadProjectConversations(id)
+    const notified = vi.fn()
+    const unsubscribe = subscribeConversations(notified)
+    try {
+      api.write.mockResolvedValueOnce({ ok: false })
+      const panel = useGenerationCanvasStore.getState()
+      panel.setGenerationAiMessages([{ id: 'u', role: 'user', content: '第一条' }])
+      await vi.advanceTimersByTimeAsync(1100)
+      expect(notified).toHaveBeenCalled()
+      expect(getConversationStorageIssue(id)).toBe('write')
+      expect(isProjectConversationReady(id)).toBe(true)
+      visible = 'other-project'
+      await retryConversationStorage(id)
+      expect(api.write).toHaveBeenCalledTimes(1)
+      expect(getConversationStorageIssue(visible)).toBeUndefined()
+      visible = id
+      panel.setGenerationAiMessages([{ id: 'u', role: 'user', content: '最新的一条' }])
+      api.write.mockRejectedValueOnce(new Error('disk full'))
+      await retryConversationStorage(id)
+      expect(getConversationStorageIssue(id)).toBe('write')
+      notified.mockClear()
+      await retryConversationStorage(id)
+      expect(notified).toHaveBeenCalled()
+      expect(getConversationStorageIssue(id)).toBeUndefined()
+      expect(api.read).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1100)
+      expect(api.write).toHaveBeenCalledTimes(3)
+      expect(api.write).toHaveBeenLastCalledWith(id, expect.objectContaining({ roles: expect.objectContaining({
+        [role]: expect.objectContaining({ generation: expect.objectContaining({ threads: [
+          expect.objectContaining({ messages: [{ id: 'u', role: 'user', content: '最新的一条' }] }),
+        ] }) }),
+      }) }))
+    } finally { unsubscribe() }
+  })
+
+  it('does not let older, late failures override successful reads or writes', async () => {
+    const id = 'out-of-order'
+    dispose = initConversationPersistence(() => id)
+    let rejectOld!: (reason: Error) => void
+    api.read.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectOld = reject }))
+    const oldRead = loadProjectConversations(id)
+    await loadProjectConversations(id)
+    rejectOld(new Error('stale read'))
+    await oldRead
+    expect(isProjectConversationReady(id)).toBe(true)
+    api.write.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectOld = reject }))
+    const oldWrite = persistActiveProjectConversations(id)
+    await persistActiveProjectConversations(id)
+    rejectOld(new Error('stale write'))
+    await expect(oldWrite).rejects.toThrow()
+    expect(getConversationStorageIssue(id)).toBeUndefined()
+  })
+
+  it('defers a late reply while rereading and never saves over a newer project reset', async () => {
+    const id = 'reset-during-read', role = 'canvas-assistant'
+    dispose = initConversationPersistence(() => id)
+    await loadProjectConversations(id)
+    const thread = getActiveThreadId(id, 'generation', 1, role)
+    const reset = { ok: true, conversations: null, resetAt: 42 }
+    api.read.mockResolvedValueOnce(reset)
+    const reading = loadProjectConversations(id)
+    updateRoleConversationMessages('generation', role, thread, () => [
+      { id: 'late', role: 'assistant', content: '清空前的回复', status: 'done' },
+    ], id)
+    flushPendingConversationWrite(id)
+    expect(api.write).not.toHaveBeenCalled()
+    await reading
+    expect(getActiveThreadId(id, 'generation', 1, role)).not.toBe(thread)
+    expect(useGenerationCanvasStore.getState().generationAiMessages).toEqual([])
+    expect(api.write).not.toHaveBeenCalled()
+  })
+})
 
 describe('background creation conversation persistence', () => {
   it.each(['reload', 'export'])('includes buffered canvas text on %s without a delayed second write', async action => {
@@ -38,7 +156,7 @@ describe('background creation conversation persistence', () => {
       expect(api.write).toHaveBeenCalledWith(projectId, expect.objectContaining({
         roles: expect.objectContaining({ [roleId]: expect.objectContaining({
           generation: expect.objectContaining({ threads: expect.arrayContaining([expect.objectContaining({
-            messages: [{ id: 'partial', role: 'assistant', content: '开头和末尾' }],
+            messages: [{ id: 'partial', role: 'assistant', content: '开头和末尾', status: 'pending' }],
           })]) }),
         }) }),
       }))
@@ -65,7 +183,7 @@ describe('background creation conversation persistence', () => {
     expect(api.write).toHaveBeenCalledWith(project, expect.objectContaining({
       roles: expect.objectContaining({ [role]: expect.objectContaining({
         generation: expect.objectContaining({ threads: expect.arrayContaining([expect.objectContaining({
-          messages: [{ id: 'reply', role: 'assistant', content: '已更新' }],
+          messages: [{ id: 'reply', role: 'assistant', content: '已更新', status: 'done' }],
         })]) }),
       }) }),
     }))

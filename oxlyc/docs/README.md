@@ -6,6 +6,7 @@
 |---|---|
 | 安装、启动与稳定版本 | [仓库首页](../../README.md) · [Hermes 部署与升级](hermes-runtime-upgrade.md) |
 | 产品与日常使用 | [产品说明](../README.zh-CN.md) · [使用指南](user-guide.md) |
+| AI 助手与 MCP | [接入与操作](guide/capability-core-cli-mcp.md) · [架构及工具契约](mcp-architecture.md) · [验收与性能](testing/mcp-agent-validation.md) |
 | BOT 协作、职责与路由 | [BOT Crew Runtime](bot-crew-runtime.md) · [交付证据读取](crew-delivery-reading.md) |
 | 当前剧组规则、模板 | [受管岗位资源](../resources/film-crew-profiles-v2/profiles/) |
 | Antigravity 账号与 Hermes MCP | [工具接入](antigravity-hermes-tools.md) |

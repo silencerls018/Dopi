@@ -30,7 +30,7 @@ describe('canvas prompt task continuity', () => {
     const t = canvasPromptTask({ ...base, text: original, attachedId: 'a' })
     expect(t.instruction).toBe(original)
     expect(t.feedback?.target).toBe(a)
-    expect(t.feedback?.sourceQuestion).toBeUndefined()
+    expect(t.feedback?.unresolvedSource).toBeFalsy()
     expect(t.revisionNodeId).toBe('a')
     expect(t.promptEdit).toBeUndefined()
     expect(feedbackTurnInstruction('prompt')).not.toContain('继续询问审美方向')

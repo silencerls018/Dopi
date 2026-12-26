@@ -11,6 +11,7 @@ import {
   createProject,
   listProjects,
   listProjectsAsync,
+  listProjectsForTools,
   resetEmptyDraftGcGuard,
   sanitizeName,
 } from "./repository";
@@ -92,6 +93,13 @@ describe("listProjects 启动一次 GC（空白草稿回收）", () => {
     else process.env.OXLYC_SETTINGS_DIR = prevSettings;
     fs.rmSync(projectsRoot, { recursive: true, force: true });
     fs.rmSync(settingsRoot, { recursive: true, force: true });
+  });
+
+  it("MCP 列项目不回收其他客户端正在使用的空白草稿，也不消耗桌面首次回收标记", () => {
+    const draft = createProject({ name: "仍在编辑", draft: true });
+    expect(listProjectsForTools().some((p) => p.id === draft.id)).toBe(true);
+    expect(listProjectsForTools().some((p) => p.id === draft.id)).toBe(true);
+    expect(listProjects().some((p) => p.id === draft.id)).toBe(false);
   });
 
   it("首次列举回收草稿，二次列举不再回收本会话新建的草稿", () => {

@@ -5,7 +5,8 @@ import os from 'node:os'
 import crypto from 'node:crypto'
 import { loadCanvasCreativeSkill } from './canvasCreativeSkills'
 import { beginCanvasAssistantTurn, scopedCanvasParams } from './canvasAssistantScope'
-import { CANVAS_CREATIVE_SKILLS } from '../shared/canvasCreativeSkills'
+import { canvasResourceTools } from './mcpCanvasResources'
+import { CANVAS_CREATIVE_SKILLS, canvasCreativeSkillGuidance } from '../shared/canvasCreativeSkills'
 
 const application = vi.hoisted(() => ({ root: '' }))
 vi.mock('electron', () => ({ app: { getAppPath: () => application.root } }))
@@ -32,6 +33,18 @@ afterEach(async () => {
   release?.()
   vi.restoreAllMocks()
   await fs.rm(temporary, { recursive: true, force: true })
+})
+
+it('limits the creative catalog to the four active resources and rejects stale skill names', async () => {
+  const names = CANVAS_CREATIVE_SKILLS.map(skill => skill.name)
+  expect(names).toEqual(['character-reference', 'scene-reference', 'video-segments', 'storyboard-keyframes'])
+  const root = path.resolve('resources/canvas-creative-skills')
+  for (const name of ['quick-video-prompts', 'narrative-script']) {
+    expect(canvasCreativeSkillGuidance).not.toContain(name)
+    await expect(fs.access(path.join(root, name, 'SKILL.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(() => canvasResourceTools[0].build({ name })).toThrow('仅接受内置技能名')
+    await expect(loadCanvasCreativeSkill({ ...params, name })).rejects.toThrow('未知画布专业技能')
+  }
 })
 
 it('returns only the named application resource, its title and the exact content hash', async () => {

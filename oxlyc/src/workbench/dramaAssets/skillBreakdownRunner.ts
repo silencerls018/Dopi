@@ -10,7 +10,7 @@ import { resolveDramaPromptSelection } from './promptSkillSelection'
 import { readWritingSkillFiles } from './writingSkillReader'
 import type { CanvasAssistantAttachment } from '../../../electron/shared/canvasAttachments'
 import { isDramaDraftThread } from '../../../electron/shared/dramaSkill'
-import { canvasExecutionChoice } from './dramaExecutionSelection'
+import { canvasExecutionChoice, resolveDirectExecution } from './dramaExecutionSelection'
 
 export async function baseDigest(doc: LibraryDocument | null) {
   const raw = JSON.stringify(doc?.skillSource?.raw ?? null)
@@ -49,6 +49,10 @@ export async function runSkillBreakdown(
   const projectId = input.session.projectId
   let revision = input.revision
   const needsModel = !saved || breakdownNeedsModel(saved.draft)
+  if (needsModel && execution?.kind === 'api' && !execution.id && preferences.mode === 'direct') {
+    execution = await resolveDirectExecution(preferences)
+    signal.throwIfAborted()
+  }
   let directApiId: string | undefined
   const base = await baseDigest(document)
   if (saved && saved.base !== base) throw new Error('暂存期间项目已导入另一份总表。请另起拆解，以当前工作稿为准。')

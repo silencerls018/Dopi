@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { buildNativeAccountEnv } from '../nativeAccountNetwork';
-import { findDoubaoCli } from './discovery';
+import { discoverDoubaoCli } from './discovery';
 
-export { findDoubaoCli };
+export { discoverDoubaoCli };
 
 export interface DoubaoCliStatus {
   installed: boolean;
@@ -42,7 +42,7 @@ function inspect(executable: string, args: string[], signal?: AbortSignal): Prom
 const loginRequired = '豆包 CLI 尚未登录。请在豆包 CLI 账号设置中打开登录窗口，扫码登录后重新检测。';
 
 export async function probeDoubaoCli(options: { signal?: AbortSignal } = {}): Promise<DoubaoCliStatus> {
-  const executable = findDoubaoCli();
+  const executable = await discoverDoubaoCli();
   if (!executable) return { installed: false, authenticated: false, message: '未找到官方豆包 CLI，请安装 @bytedance/doubao-cli。' };
   const { code, stdout, stderr } = await inspect(executable, ['auth', 'status', '--verify'], options.signal);
   const output = [stdout, stderr].join('\n').trim();
@@ -61,7 +61,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export async function listDoubaoCliModels(options: { signal?: AbortSignal } = {}): Promise<DoubaoCliModel[]> {
-  const executable = findDoubaoCli();
+  const executable = await discoverDoubaoCli();
   if (!executable) throw new Error('未找到官方豆包 CLI。');
   const { code, stdout, stderr } = await inspect(executable, ['model', 'list', '--json'], options.signal);
   if (code !== 0) {

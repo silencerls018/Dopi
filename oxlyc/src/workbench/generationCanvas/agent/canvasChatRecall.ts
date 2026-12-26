@@ -53,7 +53,7 @@ function sameCanvas(turn: readonly WorkbenchAiMessage[], scope: Scope, scopedRol
 
 // Count JSON escaping as well. Preserve short messages verbatim and the end
 // of lengthy ones, where timing constraints and corrections often appear.
-function excerpt(text: string, budget: number) {
+export function canvasExcerpt(text: string, budget: number) {
   let size = Math.min(budget, text.length)
   while (size > 0) {
     const start = text.slice(0, Math.ceil(size / 2)).replace(/[\uD800-\uDBFF]$/u, '')
@@ -100,8 +100,8 @@ export function canvasChatRecall(text: string, history: readonly WorkbenchAiMess
   let budget = 5500
   rows.forEach((row, index) => {
     const available = Math.floor(budget / (rows.length - index))
-    if (row.user) row.user = excerpt(row.user, row.assistant ? Math.floor(available * 0.7) : available)
-    if (row.assistant) row.assistant = excerpt(row.assistant, available - (row.user ? JSON.stringify(row.user).length : 0))
+    if (row.user) row.user = canvasExcerpt(row.user, row.assistant ? Math.floor(available * 0.7) : available)
+    if (row.assistant) row.assistant = canvasExcerpt(row.assistant, available - (row.user ? JSON.stringify(row.user).length : 0))
     budget -= JSON.stringify(row).length
   })
   return boundary + '以下为近期消息摘录，按时间从早到晚排列，省略部分不可自行补全。\n' + JSON.stringify(rows.reverse())

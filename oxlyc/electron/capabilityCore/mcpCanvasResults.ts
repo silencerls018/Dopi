@@ -6,6 +6,9 @@ import { assetPromptRewriteTool } from '../shared/assetPromptRewriteTool'
 import { DRAMA_ANALYSIS_TOOL } from '../shared/dramaAnalysisTool'
 import { botShotTool } from '../bots/shotBlockingTool'
 import type { readCanvas } from './canvasGraph'
+import { filterLookup } from './mcpLookup'
+import { canvasContextResult } from './canvasContext'
+import { isRecord } from './mcpVersions'
 import { canvasReadView } from './canvasReadView'
 import { isCanvasAttachmentResult } from './canvasAttachmentResult'
 import { OXLYC_LIVE_DRAFT_UI_URI, buildOxlycDraftFromGenerate } from './mcpAppWidget'
@@ -43,7 +46,8 @@ export function canvasRejectionReceipt(error: unknown) {
 // 工具额外带 structuredContent.oxlycDraft（宿主注入 iframe/window.openai 渲活生成面板）+ _meta.ui.resourceUri
 // （标准）与 openai/outputTemplate（ChatGPT 别名）。always 附——宿主不支持则忽略这些附加字段（spec 设计），
 // 跨 Claude/ChatGPT/参考宿主通用（P4）；不 gate on 客户端声明，否则 ChatGPT 不声明该扩展就拿不到 widget。
-export async function buildToolResultPayload(transport: McpTransport, toolName: string, args: Record<string, unknown>, result: unknown): Promise<Record<string, unknown>> {
+export async function buildToolResultPayload(transport: McpTransport, toolName: string, args: Record<string, unknown>, result: unknown,
+  recovery = '请在 Dopi 原画布核对任务。'): Promise<Record<string, unknown>> {
   // The host has already delivered the full directory to the originating UI.
   // Keep the follow-up instructions, not a second directory or stale attachment IDs.
   if (transport.canvasTaskAuthorization && (toolName === DRAMA_ANALYSIS_TOOL || toolName === assetPromptRewriteTool.name)
@@ -69,13 +73,31 @@ export async function buildToolResultPayload(transport: McpTransport, toolName: 
     return { content: result.content, ...(result.isError ? { isError: true } : {}) }
   }
   if (toolName === 'oxlyc_read_canvas') {
-    return { content: [{ type: 'text', text: JSON.stringify(canvasReadView(result as ReturnType<typeof readCanvas>, args, { nativeOverview: transport.nativeCanvasOverview })) }] }
+    const view = args.context === undefined
+      ? canvasReadView(result as ReturnType<typeof readCanvas>, args, { nativeOverview: transport.nativeCanvasOverview })
+      : canvasContextResult(result)
+    const projected = transport.projectCanvasTools && !transport.allowedMethods ? { projectId: args.projectId, ...view } : view
+    return { content: [{ type: 'text', text: JSON.stringify(projected) }], structuredContent: projected }
   }
+  result = filterLookup(toolName, args, result)
   const preview = ((toolName==='oxlyc_generate' && args.intent==='image' && args.blockingForVideoNodeId) ||
     (toolName===botShotTool.name && args.action==='generate')) ? await transport.shotPreview?.(args,result) : undefined
   // The assistant resumes by Dopi's delivery id. Vendor task ids and duplicated
   // prompt/reference payloads belong only to the local generation record.
   const scoped = transport.canvasTaskAuthorization && toolName === 'oxlyc_generate'
+  // Recovery must stay inside the current catalog. Public connections can
+  // check the local receipt, but only a live canvas task can contact a vendor.
+  if (toolName === 'oxlyc_generate' && isRecord(result)
+    && (result.status === 'delivery_pending' || result.status === 'generation_unknown'
+      || (typeof result.instruction === 'string' && result.instruction.includes('oxlyc_generation_task')))) {
+    const deliveryId = isRecord(result.delivery) && result.delivery.id
+    result = {
+      ...result,
+      ...(result.taskId === undefined && typeof deliveryId === 'string' && { taskId: deliveryId }),
+      instruction: (result.status === 'delivery_pending' ? '已生成，交付待核对。' : '原任务结果待核对。') +
+        recovery + '不要重复生成。',
+    }
+  }
   const receipt = scoped && result && typeof result === 'object' && 'assets' in result && Array.isArray(result.assets)
     ? { ...result, assets: result.assets.map(asset => {
         if (!asset || typeof asset !== 'object') return asset
@@ -83,10 +105,19 @@ export async function buildToolResultPayload(transport: McpTransport, toolName: 
         return { id, type, url, text, assetId, width, height, model, downloadStatus }
       }) }
     : result
-  const payload: Record<string, unknown> = { content: [{ type: 'text', text: JSON.stringify(receipt, null, scoped ? undefined : 2) }, ...(preview ? [preview] : [])] }
+  const payload: Record<string, unknown> = { content: [{ type: 'text', text: JSON.stringify(receipt ?? null) }, ...(preview ? [preview] : [])] }
+  // Project the same safe object as the text fallback. Do not duplicate media,
+  // private drafts or unbounded skill text on the wire.
+  if (isRecord(receipt) && (payload.content as Array<{ text: string }>)[0].text.length <= 16_384
+      && ![CANVAS_CREATIVE_SKILL_TOOL, DRAMA_ANALYSIS_TOOL, assetPromptRewriteTool.name].includes(toolName)) {
+    payload.structuredContent = receipt
+  }
   const uiUri = TOOL_UI_RESOURCE[toolName]
   if (toolName === 'oxlyc_generate' && uiUri) {
+    const status = isRecord(receipt) ? receipt : {}
     payload.structuredContent = {
+      status: status.status, taskId: status.taskId, nodeId: status.nodeId, targetCanvasId: status.targetCanvasId,
+      ...(typeof status.instruction === 'string' && { instruction: status.instruction }),
       oxlycDraft: buildOxlycDraftFromGenerate({
         intent: typeof args.intent === 'string' ? args.intent : undefined,
         prompt: typeof args.prompt === 'string' ? args.prompt : undefined,

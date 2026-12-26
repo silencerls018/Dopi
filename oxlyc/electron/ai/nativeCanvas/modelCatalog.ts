@@ -55,9 +55,14 @@ function pageResult(result: CanvasMcpResult, query: CatalogQuery): CanvasMcpResu
     (!query.kind || model.kind.toLowerCase() === query.kind)
     && (!query.vendor || model.vendor.toLowerCase() === query.vendor)
     && (!query.query || ['kind', 'vendor', 'modelKey', 'label'].some(field => (model[field] as string).toLowerCase().includes(query.query))));
-  const page = models.slice(query.offset, query.offset + query.limit);
-  const nextOffset = query.offset + page.length < models.length ? query.offset + page.length : null;
-  return { ...result, content: [{ ...block, text: JSON.stringify({ ...parsed,models: page, total: models.length, offset: query.offset, nextOffset }) }] };
+  const rows = models.slice(query.offset, query.offset + query.limit);
+  const next = query.offset + rows.length;
+  const page = { ...parsed, models: rows, total: models.length, offset: query.offset, nextOffset: next < models.length ? next : null };
+  return {
+    ...result,
+    content: [{ ...block, text: JSON.stringify(page) }],
+    ...(result.structuredContent && { structuredContent: page }),
+  };
 }
 
 /** Opt-in native view: the underlying client still authorizes every request against its turn scope.

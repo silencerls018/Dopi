@@ -614,7 +614,8 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
     // 「接入 AI 编程助手」卡：读状态/配置 + 一键写入/撤销 ~/.claude.json。
     mcpInfo: () => invokeSync("oxlyc:capability:mcp-info"),
     mcpInfoAsync: () => ipcRenderer.invoke('oxlyc:capability:mcp-info-async'),
-    installMcp: (client?: string) => invokeSync("oxlyc:capability:mcp-install", client),
+    installMcp: (client?: string, policy?: { readOnly: boolean; canvasProfile: boolean }) =>
+      invokeSync("oxlyc:capability:mcp-install", client, policy),
     uninstallMcp: (client?: string) => invokeSync("oxlyc:capability:mcp-uninstall", client),
     // 实连验证（异步）：真起一次配置里那条命令握手，用来分辨「配置里有这行字」和「还真连得上」。
     verifyMcp: (client?: string) => ipcRenderer.invoke("oxlyc:capability:mcp-verify", client),

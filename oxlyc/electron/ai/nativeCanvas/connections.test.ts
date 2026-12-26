@@ -37,7 +37,7 @@ describe('native agent setup boundaries', () => {
 
   it('opens only the discovered Windows Doubao desktop for the user to manage its account', async () => {
     const executablePath = 'C:/fixture/Doubao/Application/app/Doubao.exe'
-    vi.spyOn(doubaoDesktop, 'resolveDoubaoLocation').mockReturnValue({ executablePath, dataDir: 'C:/fixture/Doubao/User Data' })
+    vi.spyOn(doubaoDesktop, 'discoverDoubaoLocation').mockResolvedValue({ executablePath, dataDir: 'C:/fixture/Doubao/User Data' })
     const open = vi.spyOn(shell, 'openPath').mockResolvedValue('')
     const login = vi.fn(), models = vi.fn()
     const connections = createNativeCanvasConnections({ login, models })
@@ -51,7 +51,7 @@ describe('native agent setup boundaries', () => {
   })
 
   it('does not open another application when the Doubao desktop is missing', async () => {
-    vi.spyOn(doubaoDesktop, 'resolveDoubaoLocation').mockReturnValue(null)
+    vi.spyOn(doubaoDesktop, 'discoverDoubaoLocation').mockResolvedValue(null)
     const open = vi.spyOn(shell, 'openPath')
     const connections = createNativeCanvasConnections({ models: vi.fn() })
     expect(await connections.openDoubaoAccountSwitcher()).toEqual({ ok: false, error: '未检测到 Windows 豆包客户端。' })

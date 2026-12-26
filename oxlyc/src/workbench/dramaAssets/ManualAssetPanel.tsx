@@ -1,13 +1,15 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { IconBox, IconBuildingSkyscraper, IconChevronDown, IconFileText, IconHanger, IconPhoto, IconPhotoPlus, IconUser, IconX } from '@tabler/icons-react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { IconBox, IconBuildingSkyscraper, IconChevronDown, IconFileText, IconHanger, IconUser, IconX } from '@tabler/icons-react'
 import { addManualAsset, manualAssetConflict, type ManualAsset } from '../../../electron/shared/drama/sceneSupplements'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
 import { DramaAssetGallery } from './DramaAssetGallery'
 import { manualEpisodeGroups } from './characterLooks'
-import { selectDramaImage } from './generation'
+import { cleanDramaErrorText, selectDramaImage } from './generation'
 import { categoryNames, type LibraryDocument, type LibrarySession } from './librarySession'
 import type { DramaAsset, DramaAssetCategory, DramaLibrary } from './model'
-import { bindDramaImage, importDramaImage } from './persistence'
+import { dramaFileError } from './persistence'
+import { appendCandidates, importPictures, type Picture } from './candidateUploads'
+import { CandidateOrder, ManualImageField } from './ManualPictures'
 import { ManualSceneField } from './ManualSceneField'
 import { resolveSceneChoice, type SceneChoice } from './manualSceneChoice'
 import './manualAssetPanel.css'
@@ -19,7 +21,6 @@ const lookTitles = { character: '添加造型或状态', scene: '添加场景状
 const lookLabels = { character: '造型或状态名称', scene: '场景状态名称', prop: '道具状态名称' }
 const lookExamples = { character: '白色礼服', scene: '夜晚、雨后', prop: '完整、破损' }
 const emptyLibrary: DramaLibrary = { version: 1, title: '全剧资产', assets: [], scenes: [] }
-type Picture = File | { name: string; url: string }
 type Props = {
   session: LibrarySession
   doc: LibraryDocument | null
@@ -27,26 +28,16 @@ type Props = {
   initialScene: string
   initialCategory: DramaAssetCategory
   lookOf?: DramaAsset
+  initialLook?: 'outfit' | 'state'
   lookGroupName?: string
   added: (id: string, category: DramaAssetCategory, scenes: string[]) => void
   close: () => void
 }
 
-function PicturePreview({ picture, name }: { picture: Picture; name: string }) {
-  const [url, setUrl] = useState('')
-  useEffect(() => {
-    if ('url' in picture) { setUrl(picture.url); return }
-    const local = URL.createObjectURL(picture)
-    setUrl(local)
-    return () => URL.revokeObjectURL(local)
-  }, [picture])
-  return url && <img src={url} alt="" data-drama-preview-src={url} data-drama-preview-label={name || '资产图片'} />
-}
-
-export function ManualAssetPanel({ session, doc, loadError, initialScene, initialCategory, lookOf, lookGroupName, added, close }: Props) {
+export function ManualAssetPanel({ session, doc, loadError, initialScene, initialCategory, lookOf, lookGroupName, initialLook, added, close }: Props) {
   const library = doc?.library ?? emptyLibrary
   const [category, setCategory] = useState(lookOf?.category ?? initialCategory)
-  const [lookKind, setLookKind] = useState<'outfit' | 'state'>(lookOf?.category === 'character' ? 'outfit' : 'state')
+  const [lookKind, setLookKind] = useState<'outfit' | 'state'>(initialLook ?? (lookOf?.category === 'character' ? 'outfit' : 'state'))
   const [input, setInput] = useState('')
   const [variant, setVariant] = useState('')
   const [prompt, setPrompt] = useState('')
@@ -55,10 +46,10 @@ export function ManualAssetPanel({ session, doc, loadError, initialScene, initia
   const [scenes, setScenes] = useState<SceneChoice>({ ids: initialScene ? [initialScene] : [], added: [], input: '' })
   const selection = useMemo(() => resolveSceneChoice(library.scenes, scenes), [library.scenes, scenes])
   const nameField = useRef<HTMLInputElement>(null)
-  const upload = useRef<HTMLInputElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const guide = useRef(false)
-  const [picture, setPicture] = useState<Picture>()
+  const [pictures, setPictures] = useState<Picture[]>([])
+  const [progress, setProgress] = useState('')
   const [final, setFinal] = useState(true)
   const [picker, setPicker] = useState<HTMLButtonElement>()
   const [error, setError] = useState('')
@@ -81,28 +72,41 @@ export function ManualAssetPanel({ session, doc, loadError, initialScene, initia
   const fieldName = lookOf ? versionLabel : '资产名称'
   const disabled = busy || !validName || !hasScene || !!conflict || !!loadError || !!picker
   const help = !validName ? '请填写' + fieldName : !hasScene ? '请指定所属场次' :
-    picture ? (final ? '确认后直接使用这张图' : '这张图将保存为候选图') : '可稍后添加图片'
+    pictures.length > 1 ? '将按顺序添加 ' + pictures.length + ' 张候选图' :
+    pictures.length ? (final ? '确认后直接使用这张图' : '这张图将保存为候选图') : '可稍后添加图片'
   const example = lookOf && category === 'character' && lookKind === 'state' ? '淋雨、受伤' : lookExamples[category]
   function focusScene() {
     form.current?.querySelector<HTMLElement>('[data-scene-entry]')?.focus()
   }
   useLayoutEffect(() => {
-    if (!picture || !guide.current) return
+    if (!pictures.length || !guide.current) return
     guide.current = false
     if (!validName || conflict) nameField.current?.focus()
     else if (!hasScene) focusScene()
     else form.current?.querySelector<HTMLButtonElement>('button[type=submit]')?.focus()
-  }, [picture, validName, conflict, hasScene])
+  }, [pictures, validName, conflict, hasScene])
 
-  function choose(value: Picture) {
-    if (!('url' in value) && (value.size > 64 * 1024 * 1024 || !value.size || value.type && !value.type.startsWith('image/'))) {
-      setError('请选择不超过 64 MB 的有效图片。')
-      return
-    }
+  function changePictures(next: Picture[]) {
+    setPictures(next)
+    if (!next.length) setFinal(true)
+    else if (next.length > 1) setFinal(false)
     setError('')
-    guide.current = true
-    setPicture(value)
-    setPicker(undefined)
+  }
+
+  function choose(values: Picture[], replace = false) {
+    const invalid: string[] = []
+    const valid = values.filter(value => {
+      const reason = 'url' in value ? '' : dramaFileError(value)
+      if (reason) invalid.push('「' + value.name + '」' + reason)
+      return !reason
+    })
+    if (valid.length) {
+      guide.current = true
+      changePictures(replace ? valid : [...pictures, ...valid])
+      if (values.length > 1) setFinal(false)
+      setPicker(undefined)
+    }
+    if (invalid.length) setError('已跳过 ' + invalid.length + ' 个文件，' + invalid[0])
   }
 
   async function save() {
@@ -115,16 +119,15 @@ export function ManualAssetPanel({ session, doc, loadError, initialScene, initia
       const id = next.assetId
       const saved = note.trim() ? { ...next.library, assets: next.library.assets.map(asset =>
         asset.id === id ? { ...asset, productionNote: note.trim() } : asset) } : next.library
-      // Keep the file local to the form until confirmation. Publish card and image in one revision.
-      const image = picture && ('url' in picture
-        ? await bindDramaImage(session.projectId, picture.url, picture.name)
-        : await importDramaImage(session.projectId, picture))
-      if (image && image.projectId !== session.projectId) throw new Error('图片不属于当前项目，请重新选择。')
+      // Publish the card and all chosen images in one revision, or keep the form open for correction.
+      const { images, error: failed } = await importPictures(session.projectId, pictures, setProgress)
+      if (failed) throw new Error(cleanDramaErrorText(failed) + ' 请移除该图片或重试。')
       await session.update(current => {
         if (current?.library !== doc?.library) throw new Error('资产库已更新，请核对后重新添加。')
         const generation = { ...current?.generation }
         if (generation[id]) throw new Error('此资产仍有历史图片，请使用其他名称。')
-        if (image) generation[id] = final ? selectDramaImage(undefined, image) : { status: 'review', history: [image] }
+        if (images.length) generation[id] = final && pictures.length === 1 ? selectDramaImage(undefined, images[0])
+          : appendCandidates({ status: 'review', history: [] }, images)
         const source = current?.skillSource
         return { ...current, version: 1, library: saved, layout: current?.layout ?? {}, generation,
           ...(source && { skillSource: { ...source, raw: { ...source.raw, dopi_asset_supplements: next.library.supplements } } }) }
@@ -134,6 +137,7 @@ export function ManualAssetPanel({ session, doc, loadError, initialScene, initia
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       saving.current = false
+      setProgress('')
       setBusy(false)
     }
   }
@@ -163,29 +167,8 @@ export function ManualAssetPanel({ session, doc, loadError, initialScene, initia
           })}
         </div>}
         <div className="drama-manual-main">
-          <div className="manual-image-column">
-            <div className="drama-manual-art">
-              <button type="button" data-upload-image aria-label={picture ? '更换图片' : '上传图片'} onClick={() => upload.current?.click()}
-                onDragOver={e => { e.preventDefault(); e.stopPropagation() }}
-                onDrop={e => {
-                  e.preventDefault(); e.stopPropagation()
-                  if (e.dataTransfer.files.length === 1 && !busy) choose(e.dataTransfer.files[0])
-                  else setError('请一次拖入一张图片。')
-                }}>
-                {picture ? <><PicturePreview picture={picture} name={name} /><span>更换图片</span></>
-                  : <><IconPhotoPlus size={28} stroke={1.5} aria-hidden="true" />上传图片<small>或拖入本地图片</small></>}
-              </button>
-              {picture && <button type="button" aria-label="移除图片" title="移除图片" onClick={() => { setPicture(undefined); setError('') }}><IconX size={14} /></button>}
-              <input type="file" hidden ref={upload} aria-label="直接上传图片" accept="image/*" onChange={e => {
-                const file = e.target.files?.[0]
-                e.target.value = ''
-                if (file) choose(file)
-              }} />
-            </div>
-            <button className="manual-image-library" type="button" aria-label="选择图片" onClick={e => { setError(''); setPicker(e.currentTarget) }}>
-              <IconPhoto size={16} aria-hidden="true" />从素材中选择
-            </button>
-          </div>
+          <ManualImageField pictures={pictures} name={name} busy={busy} choose={choose} clear={() => changePictures([])}
+            openGallery={trigger => { setError(''); setPicker(trigger) }} />
           <div className="drama-manual-name">
             <label><span>{fieldName} <small>必填</small></span>
               <input ref={nameField} name={lookOf ? 'stateName' : 'assetName'} aria-label={fieldName}
@@ -200,13 +183,14 @@ export function ManualAssetPanel({ session, doc, loadError, initialScene, initia
             <ManualSceneField scenes={library.scenes} episodes={episodes} value={scenes} selection={selection} onChange={setScenes} />
           </div>
         </div>
+        {pictures.length > 1 && <CandidateOrder pictures={pictures} change={changePictures} />}
         <div className="manual-extra">
           <button type="button" aria-label="备注" aria-expanded={more} onClick={() => setMore(!more)}>
             <IconFileText size={16} aria-hidden="true" />备注 <small>{note.trim() || prompt.trim() || !lookOf && version ? '已填写' : '选填'}</small>
             <IconChevronDown size={16} aria-hidden="true" />
           </button>
           {more && <div className="manual-extra-fields">
-            {picture && <label className="drama-check"><input type="checkbox" checked={final} onChange={e => setFinal(e.target.checked)} />设为定稿<small>取消后仅保存为候选图</small></label>}
+            {pictures.length === 1 && <label className="drama-check"><input type="checkbox" checked={final} onChange={e => setFinal(e.target.checked)} />设为定稿<small>取消后仅保存为候选图</small></label>}
             {!lookOf && <label>{versionLabel}
               <input aria-label={versionLabel} value={variant} onChange={e => setVariant(e.target.value)} placeholder={'选填，如 ' + example} />
             </label>}
@@ -225,7 +209,7 @@ export function ManualAssetPanel({ session, doc, loadError, initialScene, initia
       </p>}
       <footer>
         <div className="manual-guidance" aria-live="polite">
-          <span>{picture && (!hasScene || !validName) ? '图片已选好，' + help : help}</span>
+          <span>{progress || (pictures.length > 0 && (!hasScene || !validName) ? '图片已选好，' + help : help)}</span>
           {validName && !conflict && <small title={'@' + name}>画布引用 @{name}</small>}
         </div>
         <button type="button" disabled={busy} onClick={close}>取消</button>
@@ -233,7 +217,8 @@ export function ManualAssetPanel({ session, doc, loadError, initialScene, initia
       </footer>
     </form>
     {picker && <DramaAssetGallery projectId={session.projectId} assetName={name || categoryNames[category]} trigger={picker}
-      used={new Set()} busy={busy} error={error} onClose={() => { setPicker(undefined); setError('') }}
-      onPick={asset => choose({ url: asset.renderUrl, name: asset.name })} onUpload={choose} />}
+      used={new Set(pictures.flatMap(picture => 'url' in picture ? [picture.url] : []))} busy={busy} error={error}
+      onClose={() => { setPicker(undefined); setError('') }}
+      onChoose={choose} />}
   </section>
 }

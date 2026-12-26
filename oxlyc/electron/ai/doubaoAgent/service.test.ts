@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { readCatalog, setDefaultTextApi, upsertModelCatalogVendor, upsertModelCatalogModel, upsertModelCatalogVendorApiKey } from '../../catalog/catalogStore';
 import { resolveCatalogTextApi, resolveGeneralApiRuntimeWithCatalog } from '../../catalog/generalApiRuntime';
 import { readBotSelection, syncSavedBotModel, writeBotSelection } from '../../bots/botModelConfig';
+import { writeClientPath } from '../clientDiscovery/clientPaths';
 import { configureDoubaoAgent, getDoubaoAgentStatus, readDoubaoSettings, refreshDoubaoAgentModels, setDoubaoAgentEnabled, type DoubaoOptions } from './service';
 import type { DoubaoInventory } from './runtime';
 vi.mock('electron', async original => ({
@@ -122,6 +123,39 @@ it('only reports upstream acceptance after both receipt identities arrive and om
   expect((await request('专家','private fixture prompt')).response.status).toBe(200);
   expect(log.mock.calls.filter(([line])=>String(line).includes('豆包已受理'))).toHaveLength(1);
   expect(JSON.stringify(log.mock.calls)).not.toContain('private fixture prompt');
+});
+it('shows configured and detected paths separately, without sharing cached accounts across desktop installations', async () => {
+  let executablePath = 'D:/tools/Doubao.exe';
+  writeClientPath('doubao', executablePath);
+  options.location = async () => ({ executablePath, dataDir: path.join(root, 'doubao-user-data') });
+  expect((await setDoubaoAgentEnabled(true, options)).ok).toBe(true);
+  executablePath = 'E:/新的位置/Doubao.exe';
+  expect(await getDoubaoAgentStatus(options, false, true)).toMatchObject({
+    executablePath: 'D:/tools/Doubao.exe', resolvedPath: executablePath, installed: true, loggedIn: false, models: [],
+  });
+  expect((await request('快速', 'do not send')).response.status).toBe(422);
+  expect(seen).toHaveLength(0);
+  writeClientPath('doubao', '');
+  expect((await refreshDoubaoAgentModels(true, options)).status).toMatchObject({
+    executablePath: '', resolvedPath: executablePath, loggedIn: true,
+  });
+  expect((await request('快速', 'after refresh')).response.status).toBe(200);
+});
+it('drops a stale probe after the executable disappears and allows a clean probe after reinstallation', async () => {
+  const location = options.location;
+  let finish!: (value: DoubaoInventory) => void;
+  const probe = vi.fn(async () => fixture).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  options.probe = probe;
+  const pending = getDoubaoAgentStatus(options);
+  await vi.waitFor(() => expect(probe).toHaveBeenCalledOnce());
+  options.location = async () => null;
+  expect((await getDoubaoAgentStatus(options)).installed).toBe(false);
+  finish(fixture);
+  await pending;
+  options.location = location;
+  expect((await getDoubaoAgentStatus(options, false, true)).loggedIn).toBe(false);
+  expect((await getDoubaoAgentStatus(options)).loggedIn).toBe(true);
+  expect(probe).toHaveBeenCalledTimes(2);
 });
 it('uses existing global/BOT persistence and keeps explicit disabled choices without fallback',async()=>{
   await setDoubaoAgentEnabled(true,options);

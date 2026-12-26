@@ -12,7 +12,7 @@ import { checkAntigravityLogin } from './antigravityAgent/workerLaunch';
 import { launchNativeMedia } from './nativeMedia/launch';
 
 vi.mock('node:child_process', async importOriginal => ({ ...await importOriginal<typeof import('node:child_process')>(), spawn: vi.fn() }));
-vi.mock('./nativeMedia/inventory', () => ({ mediaEntry: () => ({ hostExe: 'native-fixture', runtimeScript: 'runtime.js', installDir: '.' }) }));
+vi.mock('./nativeMedia/inventory', () => ({ mediaEntry: async () => ({ hostExe: 'native-fixture', runtimeScript: 'runtime.js', installDir: '.' }) }));
 let root: string;
 const entry = { hostExe: 'native-fixture', runtimeScript: 'runtime.js', installDir: '.' };
 function fakeChild() {
@@ -36,13 +36,20 @@ afterEach(() => {
 });
 function lastEnv(): NodeJS.ProcessEnv { return (vi.mocked(spawn).mock.calls.at(-1)?.[2] as { env: NodeJS.ProcessEnv }).env; }
 describe('native launch boundaries use the account route', () => {
-  it.each(['qoder', 'workbuddy', 'antigravity'] as const)('%s media starts with the selected route, independently of text enablement', provider => {
+  it.each(['qoder', 'workbuddy', 'antigravity'] as const)('%s media starts with the selected route, independently of text enablement', async provider => {
     for (const follows of [false, true]) {
       setNativeAccountNetwork(provider, follows);
-      launchNativeMedia({ provider, kind: 'image', workDir: root, model: 'default', references: [] });
+      await launchNativeMedia({ provider, kind: 'image', workDir: root, model: 'default', references: [] });
       expect(lastEnv().HTTPS_PROXY).toBe(follows ? 'http://127.0.0.1:8765' : undefined);
       expect(lastEnv().NO_PROXY === '*').toBe(!follows);
     }
+  });
+  it('does not spawn when a media task is cancelled during discovery', async () => {
+    const controller = new AbortController();
+    const launch = launchNativeMedia({ provider: 'qoder', kind: 'image', workDir: root, model: 'default', references: [], signal: controller.signal });
+    controller.abort();
+    await expect(launch).rejects.toThrow('已取消');
+    expect(spawn).not.toHaveBeenCalled();
   });
   it.each(['workbuddy', 'antigravity'] as const)('%s account detection uses the same route and does not require a successful login to change it', async provider => {
     for (const follows of [false, true]) {

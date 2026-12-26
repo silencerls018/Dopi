@@ -6,7 +6,7 @@ import { CANVAS_CHAT_ATTACHMENT_TOOL } from '../../shared/canvasAttachments';
 import { canvasGenerationTargetDescription, generatedAssetReferenceSchema } from '../../shared/canvasAssistant';
 import { DELETE_SUBPROJECTS_TOOL } from '../../shared/deleteSubprojectsTool';
 import { botDramaAnalysisCatalog, DRAMA_ANALYSIS_TOOL, dramaAnalysisTool } from '../../shared/dramaAnalysisTool';
-import { ASSET_PROMPT_REWRITE_TOOL } from '../../shared/assetPromptRewriteTool';
+import { ASSET_PROMPT_REWRITE_TOOL, assetPromptRewriteTool, previousAssetPromptRewriteDescription } from '../../shared/assetPromptRewriteTool';
 import { ORGANIZE_CANVAS_TOOL, organizeCanvasTool } from '../../shared/organizeCanvasTool';
 import { FIND_CANVAS_NODES_TOOL } from '../../shared/findCanvasNodesTool';
 import { SCENE_CANVAS_TOOL, sceneCanvasTool, sceneDescriptionBeforeShotPreparation } from '../../shared/sceneCanvasTool';
@@ -27,6 +27,15 @@ const attachment = { name: CANVAS_CHAT_ATTACHMENT_TOOL, description: 'Read attac
   annotations: { readOnlyHint: true } };
 
 describe('creative Skill catalog migration', () => {
+  it.each(['canonical', 'json'] as const)('restores the prior asset writing catalog with exact readback (%s)', format => {
+    const { name, description, inputSchema } = assetPromptRewriteTool;
+    const { rules: _rules, promptView: _view, ...properties } = inputSchema.properties;
+    const current = { name, description, inputSchema };
+    const old = { name, description: previousAssetPromptRewriteDescription, inputSchema: { ...inputSchema, properties } };
+    const saved = nativeCanvasToolsHash([...original, old], format);
+    expect(nativeCanvasToolCatalogUpgrade([...original, current], saved, format)).toEqual({ relayTools: [current] });
+    expect(nativeCanvasToolCatalogUpgrade([...original, { ...current, description: 'other' }], saved, format)).toBeNull();
+  });
   it.each(['canonical','json'] as const)('relays publication only for the original flat analysis catalog (%s)', format => {
     const { name, description, inputSchema } = dramaAnalysisTool;
     const latest = { name, description, inputSchema };

@@ -5,6 +5,9 @@ import { confirmAndRunPlan } from '../generationCanvas/components/batchPlanPrevi
 import { confirmAndRunNode } from '../generationCanvas/runner/generationRunController'
 import { requestComfyuiCancel } from '../generationCanvas/runner/comfyuiTaskControl'
 import { interruptTask, retryFailedTasks, retryTask, revealTaskNode } from './taskCenterActions'
+import { confirmDialog } from '../../design/confirmDialogStore'
+
+vi.mock('../../design/confirmDialogStore', () => ({ confirmDialog: vi.fn() }))
 
 const documents = vi.hoisted(() => new Map<string, { nodes: GenerationCanvasNode[]; edges: [] }>())
 vi.mock('../generationCanvas/runner/generationOwner', () => ({
@@ -49,6 +52,25 @@ it('cancels only the background 01B run and reveals only the foreground 02 row',
   expect(requestComfyuiCancel).toHaveBeenCalledTimes(1)
 })
 
+it('checks for refunds before any retry, even when the first canvas has an ordinary failure', async () => {
+  const normal = queuedTask('01B', 'error')
+  const refund = queuedTask('02', 'error')
+  refund.node.error = '生图服务异常，积分将会在2小时内返还，请稍后重新生成 (taskId=123, kind=text_to_image)'
+  vi.mocked(confirmDialog).mockResolvedValue(false)
+  await retryTask(refund.rowId)
+  await retryFailedTasks([normal.rowId, refund.rowId])
+  expect(confirmDialog).toHaveBeenCalledTimes(2)
+  expect(confirmAndRunNode).not.toHaveBeenCalled()
+  expect(confirmAndRunPlan).not.toHaveBeenCalled()
+  vi.mocked(confirmDialog).mockResolvedValue(true)
+  await retryFailedTasks([normal.rowId, refund.rowId])
+  expect(confirmDialog).toHaveBeenCalledTimes(3)
+  expect(confirmAndRunPlan).toHaveBeenCalledTimes(2)
+  vi.mocked(confirmDialog).mockImplementationOnce(async () => { refund.node.runs![0].id = 'new'; return true })
+  await retryTask(refund.rowId)
+  expect(confirmAndRunNode).not.toHaveBeenCalled()
+})
+
 it('retries individual and grouped failures against each original project and canvas', async () => {
   const a = queuedTask('01B', 'error')
   const b = queuedTask('02', 'error')
@@ -57,6 +79,7 @@ it('retries individual and grouped failures against each original project and ca
   expect(confirmAndRunNode).toHaveBeenCalledExactlyOnceWith('shared', { origin: a.origin, expectedRunId: a.runId })
   await retryFailedTasks([a.rowId, b.rowId, c.rowId])
   expect(confirmAndRunPlan).toHaveBeenCalledTimes(3)
+  expect(confirmDialog).not.toHaveBeenCalled()
   for (const task of [a, b, c]) {
     expect(confirmAndRunPlan).toHaveBeenCalledWith(expect.objectContaining({ waves: [['shared']] }),
       { origin: task.origin, expectedRuns: new Map([['shared', task.runId]]) })

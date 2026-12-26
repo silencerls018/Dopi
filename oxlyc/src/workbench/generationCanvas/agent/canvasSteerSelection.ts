@@ -4,10 +4,10 @@ import { isScriptDocumentNode } from '../model/scriptDocument'
 
 // Only the live turn owns this snapshot. Never persist a second copy of the node
 // in the queue, or infer the original target from the current editor selection.
-export type CodexTurnSelection = { ids: ReadonlySet<string>; single?: GenerationCanvasNode }
+export type CanvasTurnSelection = { ids: ReadonlySet<string>; single?: GenerationCanvasNode }
 
-export function codexTurnSelection(nodes: readonly GenerationCanvasNode[], selected: readonly string[],
-  pin: GenerationCanvasNode | undefined, attachments: CanvasQueuedMessage['attachments']): CodexTurnSelection {
+export function canvasTurnSelection(nodes: readonly GenerationCanvasNode[], selected: readonly string[],
+  pin: GenerationCanvasNode | undefined, attachments: CanvasQueuedMessage['attachments']): CanvasTurnSelection {
   const ids = new Set(selected)
   // A pinned script is sent as the original file, without its empty text shell.
   const sentScript = pin && isScriptDocumentNode(pin) && attachments?.some(file =>
@@ -27,7 +27,7 @@ function sameSteerNode(original: GenerationCanvasNode, current?: GenerationCanva
 }
 
 /** turn/steer carries only text. It cannot send a new node, attachment or shortcut instruction. */
-export function queuedInputError(row: CanvasQueuedMessage, selection?: CodexTurnSelection, current?: GenerationCanvasNode) {
+export function queuedInputError(row: CanvasQueuedMessage, selection?: CanvasTurnSelection, current?: GenerationCanvasNode) {
   if (row.attachmentAction) return '快捷操作会在本轮结束后完整发送'
   if (row.attachments?.length || row.nativeSkill) return '这条消息含附件或 Skill，等本轮结束后完整发送'
   if (!selection) return row.pinnedNodeId ? '这条消息引用了画布节点，等本轮结束后完整发送' : undefined

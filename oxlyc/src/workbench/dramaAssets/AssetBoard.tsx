@@ -11,6 +11,8 @@ import { resolveDramaImagePreview, type DramaImagePreview } from './dramaImagePr
 import { dramaCardImage, dramaReservedAssetNames, namedDramaImages } from '../../../electron/shared/drama/imageVersions'
 import { boardAssetStatus, boardStatusNames } from './assetBoardSearch'
 import { CardImagePrompt, type CardImageTarget } from './CardImagePrompt'
+import { PendingWritingContext } from './usePendingWriting'
+import { AssetPromptReader } from './AssetPromptReader'
 import type { VersionPrompt } from './generationWriting'
 import type { SceneVariant, SceneVariantGroup } from './sceneVariants'
 import './assetWritingSelection.css'
@@ -146,6 +148,10 @@ export function AssetBoard({
       category, count: cards.length, clusters: boardClusters(cards, sceneVersions),
     }))
   }, [grouped, visible, sceneVersions])
+  const { review } = React.useContext(PendingWritingContext)
+  const pending = React.useMemo(() => new Set(review?.changed.map(c => c.asset.id)), [review])
+  const [readCard, setReadCard] = React.useState<string>()
+  const reading = readCard && doc.library.assets.find(item => item.id === readCard && !item.archived)
   const active = doc.library.assets.filter(isProductionAsset)
   const reservedNames = React.useMemo(() => dramaReservedAssetNames(doc.library.assets), [doc.library.assets])
   const ready = active.filter(a => doc.generation[a.id]?.selected?.url).length
@@ -240,17 +246,22 @@ export function AssetBoard({
           ))}
           {scenes.length > 4 && <button type="button" onClick={() => onInspect(asset.id)} title="查看所有出现场次">+{scenes.length - 4}</button>}
           {!scenes.length && <small>仅作参考</small>}
+          {(pending.has(asset.id) || asset.prompt.trim() || asset.sourcePrompt.trim() || doc.preparedImageWriting?.[asset.id] ||
+            Object.keys(doc.preparedImageWritingBySkill?.[asset.id] ?? {}).length > 0) && <button type="button" className="drama-card-read"
+              aria-label={(pending.has(asset.id) ? '候选提示词 · ' : '资产提示词 · ') + displayName} onClick={() => { onSelect?.(asset.id); setReadCard(asset.id) }}>
+              <IconFileText size={14} aria-hidden />{pending.has(asset.id) ? '候选提示词' : hasPrompt ? '资产提示词' : '提示词'}</button>}
           {hasPrompt && key && <button type="button" className="drama-card-read" aria-label={'查看 ' + displayName + ' 的图片提示词'}
             onClick={() => {
               onSelect?.(asset.id)
               setReader({ assetId: asset.id, mediaKey: key, name: displayName })
-            }}><IconFileText size={14} aria-hidden="true" />提示词</button>}
+            }}><IconFileText size={14} aria-hidden="true" />图片提示词</button>}
         </div>
       </article>
     )
   }
   return (
     <div ref={listRef} className="drama-asset-list" role="region" aria-label="资产列表" tabIndex={0}>
+      {!writingSelection && reading && <AssetPromptReader doc={doc} asset={reading} close={() => setReadCard(undefined)} />}
       {!writingSelection && reader && <CardImagePrompt target={reader} doc={doc} close={() => setReader(undefined)} onUsePrompt={onUsePrompt} />}
       {showReport && <article className="drama-report-card" tabIndex={0} aria-label="全剧总表"
         onDoubleClick={event => { if (!(event.target as Element).closest('button')) openReport() }}

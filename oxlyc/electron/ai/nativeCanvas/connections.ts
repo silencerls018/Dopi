@@ -19,11 +19,15 @@ type Dependencies = {
 export async function locateNativeCanvasClient(agent: NativeCanvasAgent): Promise<Location | null> {
   if (isCanvasSetupClient(agent)) {
     const entry = await resolveCanvasSetupEntry(agent, true)
-    return entry ? { path: entry.runtimeScript || entry.hostExe } : null
+    return entry ? { path: agent === 'qoder' ? entry.hostExe : entry.runtimeScript || entry.hostExe } : null
   }
   let resolved: string | undefined
   switch (agent) {
-    case 'doubao': resolved = (await import('../doubaoAgent/runtime')).resolveDoubaoLocation()?.executablePath; break
+    case 'doubao': {
+      const { discoverDoubaoLocation } = await import('../doubaoAgent/runtime')
+      resolved = (await discoverDoubaoLocation())?.executablePath
+      break
+    }
     case 'traedesktop': {
       const { discoverTraeDesktopInstallation } = await import('./traeDesktopDiscovery')
       resolved = (await discoverTraeDesktopInstallation())?.exePath
@@ -37,7 +41,7 @@ async function signIn(agent: NativeCanvasAgent, region?: 'cn' | 'global'): Promi
   switch (agent) {
     case 'codex': return (await import('../../roles/codexLogin')).startCodexSignIn()
     case 'workbuddy': {
-      const entry = (await import('../workbuddyAgent/service')).resolveConfiguredWorkBuddyEntry()
+      const entry = await (await import('../workbuddyAgent/service')).discoverConfiguredWorkBuddyEntry()
       if (!entry) return { ok: false, error: '未检测到 CodeBuddy CLI，请先按官方说明安装。' }
       const { shell } = await import('electron')
       await (await import('../workbuddyAgent/officialSdk')).loginOfficialCodeBuddy(entry, url => shell.openExternal(url))
@@ -45,13 +49,13 @@ async function signIn(agent: NativeCanvasAgent, region?: 'cn' | 'global'): Promi
     }
     case 'minimax': return (await import('./minimaxAcp')).startMiniMaxCanvasLogin(region)
     case 'qoder': {
-      const entry = (await import('../qoderAgent/service')).resolveConfiguredQoderEntry()
+      const entry = await (await import('../qoderAgent/service')).discoverConfiguredQoderEntry()
       if (entry && !entry.runtimeScript && process.platform === 'win32') return openNativeCliTerminal(entry.hostExe, 'qoder', 'qodercli', 'login')
       return (await import('../qoderAgent/ipc')).runQoderAgentLogin(entry)
     }
     case 'gemini': return (await import('../antigravityAgent/service')).openAntigravitySignIn()
     case 'trae': {
-      const entry = (await import('./traeAcp')).resolveTraeCanvasEntry()
+      const entry = await (await import('./traeAcp')).discoverTraeCanvasEntry()
       if (!entry) return { ok: false, error: '请先安装 TRAE CLI。' }
       return openNativeCliTerminal(entry.hostExe, 'trae', 'traecli', 'login')
     }

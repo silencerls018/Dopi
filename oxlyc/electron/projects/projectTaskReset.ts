@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execHermesPython } from '../ai/hermes/portableRuntimeProcess';
 import { clearProjectAgentHistory, hasUnsettledProjectAgentWork, listActiveAgentWork } from '../ai/hermes/agentChatIpc';
+import { clearPendingFiles } from '../capabilityCore/workspace/pendingFiles';
 import { hermesRoot } from '../ai/hermes/hermesHome';
 import { hermesRuntimeManager, resolveManagedHermesLaunch } from '../ai/hermes/runtimeManager';
 import { writeJsonFileAtomic } from '../jsonFile';
@@ -115,6 +116,7 @@ export async function resetProjectTaskHistory(projectId: string): Promise<Projec
         receipts.clearProject(id);
         clearProjectDesktopBotWork(id);
         clearProjectAgentHistory(id);
+        clearPendingFiles(id);
         invalidateProjectBotHome(nativeHome);
         return { projectId: id, deletedTasks, backupPath, resetAt };
       } catch (error) {

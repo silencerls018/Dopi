@@ -159,7 +159,8 @@ export function reconcileAnalysisIdentities(incoming: DramaLibrary, previous: Dr
       const matches = standard.length ? standard : (aliases.get(name) ?? []).map(row => row.asset)
       const ambiguous = roles.uncertain.get(key) ?? []
       const same = standard.length === 1 && standard[0]
-      if (!ambiguous.length && same && (asset.category !== 'character' || same.subjectId === asset.subjectId ||
+      const stageConflict = same && same.ageStage && asset.ageStage && same.ageStage !== asset.ageStage
+      if (!ambiguous.length && !stageConflict && same && (asset.category !== 'character' || same.subjectId === asset.subjectId ||
         same.subjectId.startsWith('role:supplement:') && normalize(same.subject) === normalize(asset.subject))) {
         target = same
       } else if (matches.length || ambiguous.length) {

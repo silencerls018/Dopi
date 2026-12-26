@@ -26,6 +26,8 @@ import { resolveWorkspaceFilePath } from "./workspaceFileIndex";
 import { listWorkspaceFilesForProject } from "./workspaceFileScan";
 import { registerWorkspaceFileDeleteIpc } from "./workspaceFileDelete";
 import { handleAssistantFile } from './assistantFile';
+import { handlePendingFile } from '../capabilityCore/workspace/pendingFiles';
+import { withProjectOperation } from '../projects/projectResetGuard';
 import { projectIdFromUrl } from '../ai/canvasProjectWindow';
 import { activateSceneFolder, deleteSceneFolder, ensureSceneFolder, renameSceneFolder } from "./sceneFolder";
 
@@ -116,6 +118,14 @@ export function createProjectWorkspaceIpc() {
       return { ok: true };
     });
     registerWorkspaceFileDeleteIpc({ readProject });
+    ipcMain.handle('oxlyc:workspace:pending-assistant-file', (event, payload) => {
+      const projectId = payload?.projectId;
+      const inProject = () => !!projectId && !!event.senderFrame && !event.senderFrame.parent &&
+        !event.sender.isDestroyed() && projectIdFromUrl(event.sender.getURL()) === projectId;
+      if (!inProject()) return { status: 'expired' };
+      return withProjectOperation(projectId, async () => inProject()
+        ? handlePendingFile(payload, projectDirById(projectId)) : { status: 'expired' });
+    });
     ipcMain.handle('oxlyc:workspace:assistant-file', (event, payload) => {
       if (payload?.action === 'preview' && (event.senderFrame?.parent || projectIdFromUrl(event.sender.getURL()) !== payload.projectId)) {
         throw new Error('请在图片所属的项目中预览。');

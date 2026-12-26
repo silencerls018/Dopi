@@ -189,7 +189,7 @@ describe('剧集资产生成请求', () => {
     await expect(generateDramaImage({ ...request, asset: outfit, references: [] })).rejects.toThrow('定妆底图')
     await generateDramaImage({ ...request, asset: outfit, references: [sourceUrl] })
     expect(submit.mock.calls.map(call => [call[1].kind, call[1].prompt])).toEqual([
-      ['text_to_image', portrait], ['image_edit', change],
+      ['text_to_image', portrait], ['image_edit', '保留图1人物的长相、发型、体型和构图，仅调整衣装。' + change],
     ])
     expect(submit.mock.calls[1][1].extras.referenceImages).toEqual([sourceUrl])
   })

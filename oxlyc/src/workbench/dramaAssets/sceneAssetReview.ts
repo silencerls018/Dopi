@@ -4,7 +4,7 @@ import { sceneAssetMatches, validMissingAsset, type MissingAsset } from '../../.
 import { bundledDramaSkillId } from '../../../electron/shared/dramaSkill'
 import { getDesktopBridge } from '../../desktop/bridge'
 import type { CanvasAssistantPreferences } from '../generationCanvas/agent/canvasAssistantPreferences'
-import type { DramaExecutionSelection } from './dramaExecutionSelection'
+import { resolveDirectExecution, type DramaExecutionSelection } from './dramaExecutionSelection'
 import type { DramaLibrary } from './model'
 import { catalogPrompt } from './originalBreakdown'
 import { requestSkillWorkDraft } from './skillAssistant'
@@ -60,7 +60,7 @@ export async function reviewSceneAssets(input: {
   projectId: string; canvasId: string; sceneId: string; text: string; library: DramaLibrary
   execution: DramaExecutionSelection; preferences: CanvasAssistantPreferences; signal: AbortSignal; onStatus: (s: string) => void
 }) {
-  const { projectId, text, sceneId, execution, signal } = input
+  const { projectId, text, sceneId, signal } = input
   if (!text.trim() || splitBreakdownUnits(text).length !== 1) throw new Error('请提供单独一场的剧本原文。')
   const assets = input.library.assets.filter(a => !a.archived && a.usages.some(u => u.sceneId === sceneId))
   const prompt = [
@@ -72,6 +72,9 @@ export async function reviewSceneAssets(input: {
   ].join('\n')
   const api = getDesktopBridge()?.dramaAssets
   if (!api) throw new Error('请在桌面端打开项目。')
+  const execution = input.execution.kind === 'api' && !input.execution.id && input.preferences.mode === 'direct'
+    ? await resolveDirectExecution(input.preferences) : input.execution
+  signal.throwIfAborted()
   const { revision } = await api.readDraft(projectId)
   signal.throwIfAborted()
   const token = await api.beginDraft(projectId, revision)

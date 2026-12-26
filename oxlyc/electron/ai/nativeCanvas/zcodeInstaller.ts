@@ -58,7 +58,7 @@ async function launchInstaller(file: string, args: string[]) {
 const defaults: Dependencies = {
   platform: process.platform, arch: process.arch,
   fetch: (url, options) => net.fetch(url, options),
-  present: async () => !!await discoverZCodeInstallation(),
+  present: async () => !!await discoverZCodeInstallation({ force: true }),
   verify: verifyPublisher, launch: launchInstaller,
 }
 

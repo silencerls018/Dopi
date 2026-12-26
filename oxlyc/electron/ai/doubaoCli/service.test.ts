@@ -5,7 +5,7 @@ const { find, execute } = vi.hoisted(() => ({ find: vi.fn(), execute: vi.fn() })
 vi.mock('../nativeAccountNetwork', () => ({
   buildNativeAccountEnv: (provider: string) => ({ TEST_PROVIDER: provider }),
 }));
-vi.mock('./discovery', () => ({ findDoubaoCli: find }));
+vi.mock('./discovery', () => ({ discoverDoubaoCli: find }));
 vi.mock('node:child_process', () => ({ execFile: execute }));
 
 beforeEach(() => {

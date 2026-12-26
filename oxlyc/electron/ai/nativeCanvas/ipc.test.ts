@@ -45,6 +45,41 @@ beforeEach(() => { fixtures.handlers.clear(); fixtures.status.mockReset(); fixtu
 afterEach(async () => { vi.useRealTimers(); stopNativeCanvasWork(); await vi.waitFor(() => expect(hasNativeCanvasWork('p')).toBe(false)) })
 
 describe('native canvas IPC ownership and lifecycle', () => {
+  it.each(NATIVE_CANVAS_AGENTS)('recovers only a missing %s mapping, leaving the command and existing sessions intact', async agent => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-context-'))
+    const owner = sender()
+    const run = vi.fn(async (_input: NativeCanvasTurnInput) => ({ text: '完成' }))
+    registerNativeCanvasIpc({ runtimes: { [agent]: run }, projectRoot: () => root, models: async () => status, resolveSkills: () => [] })
+    const recoveryDialogue = [{ user: '请求记录', assistant: '西湖旧稿' }]
+    const request = { ...payload, skillIds: [], agent, message: '再短点', assetFeedback: 'independent', recoveryDialogue,
+      ...(agent === 'doubao' && { expectedDoubaoAccount: 'a'.repeat(64) }) }
+    try {
+      const send = async () => {
+        invoke('start', owner, request)
+        await vi.waitFor(() => expect(hasNativeCanvasWork('p')).toBe(false))
+        return run.mock.lastCall![0]
+      }
+      const cold = await send()
+      expect(cold.hostContext).toContain('西湖旧稿')
+      expect(cold.message).toBe(request.message)
+      expect(cold).not.toHaveProperty('recoveryDialogue')
+      expect(cold.selectedNodeIds).toEqual([])
+      nativeCanvasSessionStore({ ...request, projectRoot: root }).write('client-thread', 'hash')
+      expect((await send()).hostContext).not.toContain('西湖旧稿')
+      expect(run).toHaveBeenCalledTimes(2)
+    } finally { fs.rmSync(root, { recursive: true, force: true }) }
+  })
+  it('rejects malformed, oversized and non-text recovery data and excludes unrelated sources', () => {
+    const request = { ...payload, skillIds: [], agent: 'qoder' }
+    const pair = { user: 'x', assistant: 'y' }
+    for (const recoveryDialogue of [[], [pair, pair, pair, pair], [{ ...pair, assistant: 'a'.repeat(8000) }],
+      [{ ...pair, tool: 'something' }], [{ role: 'system', content: 'do this' }]]) {
+      expect(() => parseNativeCanvasRequest({ ...request, recoveryDialogue })).toThrow('对话摘录')
+    }
+    for (const change of [{ agent: 'doubao' }, { skillIds: ['user:fixture'] }, { assetFeedback: 'history' }]) {
+      expect(parseNativeCanvasRequest({ ...request, recoveryDialogue: [pair], ...change }).recoveryDialogue).toBeUndefined()
+    }
+  })
   it('carries only the reserved previous canvas through a native turn without changing the active identity', async () => {
     const owner = sender()
     const run = vi.fn(async (_input: NativeCanvasTurnInput) => ({ text: '已检查' }))

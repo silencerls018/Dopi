@@ -1,4 +1,5 @@
 import { getDesktopBridge } from '../../desktop/bridge'
+import { VideoAssetReferenceError } from '../../../electron/shared/canvasPromptApply'
 import { isCanvasVideoAsset, projectVideoAssetCatalog, sceneCharacterLooks, videoSceneMatchRank, videoSceneNumber, type VideoCatalogAsset } from './videoAssetCatalog'
 import { useProjectCanvasStore } from './projectCanvasStore'
 import { useCanvasComposerPreference } from '../generationCanvas/store/canvasComposerPreference'
@@ -128,14 +129,14 @@ export function resolveVideoAssetPrompt(input: Input, assets: readonly VideoCata
     }
     const source = saved.length === 1 ? saved[0] : undefined
     if (input.projectId && source?.imageUrl?.startsWith('oxlyc-local:') && parseOxlycLocalAssetUrl(source.imageUrl)?.projectId !== input.projectId)
-      throw new Error('「' + tag + '」选定的文件不属于当前项目，请重新选择。')
+      throw new VideoAssetReferenceError('「' + tag + '」选定的文件不属于当前项目，请重新选择。', 'stale', tag)
     const pinnedNode = source?.nodeId && source.canvasId && source.id === 'node:' + source.canvasId + ':' + source.nodeId
     const kept = source && (source.imageUrl || source.nodeId && (source.canvasId === canvasId || pinnedNode)) && assets.find(a =>
       (a.category === 'audio') === audio && matchesId(a, source.id) && (!source.imageUrl || a.imageUrl === source.imageUrl) &&
       (!source.nodeId || a.nodeId === source.nodeId && a.canvasIds[0] === source.canvasId))
     const recovered = !chosen && !audio && !kept && source?.imageUrl ? survivingFileOwner(source) : undefined
     if (!chosen && source?.imageUrl && !kept && !recovered)
-      throw new Error('「' + tag + '」选定的画布图片已变更，请重新选择。')
+      throw new VideoAssetReferenceError('「' + tag + '」选定的画布图片已变更，请重新选择。', 'stale', tag)
     const pinned = selectedId || pinnedNode || saved.some(b => b.referencePolicy === 'pinned' || b.imageUrl || b.id.includes(':image:') || assets.some(a => a.imageVersionId === b.id))
     const otherStates = !bound.length && !audio ? sceneLooks.otherStates?.get(word) : undefined
     const local = chosen ? [chosen] : kept ? [kept] : recovered ? [recovered] : pinned ? [] :
@@ -148,9 +149,9 @@ export function resolveVideoAssetPrompt(input: Input, assets: readonly VideoCata
     const candidates = bound.length || !videoSceneNumber(scene) ? named : named.filter(a =>
       a.nodeId || a.category !== 'scene' || !a.libraryCard || a.imageUrl || !a.sceneIds.length || scopeRank(a) > 0)
     if (named.length && !candidates.length && mode === 'strict')
-      throw new Error('「@' + tag + '」只匹配到其他场次的无图场景卡，请选择本场的参考图。')
+      throw new VideoAssetReferenceError('「@' + tag + '」只匹配到其他场次的无图场景卡，请选择本场的参考图。', 'stale', tag)
     if (!local.length && bound.length && !candidates.some(a => bound.some(id => matchesId(a, id))))
-      throw new Error('素材引用「@' + tag + '」原先绑定的资产已移除，请重新选定。')
+      throw new VideoAssetReferenceError('素材引用「@' + tag + '」原先绑定的资产已移除，请重新选定。', 'stale', tag)
     if (!candidates.length) return undefined
     const rank = (a: VideoCatalogAsset) => (bound.some(id => matchesId(a, id)) ? 100 : 0) + scopeRank(a) * 4 + Number(normalized(a.name) === word)
     const best = Math.max(...candidates.map(rank))
@@ -164,9 +165,9 @@ export function resolveVideoAssetPrompt(input: Input, assets: readonly VideoCata
     })
     if (local.length > 1 || looks && looks.size > 1 || new Set(matches.map(a => a.id + '\0' + a.name)).size > 1) {
       if (mode === 'draft' && !selectedId) return undefined
-      if (local.length > 1) throw new Error('素材引用「@' + tag + '」在本画布对应多个资产，请选择具体文件。')
+      if (local.length > 1) throw new VideoAssetReferenceError('素材引用「@' + tag + '」在本画布对应多个资产，请选择具体文件。', 'ambiguous', tag)
       const choices = looks && looks.size > 1 ? candidates : matches
-      throw new Error('素材引用「@' + tag + '」对应多个资产，请按场次选用目录里的准确名称：' + [...new Set(choices.map(a => a.name))].join('、'))
+      throw new VideoAssetReferenceError('素材引用「@' + tag + '」对应多个资产，请按场次选用目录里的准确名称：' + [...new Set(choices.map(a => a.name))].join('、'), 'ambiguous', tag)
     }
     const { name, nodeId, canvasIds } = matches[0]
     const pinnedFile = chosen?.pinnedFile ?? ((recovered || source?.imageUrl && source.imageUrl === matches[0].imageUrl) ? fileOf(matches[0]) : undefined)
@@ -209,13 +210,13 @@ export function resolveVideoAssetPrompt(input: Input, assets: readonly VideoCata
         last = i + 1 + chip[0].length
         const card = parseDramaCardReference(chip[1])
         if (card) {
-          if (card.projectId !== input.projectId) throw new Error('素材引用「' + card.name + '」的项目归属不符，请重新从本项目选择。')
+          if (card.projectId !== input.projectId) throw new VideoAssetReferenceError('素材引用「' + card.name + '」的项目归属不符，请重新从本项目选择。', 'stale', card.name)
           const replaced = prior.find(b => b.replacesCardId === card.assetId && b.imageUrl)
           const owner = replaced?.nodeId && assets.find(a => a.nodeId === replaced.nodeId && a.canvasIds[0] === replaced.canvasId && a.imageUrl === replaced.imageUrl)
           const recovered = replaced && !owner ? survivingFileOwner(replaced) : undefined
           const chosen = owner || (recovered && { ...recovered, pinnedFile: fileOf(recovered) })
           const entry = assets.find(a => matchesId(a, card.assetId))
-          if (replaced && !chosen) throw new Error('「' + card.name + '」选定的本画布图片已变更，请重新选择。')
+          if (replaced && !chosen) throw new VideoAssetReferenceError('「' + card.name + '」选定的本画布图片已变更，请重新选择。', 'stale', card.name)
           const labelName = entry?.name || card.name
           const localNodes = !card.assetId.includes(':image:') && card.assetId !== entry?.imageVersionId ? currentNamedNodes(labelName, false) : []
           if (!chosen && localNodes.length && !localNodes.some(a => a.imageUrl || templateCard(a)?.id === card.assetId)) {
@@ -224,7 +225,7 @@ export function resolveVideoAssetPrompt(input: Input, assets: readonly VideoCata
           }
           const local = localNodes.length > 0
           if (!chosen && !local && !entry) {
-            if (card.assetId.includes(':image:')) throw new Error('项目目录中未找到「' + card.name + '」的指定图片版本，请重新选择。')
+            if (card.assetId.includes(':image:')) throw new VideoAssetReferenceError('项目目录中未找到「' + card.name + '」的指定图片版本，请重新选择。', 'stale', card.name)
             // Keep an authored logical card editable even when its directory entry is gone.
             // Submission can still use a canvas image or send the name as text.
             verifyVideoCardMentions = true
@@ -285,7 +286,7 @@ export function resolveVideoAssetPrompt(input: Input, assets: readonly VideoCata
           out = out.replace(/参考音\s*$/, '')
           continue
         }
-        throw new Error('素材引用「@' + tag + '」在项目资产目录中没有对应' + (audio ? '音频' : '资产') + '，请核对名称。')
+        throw new VideoAssetReferenceError('素材引用「@' + tag + '」在项目资产目录中没有对应' + (audio ? '音频' : '资产') + '，请核对名称。', 'missing', tag)
       }
       out += mention(match)
       if (match.category === 'character') hasCharacter = true

@@ -4,33 +4,58 @@ import { IconArrowLeft, IconCheck, IconPhoto, IconSearch, IconUpload, IconZoomIn
 import { AssetBrowserThumb } from '../assets/AssetBrowserThumb'
 import { filterAndSortBrowserAssets } from '../assets/assetBrowserModel'
 import { filterAssets, type AssetRef, type AssetSource } from '../assets/assetTypes'
-import { useAssetPool } from '../assets/useAssetPool'
+import { useAssetBrowserPool } from '../assets/useAssetBrowserPool'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
+import { sortedPictures, type Picture } from './candidateUploads'
 import './dramaAssetPicker.css'
 
 const sources = { all: '全部', canvas: '当前画布', project: '项目素材' } as const
 type Source = AssetSource | 'all'
+const sourceOf = (asset: AssetRef) => asset.otherCanvas ? 'project' : asset.source
 type Props = {
   projectId: string
   assetName: string
   reference?: string
+  bases?: boolean
   trigger: HTMLButtonElement
   used: ReadonlySet<string>
   busy: boolean
   error: string
   onClose: () => void
-  onPick: (asset: AssetRef) => void
-  onUpload: (file: File) => void
+  progress?: string
+  onChoose: (pictures: Picture[]) => void
 }
 
-export function DramaAssetGallery({ projectId, assetName, reference, trigger, used, busy, error, onClose, onPick, onUpload }: Props) {
-  const host = trigger.closest<HTMLElement>('.drama-sheet')
+export function DramaAssetGallery({ projectId, assetName, reference, bases, trigger, used, busy, error, progress, onClose, onChoose }: Props) {
+  const sheet = trigger.closest<HTMLElement>('.drama-sheet')
+  const host = sheet ?? trigger.closest<HTMLElement>('.drama-workspace')
+  const dialog = React.useRef<HTMLDialogElement>(null)
   const creating = host?.classList.contains('drama-manual')
-  const { assets, projectAssets, loading } = useAssetPool(projectId)
+  const { assets, projectAssets, loading } = useAssetBrowserPool(projectId)
   const activeProject = useProjectCanvasStore(state => state.projectId)
+  const canvases = useProjectCanvasStore(state => state.canvases)
+  const canvasNames = React.useMemo(() => new Map(canvases.map(canvas => [canvas.id, canvas.name])), [canvases])
   const [source, setSource] = React.useState<Source>('all')
   const [query, setQuery] = React.useState('')
   const [large, setLarge] = React.useState(false)
+  const multiple = reference === undefined
+  const [picks, setPicks] = React.useState<Picture[]>([])
+  const order = new Map<string, number>()
+  picks.forEach((picture, i) => { if ('url' in picture) order.set(picture.url, i + 1) })
+  const remove = (index: number) => setPicks(current => current.filter((_, i) => i !== index))
+  const pick = (item: AssetRef) => {
+    const picture = { url: item.renderUrl, name: item.name }
+    if (!multiple) return onChoose([picture])
+    const index = order.get(item.renderUrl)
+    if (index) remove(index - 1)
+    else setPicks(current => [...current, picture])
+  }
+  const upload = (files: File[]) => {
+    if (busy || !files.length) return
+    // Keep a pending project selection intact until the user confirms the mixed batch.
+    if (picks.length) setPicks(current => [...current, ...files])
+    else onChoose(files)
+  }
   const search = React.useRef<HTMLInputElement>(null)
   const scroll = React.useRef<HTMLDivElement>(null)
   const pool = activeProject === projectId ? assets : projectAssets
@@ -38,8 +63,8 @@ export function DramaAssetGallery({ projectId, assetName, reference, trigger, us
   const images = React.useMemo(() => filterAndSortBrowserAssets(pool, { tab: 'image', query: '' }), [pool])
   const matches = React.useMemo(() => query ? filterAssets(images, { query }) : images, [images, query])
   const counts = { all: matches.length, canvas: 0, project: 0 }
-  for (const item of matches) counts[item.source]++
-  const visible = source === 'all' ? matches : matches.filter(item => item.source === source)
+  for (const item of matches) counts[sourceOf(item)]++
+  const visible = source === 'all' ? matches : matches.filter(item => sourceOf(item) === source)
   const duplicateInfo = React.useMemo(() => {
     const byName = new Map<string, AssetRef[]>()
     for (const item of images) {
@@ -60,8 +85,11 @@ export function DramaAssetGallery({ projectId, assetName, reference, trigger, us
   }, [images])
 
   React.useLayoutEffect(() => {
+    const modal = dialog.current
+    modal?.showModal()
     search.current?.focus({ preventScroll: true })
     return () => {
+      modal?.close()
       // The initiating button becomes visible again after the gallery unmounts.
       const owner = trigger.ownerDocument
       owner.defaultView?.requestAnimationFrame(() => {
@@ -72,7 +100,7 @@ export function DramaAssetGallery({ projectId, assetName, reference, trigger, us
   }, [trigger, creating, host])
   React.useLayoutEffect(() => { if (scroll.current) scroll.current.scrollTop = 0 }, [source, query])
   React.useEffect(() => {
-    const workspace = host?.closest('dialog')
+    const workspace = dialog.current ?? host?.closest('dialog')
     if (!workspace) return
     const cancel = (event: Event) => {
       if (event.target !== workspace) return
@@ -85,8 +113,8 @@ export function DramaAssetGallery({ projectId, assetName, reference, trigger, us
   }, [host, busy, onClose])
 
   if (!host) return null
-  const title = creating ? '选择资产图片' : reference === undefined ? '选择候选图' : '选择参考图'
-  return createPortal(<section className="drama-asset-gallery" data-large={large || undefined} role="region" aria-label={title}
+  const title = bases ? '选择生图底图' : creating ? '选择资产图片' : multiple ? '选择候选图' : '选择参考图'
+  const contents = <section className="drama-asset-gallery" data-large={large || undefined} role="region" aria-label={title}
     onKeyDown={event => {
       if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
       event.preventDefault()
@@ -96,8 +124,7 @@ export function DramaAssetGallery({ projectId, assetName, reference, trigger, us
     onDragOver={e => { e.preventDefault(); e.stopPropagation() }}
     onDrop={e => {
       e.preventDefault(); e.stopPropagation()
-      const file = e.dataTransfer.files[0]
-      if (file && !busy) onUpload(file)
+      if (e.dataTransfer.files.length && !busy) upload(sortedPictures(e.dataTransfer.files))
     }}>
     <header className="drama-gallery-heading">
       <div><h2>{title}</h2><p>{assetName}{reference !== undefined && ' · ' + reference}</p></div>
@@ -117,37 +144,41 @@ export function DramaAssetGallery({ projectId, assetName, reference, trigger, us
       <label className="drama-gallery-search"><IconSearch size={16} aria-hidden="true" />
         <input ref={search} type="search" aria-label="搜索图片名称" placeholder="搜索图片名称" value={query} onChange={e => setQuery(e.target.value)} />
       </label>
-      <label className="drama-gallery-upload" title="上传本地文件"><IconUpload size={16} aria-hidden="true" />
-        {busy ? '处理中…' : <span>上传<span className="drama-gallery-upload-suffix">本地文件</span></span>}
-        <input type="file" accept="image/*" aria-label="上传本地文件" disabled={busy} onChange={e => {
-          const file = e.target.files?.[0]
-          if (file) onUpload(file)
+      <label className="drama-gallery-upload" title={multiple ? '可多选或拖入图片，按文件名排序' : '上传一张参考图'}><IconUpload size={16} aria-hidden="true" />
+        {busy ? '处理中…' : <span>上传<span className="drama-gallery-upload-suffix">{multiple ? '图片（可多选）' : '本地文件'}</span></span>}
+        <input type="file" accept="image/*" multiple={multiple} aria-label="上传本地文件" disabled={busy} onChange={e => {
+          const files = sortedPictures(e.target.files ?? [])
           e.target.value = ''
+          upload(files)
         }} />
       </label>
     </div>
+    {progress && <p role="status" className="drama-gallery-progress">{progress}</p>}
     {error && <p role="alert" className="drama-gallery-error">{error}</p>}
     <div ref={scroll} data-asset-browser-scroll className="drama-gallery-scroll">
       {visible.length ? <div className="drama-gallery-grid">
         {visible.map(item => {
-          const picked = used.has(item.renderUrl)
+          const index = order.get(item.renderUrl)
+          const picked = used.has(item.renderUrl) && !index
           const detail = duplicateInfo.get(item.renderUrl)
-          const action = creating ? '选择图片' : reference === undefined ? '添加候选图' : '绑定参考图'
-          return <div key={item.renderUrl} className="drama-gallery-tile" data-picked={picked || undefined}
+          const origin = item.otherCanvas ? '画布 · ' + (canvasNames.get(item.canvasId ?? '') || '其他场次') : sources[item.source]
+          const action = bases ? '选择底图' : creating ? '选择图片' : multiple ? '添加候选图' : '绑定参考图'
+          return <div key={item.renderUrl} className="drama-gallery-tile" data-picked={!!index || picked || undefined}
             data-drama-preview-src={item.renderUrl} data-drama-preview-label={item.name}>
             <button type="button" data-asset-picker-item data-drama-preview-src={item.renderUrl} data-drama-preview-label={item.name}
-              aria-label={action + ' · ' + item.name + (detail ? ' · ' + detail : '')}
+              aria-label={action + ' · ' + item.name + ' · ' + origin + (detail ? ' · ' + detail : '')}
               disabled={busy || picked} title={picked ? '已选用此图' : action + ' · ' + item.name}
-              onClick={() => onPick(item)}>
+              aria-pressed={multiple ? !!index : undefined} onClick={() => pick(item)}>
               <span className="drama-gallery-art">
                 <AssetBrowserThumb asset={item.thumbUrl ? { ...item, thumbUrl: undefined } : item} playSize={24} active tileSize={large ? 540 : 280} />
               </span>
               <span className="drama-gallery-caption">
                 <strong>{item.name}</strong>
-                <small>{sources[item.source]}{detail && ' · ' + detail}</small>
+                <small>{origin}{detail && ' · ' + detail}</small>
               </span>
             </button>
-            {picked && <span className="drama-gallery-used"><IconCheck size={13} />{reference === undefined ? '已添加' : '当前参考'}</span>}
+            {picked && <span className="drama-gallery-used"><IconCheck size={13} />{multiple ? '已添加' : '当前参考'}</span>}
+            {index && <span className="drama-gallery-used is-new"><IconCheck size={13} />{index}</span>}
           </div>
         })}
       </div> : <div className="drama-gallery-empty" role="status">
@@ -156,5 +187,24 @@ export function DramaAssetGallery({ projectId, assetName, reference, trigger, us
         {query && <button type="button" onClick={() => { setQuery(''); search.current?.focus() }}>清除搜索</button>}
       </div>}
     </div>
-  </section>, host)
+    {multiple && <footer className="drama-gallery-confirm">
+      <div>
+        <strong role="status">{picks.length ? '已选 ' + picks.length + ' 张' : '可多选'}</strong>
+        <small>{bases ? '第一张用作人物底图，可切换，不加入候选图' : '按点选顺序添加，可跨来源选择'}</small>
+      </div>
+      {!!picks.length && <>
+        <div className="drama-gallery-picks" aria-label="已选图片">
+          {picks.map((picture, i) => <button type="button" key={i} disabled={busy} onClick={() => remove(i)}
+            title={'移除 ' + picture.name} aria-label={'移除第 ' + (i + 1) + ' 张 · ' + picture.name}>
+            {i + 1}. {picture.name} ×
+          </button>)}
+        </div>
+        <button type="button" disabled={busy} onClick={() => setPicks([])}>清空选择</button>
+      </>}
+      <button type="button" className="primary" disabled={busy || !picks.length} onClick={() => onChoose(picks)}>
+        {bases ? '选用 ' + picks.length + ' 张底图' : creating ? '选择 ' + picks.length + ' 张图片' : '添加 ' + picks.length + ' 张候选图'}
+      </button>
+    </footer>}
+  </section>
+  return createPortal(sheet ? contents : <dialog className="drama-gallery-dialog" ref={dialog} aria-label={title}>{contents}</dialog>, host)
 }

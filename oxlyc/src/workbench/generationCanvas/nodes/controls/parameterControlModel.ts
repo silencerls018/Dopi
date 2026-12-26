@@ -15,7 +15,7 @@ import {
 import { normalizeOrientation, type Orientation } from '../../../../utils/orientation'
 import { ASPECT_RATIO_KEYS, normalizeAspectRatioToWH, parseAspectRatioValue } from '../aspectRatio'
 import { currentResultUrl } from '../../runner/referenceUrl'
-import { applyImageControlPreferences } from './imageControlPreferences'
+import { applyImageControlPreferences, withImagePortraitOptions } from './imageControlPreferences'
 import type { GenerationCanvasEdge, GenerationCanvasEdgeMode, GenerationCanvasNode } from '../../model/generationCanvasTypes'
 import type { WorkbenchAssetDto } from '../../../api/assetUploadApi'
 
@@ -170,7 +170,7 @@ export function getSlotThumbUrl(meta: Record<string, unknown>, paramKey: string,
   return resultPreviewUrl(nodes.find((n) => n.id === nodeRef))
 }
 
-const ASPECT_RATIO_ALIASES = ['aspect_ratio', 'aspectRatio', 'aspect', 'size', 'imageSize', 'videoSize', 'ratio', 'video_size', 'image_size', 'native_aspect_ratio']
+const ASPECT_RATIO_ALIASES = ['aspect_ratio', 'aspectRatio', 'aspect', 'size', 'imageSize', 'videoSize', 'ratio', 'video_size', 'image_size', 'native_aspect_ratio', 'native_AspectRatio']
 const DURATION_ALIASES = ['durationSeconds', 'videoDuration', 'duration', 'video_duration', 'length', 'clip_length']
 const RESOLUTION_ALIASES = ['resolution', 'videoResolution', 'video_resolution', 'output_resolution', 'outputResolution']
 const FORMAT_ALIASES = ['output_format', 'outputFormat', 'format', 'image_format']
@@ -522,7 +522,8 @@ export function buildDynamicControls(input: {
     controls.push(control)
     keys.forEach((key) => usedKeys.add(key))
   })
-  return input.isImageLike ? applyImageControlPreferences(controls) : controls
+  if (!input.isImageLike) return controls
+  return applyImageControlPreferences(controls).map(control => isAspectControl(control) ? withImagePortraitOptions(control) : control)
 }
 
 function defaultPatchForParameterControl(control: ModelParameterControl): Record<string, unknown> {
@@ -648,6 +649,12 @@ export function aspectControlChoice(control: AspectControl, value: unknown): str
   return aspectChoice(control.key, value, typeof option === 'string' ? option : option?.label)
 }
 
+function imageRatioGuide(control: AspectControl, value: unknown) {
+  const option = control.options.find(item => typeof item !== 'string' && item.value === value)
+  return option && typeof option !== 'string' && 'automaticRatio' in option
+    ? { key: control.key, ratio: value, auto: option.automaticRatio } : undefined
+}
+
 /** Keep the provider's actual key/value intact. The canvas mirror is for shape and cross-model selection. */
 export function manualAspectPatch(control: AspectControl, value: unknown): Record<string, unknown> | null {
   const choice = aspectControlChoice(control, value)
@@ -655,6 +662,7 @@ export function manualAspectPatch(control: AspectControl, value: unknown): Recor
   return {
     aspect_ratio: control.key === 'aspect_ratio' ? value : choice === 'auto' ? null : choice,
     aspect_ratio_user_set: true,
+    imageRatioGuide: imageRatioGuide(control, value),
     pendingAspectRatio: undefined,
   }
 }
@@ -679,6 +687,8 @@ export function modelAspectRatioPatch(
       : defaultPatchForCatalogControl({ ...control, defaultValue: value })
     const ratio = aspectControlChoice(control, value)
     if (control.key !== 'aspect_ratio') patch.aspect_ratio = ratio === 'auto' ? null : ratio
+    const guide = imageRatioGuide(control, value)
+    if (guide) patch.imageRatioGuide = guide
     return patch
   }
   return {}
@@ -689,6 +699,7 @@ export function removePreviousControlParams(
   controls: readonly DynamicModelControl[],
 ): Record<string, unknown> {
   const removable = new Set(controls.flatMap(controlStoredKeys))
+  removable.add('imageRatioGuide')
   return Object.fromEntries(
     Object.entries(meta).filter(([key]) => !removable.has(key)),
   )

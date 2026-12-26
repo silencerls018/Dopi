@@ -1,0 +1,159 @@
+.drama-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(245px, 34%) minmax(0, 1fr);
+  gap: clamp(14px, 2.4cqw, 30px);
+  align-items: start;
+  padding: 5px 0 14px;
+  font-size: 14px;
+}
+.drama-studio-gallery, .drama-studio-right, .drama-studio-skills {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.drama-studio-skills { gap: 5px; }
+.drama-studio-line, .drama-studio-base, .drama-studio-background, .drama-studio-output {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 9px;
+  min-width: 0;
+}
+.drama-workspace .drama-studio-line > button:not(.studio-picker-row),
+.drama-workspace .drama-studio-base > button, .drama-workspace .drama-studio-output > button {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 9px;
+  font-size: 13px;
+  line-height: 1.32;
+}
+.drama-studio-grid small, .drama-studio-editor small { color: var(--oxlyc-ink-60); font-size: 12px; overflow-wrap: anywhere; }
+.drama-studio-grid small[role='alert'], .drama-studio-grid small[role='status'] { color: var(--oxlyc-ink-80); }
+.drama-studio-grid h3 { margin: 0; font-size: 19px; line-height: 1.45; max-width: 100%; overflow-wrap: anywhere; }
+.drama-studio-spacer { flex: 1; }
+.drama-studio-right > .drama-studio-line > small, .drama-studio-gallery .drama-studio-line strong { margin-right: auto; }
+.drama-studio-right > .drama-studio-line > small { margin-left: auto; margin-right: 0; }
+.drama-workspace .drama-studio-grid [aria-pressed=true]:not(.node-inline-composer__model),
+.drama-workspace .drama-studio-right > .drama-studio-line button,
+.drama-workspace .drama-studio-prompt > .drama-studio-line:last-child button:last-child {
+  color: var(--oxlyc-accent);
+  background: var(--oxlyc-accent-soft);
+  border-color: color-mix(in srgb, var(--oxlyc-accent) 55%, var(--oxlyc-line));
+}
+.drama-studio-hero {
+  position: relative;
+  height: clamp(280px, 44cqw, 56vh);
+  border: 1px solid var(--oxlyc-line);
+  background: var(--oxlyc-paper);
+  border-radius: 13px;
+  overflow: hidden;
+}
+.drama-studio-empty {
+  width: 100%; height: 100%; padding: 12px;
+  display: flex; flex-direction: column; gap: 7px; justify-content: center; align-items: center;
+  color: var(--oxlyc-ink-70);
+}
+.drama-studio-empty strong { color: var(--oxlyc-ink); font-size: 16px; }
+.drama-studio-empty .drama-studio-sources { margin-top: 10px; }
+.drama-studio-sources { width: 100%; justify-content: center; }
+.drama-studio-sources > button { flex: 1 0 max-content; white-space: nowrap; }
+.drama-workspace .drama-studio-sources > button:last-child {
+  background: var(--oxlyc-accent-soft); color: var(--oxlyc-accent); border-color: var(--oxlyc-accent);
+}
+.drama-studio-base-heading { border-top: 1px solid var(--oxlyc-line); padding-top: 11px; margin-top: 3px; }
+.drama-workspace .drama-studio-base-options button[aria-pressed='true'] {
+  border-color: var(--oxlyc-accent); background: var(--oxlyc-accent-soft);
+}
+.drama-studio-hero > .drama-preview-picture, .drama-studio-thumbs .drama-preview-picture { width: 100%; height: 100%; }
+.drama-studio-gallery img { width: 100%; height: 100%; object-fit: contain; }
+.drama-studio-hero > span:not(.drama-preview-picture), .drama-studio-thumbs button > svg {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  color: var(--oxlyc-accent);
+  background: var(--oxlyc-paper);
+  font-size: 12px;
+  pointer-events: none;
+}
+.drama-studio-thumbs { display: flex; overflow: auto; gap: 7px; padding: 1px 0 3px; }
+.drama-workspace .drama-studio-thumbs button {
+  position: relative; padding: 2px; width: 58px; height: 68px; flex: none; border-radius: 9px;
+}
+.drama-studio-thumbs button > svg { padding: 0; inset: auto 3px 3px auto; }
+.drama-studio-thumbs img, .drama-studio-base img { border-radius: 6px; object-fit: cover; }
+.drama-studio-base { padding: 7px; border: 1px solid var(--oxlyc-line); border-radius: 8px; }
+.drama-studio-base .drama-preview-picture { width: 40px; height: 48px; }
+.drama-studio-base > div { flex: 1 1 92px; min-width: 0; overflow-wrap: anywhere; }
+.drama-studio-base strong { display: block; margin-top: 3px; }
+.drama-studio-gallery select { flex: 1 1 110px; min-width: 0; }
+.drama-studio-grid summary, .drama-studio-editor summary { color: var(--oxlyc-ink-70); cursor: pointer; font-size: 13px; }
+.drama-studio-gallery p, .drama-studio-editor p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow: auto; }
+.drama-workspace .drama-studio-skills .studio-picker-row {
+  display: flex; width: auto; margin: 0 0 0 auto; gap: 6px; min-height: 25px; font-size: 13px;
+}
+.drama-studio-skills .studio-picker-value { display: none; }
+.drama-studio-choices { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(28%, 150px), 1fr)); }
+.drama-workspace .drama-studio-choices button {
+  min-width: 0; text-align: left; padding: 9px 12px; border-radius: 9px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 14px;
+}
+.drama-studio-choices button strong { flex: 1; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.drama-studio-choices button small { padding: 1px 4px; border-radius: 4px; background: var(--oxlyc-ink-05); font-size: 11px; }
+.drama-studio-choices button span { flex: 0 0 100%; color: var(--oxlyc-ink-60); font-size: 12px; }
+.drama-studio-choices button span[data-saved=true] { color: var(--oxlyc-accent); }
+.drama-studio-prompt { border: 1px solid var(--oxlyc-line); background: var(--oxlyc-paper); border-radius: 11px; }
+.drama-studio-prompt > .drama-studio-line { padding: 8px 12px; }
+.drama-studio-background { border-left: 1px solid var(--oxlyc-line); padding-left: 9px; gap: 3px; font-size: 12px; color: var(--oxlyc-ink-70); }
+.drama-workspace .drama-studio-background button {
+  display: flex; align-items: center; gap: 4px; padding: 4px; border-color: transparent;
+}
+.drama-studio-background i { width: 13px; height: 13px; border: 1px solid var(--oxlyc-line); border-radius: 4px; }
+.drama-studio-text {
+  height: clamp(133px, 18vh, 205px);
+  padding: 12px 15px;
+  white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto;
+  user-select: text; line-height: 1.8;
+  border-block: 1px solid var(--oxlyc-line);
+  color: var(--oxlyc-ink-80);
+}
+.drama-studio-text[data-expanded=true] { height: auto; max-height: 66vh; }
+.drama-studio-prompt > .dp-palette { padding: 10px 13px; border-bottom: 1px solid var(--oxlyc-line); }
+.drama-studio-output { align-items: end; }
+.drama-studio-output fieldset { flex: 1 1 300px; }
+.drama-studio-output legend { color: var(--oxlyc-ink-60); font-size: 12px; }
+.drama-workspace .drama-studio-output button.primary { min-height: 39px; padding-inline: 15px; font-size: 14px; }
+.drama-studio-output .node-inline-composer__parameters > .generation-canvas-v2-node__params--parameters,
+.drama-studio-output .node-output-buttons { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.drama-studio-output .node-output-model-label { display: none; }
+.drama-studio-output .node-inline-composer__parameters button.node-inline-composer__model { flex: 1 1 130px; min-width: 0; color: var(--oxlyc-ink); }
+.drama-studio-output .node-output-buttons button[data-inline-output] {
+  display: inline-flex; gap: 6px; align-items: center; font-size: 13px; padding: 6px 8px;
+  min-height: 34px; color: var(--oxlyc-ink); background: var(--oxlyc-paper);
+  border: 1px solid var(--oxlyc-line); border-radius: 6px;
+}
+dialog.drama-studio-editor {
+  width: min(810px, 93vw); max-height: 90vh; overflow: auto;
+  padding: 21px; color: var(--oxlyc-ink); background: var(--oxlyc-paper);
+  border-radius: 15px; border: 1px solid var(--oxlyc-line);
+  box-shadow: var(--drama-shadow);
+}
+dialog.drama-studio-editor[open] { display: flex; flex-direction: column; gap: 13px; }
+dialog.drama-studio-editor::backdrop { background: var(--oxlyc-scrim); }
+.drama-studio-editor > * { flex-shrink: 0; }
+.drama-studio-editor textarea { width: 100%; min-height: 90px; line-height: 1.7; resize: vertical; }
+.drama-studio-editor > textarea { min-height: min(28vh, 290px); }
+.drama-studio-editor .drama-studio-line:first-child strong { flex: 1; overflow-wrap: anywhere; }
+.drama-studio-editor .drama-studio-line:last-child { justify-content: end; }
+@container dossier-detail (width < 810px) {
+  .drama-studio-grid { grid-template-columns: minmax(0, 1fr); }
+  .drama-studio-hero { height: clamp(200px, 44vh, 410px); }
+}
+@container dossier-detail (width < 420px) {
+  .drama-workspace .drama-studio-choices button { padding: 7px; }
+  .drama-studio-choices button small { display: none; }
+}

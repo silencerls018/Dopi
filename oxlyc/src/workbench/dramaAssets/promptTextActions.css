@@ -1,0 +1,50 @@
+.drama-workspace .drama-writing-field-heading {
+  align-items: center;
+  row-gap: 6px;
+  margin-block-end: 8px;
+}
+.drama-workspace .drama-writing-field-heading button,
+.drama-workspace .prompt-review-pair button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 3px 8px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.drama-workspace .drama-writing-field-heading .prompt-copy { min-width: 58px; }
+.drama-workspace .drama-expanded-prompt[open] {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: auto;
+  width: min(1024px, 94dvw);
+  height: 88dvh;
+  max-height: none;
+  max-width: none;
+  padding: clamp(12px, 2.4vw, 24px);
+  color: var(--oxlyc-ink);
+  background: var(--drama-panel, var(--oxlyc-paper));
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 16px;
+  box-shadow: var(--drama-shadow);
+  overscroll-behavior: contain;
+}
+.drama-expanded-prompt::backdrop { background: var(--oxlyc-scrim); }
+.drama-workspace .drama-expanded-prompt[open] > textarea[aria-label] {
+  flex: 1 1 auto;
+  width: 100%;
+  max-height: none;
+  min-height: 0;
+  field-sizing: fixed;
+  resize: none;
+  padding: clamp(12px, 2vw, 24px);
+  line-height: 1.85;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}

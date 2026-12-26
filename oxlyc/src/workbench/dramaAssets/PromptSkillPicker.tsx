@@ -8,6 +8,7 @@ import { importNativeCanvasSkill, listNativeCanvasSkills } from '../generationCa
 import { StudioPickerRow } from './StudioPickerRow'
 import { WritingSkillCards, type WritingSkillCard } from './WritingSkillCards'
 import { WritingSkillList, type WritingSkillChoice } from './WritingSkillList'
+import { templateSource } from './assetPromptSources'
 
 export const followProject = 'project:default'
 export const followAnalysis = 'analysis:rules'
@@ -20,11 +21,14 @@ type Props = {
   compact?: boolean
   inlineCards?: boolean
   studio?: boolean
+  dossier?: boolean
+  onSkillName?: (name: string) => void
   onSelectionUnavailable?: (missing: boolean) => void
   projectDefault?: string
   draftRuleName?: string
   existingPromptOption?: { value: string; label: string }
   imagePromptOption?: { value: string; label: string }
+  savedSources?: ReturnType<typeof import('./assetPromptSources').assetPromptSources>
   onInventoryDefault?: (id: string) => void
   onImportingChange?: (pending: boolean) => void
 }
@@ -33,7 +37,7 @@ const sourceNames = { folder: '文件夹', zip: 'ZIP', skill: '.skill', markdown
 const failure = (e: unknown) => e instanceof Error ? e.message : String(e)
 const changedEvent = 'oxlyc-drama-writing-skills-changed'
 
-export function PromptSkillPicker({ projectId, value, onChange, disabled, projectDefault, draftRuleName,
+export function PromptSkillPicker({ projectId, value, onChange, disabled, projectDefault, draftRuleName, savedSources, dossier, onSkillName,
   label = '提示词 Skill', compact, inlineCards, studio, existingPromptOption, imagePromptOption, onInventoryDefault, onImportingChange, onSelectionUnavailable }: Props) {
   const doc = useDramaDocument()
   const [installed, setInstalled] = useState<NativeCanvasSkill[]>([])
@@ -140,11 +144,13 @@ export function PromptSkillPicker({ projectId, value, onChange, disabled, projec
   const resolved = value === followProject ? projectDefault : value
   const chosenLocal = local.find(row => row.id === resolved)
   const chosenInstalled = visibleInstalled.find(row => row.id === resolved)
+  const currentName = chosenLocal?.name || chosenInstalled?.name || savedSources?.sources.get(resolved ?? '') || ''
+  useEffect(() => { onSkillName?.(currentName) }, [currentName, onSkillName])
   const inheritedLocal = local.find(row => row.id === projectDefault)
   const inheritedName = !projectDefault ? '总表规则' : inheritedLocal ? inheritedLocal.name +
     (inheritedLocal.fileName === inheritedLocal.name ? '' : ' · ' + inheritedLocal.fileName)
     : visibleInstalled.find(s => s.id === projectDefault)?.name || '先前选择的 Skill 不可用'
-  const missing = value && value !== followProject && value !== followAnalysis && value !== existingPromptOption?.value &&
+  const missing = value && value !== followProject && value !== followAnalysis && !(value === templateSource && savedSources?.template) && value !== existingPromptOption?.value &&
     value !== imagePromptOption?.value && !chosenLocal && !chosenInstalled
   const unavailable = loaded && (!!missing || (value === followProject && !!projectDefault && !chosenLocal && !chosenInstalled))
   useEffect(() => { onSelectionUnavailable?.(unavailable) }, [onSelectionUnavailable, unavailable])
@@ -176,6 +182,8 @@ export function PromptSkillPicker({ projectId, value, onChange, disabled, projec
     const cards: WritingSkillCard[] = []
     if (imagePromptOption) cards.push({ id: imagePromptOption.value, name: imagePromptOption.label,
       source: '直接编辑或再次生成', description: '使用当前图片保存的提示词', icon: IconFileText, builtIn: true })
+    if (savedSources?.template) cards.push({ id: templateSource, name: savedSources.template,
+      source: '已保存 · 使用模板原文', description: '直接使用资产卡上的模板正文', icon: IconFileText, builtIn: true })
     if (existingPromptOption) cards.push({ id: existingPromptOption.value, name: '直接用资产词', ariaLabel: existingPromptOption.label,
       source: '跳过写词模型', description: '使用资产提示词，可为本次生图修改原文', icon: IconPencil, builtIn: true })
     cards.push({ id: '', name: '按总表规则写词', ariaLabel: '使用总表默认规则',
@@ -183,16 +191,44 @@ export function PromptSkillPicker({ projectId, value, onChange, disabled, projec
     if (draftRuleName) cards.push({ id: followAnalysis, name: '沿用分析规则', source: draftRuleName,
       description: draftRuleName, icon: IconLink, builtIn: true })
     cards.push(...directorySkills, ...librarySkills)
+    for (const [id, name] of savedSources?.sources ?? []) {
+      const card = cards.find(item => item.id === id)
+      if (card) card.source = '已有提示词 · ' + card.source
+      else if (loaded) cards.push({ id, name, source: '已有提示词 · 本机未安装', description: '可查看并使用已保存的正文',
+        icon: IconFileText, builtIn: true })
+    }
+    const saved = resolved !== undefined && (savedSources?.sources.has(resolved) || resolved === templateSource)
     const choices = (onCommit?: () => void) => <WritingSkillCards label={label} value={value} cards={cards} onCommit={onCommit}
       onSelect={onChange} onAdd={kind => void manage(kind)} onRemove={remove}
       projectDefault={projectDefault}
       onFollowProject={projectDefault === undefined ? undefined : () => onChange(followProject)}
-      followingProject={value === followProject} loaded={loaded} disabled={disabled} busy={importing} missing={unavailable} error={error}
+      followingProject={value === followProject} loaded={loaded} disabled={disabled} busy={importing} missing={unavailable && !saved} error={error}
       directory={<details className="drama-batch-directory"><summary>Skill 说明与目录</summary>{directoryControls}</details>} />
     if (!studio) return choices()
+    if (dossier) {
+      const available = savedSources?.sources
+      const priority = (id: string) => available?.has(id) ? 0 : id === projectDefault ? 1 : 2
+      const quick = cards.filter(card => card.id !== existingPromptOption?.value || available?.has(card.id) || card.id === resolved)
+        .sort((a, b) => priority(a.id) - priority(b.id)).slice(0, 3)
+      const chosen = cards.find(card => card.id === resolved)
+      if (chosen && !quick.includes(chosen)) quick.splice(2, 1, chosen)
+      for (const card of cards) if (!available?.has(card.id)) card.source = '暂无提示词 · ' + card.source
+      return <div className="drama-studio-skills">
+        <div className="drama-studio-line"><strong>写词 Skill</strong><small>{available?.size || 0} 个已有提示词</small>
+          <StudioPickerRow label="全部 Skill" value="选择或导入" disabled={disabled || importing}>{choices}</StudioPickerRow>
+        </div>
+        <div className="drama-studio-choices">{quick.map(card => <button type="button" key={card.id}
+          aria-pressed={resolved === card.id} disabled={disabled || importing} onClick={() => onChange(card.id)}>
+          <strong title={card.name}>{card.name}</strong>{projectDefault === card.id && <small>默认</small>}
+          <span data-saved={available?.has(card.id)}>{available?.has(card.id) ? '● 已有提示词' : '○ 暂无提示词'}</span>
+        </button>)}</div>
+        {unavailable && <small>{saved ? '本机未安装此 Skill，可继续使用已保存的提示词。' : '当前 Skill 不可用，请重新选择。'}</small>}
+        {error && <small role="alert">{error}</small>}
+      </div>
+    }
     const name = cards.find(card => card.id === resolved)?.name
-    const warning = unavailable ? '所选写词 Skill 已不可用，请重新选择。' : error
-    const badge = importing ? '处理中' : unavailable ? '不可用' : error ? '查看错误' : value === followProject ? '项目默认' : undefined
+    const warning = unavailable ? saved ? '本机未安装此 Skill，仍可使用保存的提示词。' : '所选写词 Skill 已不可用，请重新选择。' : error
+    const badge = importing ? '处理中' : unavailable ? saved ? '仅原文' : '不可用' : error ? '查看错误' : saved ? '已有提示词' : value === followProject ? '项目默认' : undefined
     return <StudioPickerRow label="写词方式" value={name || (loaded ? '选择写词方式' : '正在读取…')}
       badge={badge} warning={warning} disabled={disabled}>{choices}</StudioPickerRow>
   }

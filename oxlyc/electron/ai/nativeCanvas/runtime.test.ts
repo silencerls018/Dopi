@@ -256,7 +256,7 @@ describe('native Codex canvas sessions', () => {
       };
       const next = fixture(async send => {
         for (const tool of relayTools) expect((await request('tools/call', { name: tool.name,
-          arguments: tool.name === loader.name ? { name: 'quick-video-prompts' } : { attachmentId: 'attached-1' } })).result).toEqual(result);
+          arguments: tool.name === loader.name ? { name: 'scene-reference' } : { attachmentId: 'attached-1' } })).result).toEqual(result);
         expect((await request('tools/call', { name: 'oxlyc_edit_canvas', arguments: {} })).error).toBeDefined();
         if (legacy === 'stable-loader') expect((await request('tools/call', { name: loader.name, arguments: {} })).error).toBeDefined();
         send(completed());
@@ -286,7 +286,7 @@ describe('native Codex canvas sessions', () => {
       await expect(request('tools/list')).rejects.toThrow();
     }
     expect(mcp.callTool).toHaveBeenCalledTimes(2 * relayTools.length);
-    if (legacy !== 'stable-loader') expect(mcp.callTool).toHaveBeenCalledWith(CREATIVE_SKILL_LOADER_TOOL, { name: 'quick-video-prompts' });
+    if (legacy !== 'stable-loader') expect(mcp.callTool).toHaveBeenCalledWith(CREATIVE_SKILL_LOADER_TOOL, { name: 'scene-reference' });
     if (attachments) expect(mcp.callTool).toHaveBeenCalledWith(CANVAS_CHAT_ATTACHMENT_TOOL, { attachmentId: 'attached-1' });
   });
 

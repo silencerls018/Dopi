@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { isCatalogVendorConnected, notifyModelOptionsRefresh, preloadModelOptions, readCachedModelOptions, subscribeModelOptions } from './modelCatalogCache'
 
 vi.mock('../workbench/api/modelCatalogApi', () => ({
-  listWorkbenchModelCatalogModels: vi.fn(async () => [{ modelKey: 'fixture-image', labelZh: 'Image', vendorKey: 'fixture', kind: 'image', enabled: true }]),
+  listWorkbenchModelCatalogModels: vi.fn(async ({ kind }: { kind: string }) => [
+    { modelKey: `fixture-${kind}`, labelZh: kind, vendorKey: 'fixture', kind, enabled: true },
+  ]),
   listWorkbenchModelCatalogVendors: vi.fn(async () => [{ key: 'fixture', enabled: true, authType: 'none' }]),
   getWorkbenchModelCatalogHealth: vi.fn(async () => ({ issues: [], byKind: [] })),
 }))
@@ -30,6 +32,15 @@ describe('isCatalogVendorConnected', () => {
     expect(isCatalogVendorConnected({ ...vendor, meta: { nativeMedia: { available: false } } })).toBe(false)
     expect(isCatalogVendorConnected({ ...vendor, meta: { nativeMedia: { available: true } } })).toBe(true)
   })
+})
+
+it('keeps 3D model choices separate from the text catalog and its cache', async () => {
+  notifyModelOptionsRefresh()
+  await preloadModelOptions('text')
+  expect(readCachedModelOptions('model3d')).toBeUndefined()
+  await preloadModelOptions('model3d')
+  expect(readCachedModelOptions('model3d')?.[0]?.value).toBe('fixture-model3d')
+  expect(readCachedModelOptions('text')?.[0]?.value).toBe('fixture-text')
 })
 
 it('inactive node subscribers receive catalog load/refresh and share a stable cached snapshot', async () => {

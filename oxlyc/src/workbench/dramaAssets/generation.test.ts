@@ -13,6 +13,17 @@ import { effectiveDramaImage, namedDramaImages } from '../../../electron/shared/
 vi.mock('../api/taskApi', () => ({ mintSpendGrant: vi.fn() }))
 vi.mock('./generationTransport', () => ({ generateDramaImage: vi.fn(), recoverDramaImage: vi.fn(), DramaProviderFailure: class extends Error {} }))
 
+it('全剧资产保留返还时限与完整任务号，不将返还通知视为查询失败', () => {
+  const error = '生图服务异常，积分将会在2小时内返还，请稍后重新生成 (taskId=20261224093503401402429, kind=text_to_image)'
+  const text = dramaGenerationErrorText({ status: 'failed', history: [], error })
+  expect(text).toMatch(/生图服务异常.*2 小时.*再次扣费.*积分明细.*20261224093503401402429/)
+  expect(text).not.toMatch(/kind=|请稍后重新生成/)
+  const query = { vendor: 'libtv-live', modelKey: 'lib-image-2', taskId: '20261224093503401402429', taskKind: 'text_to_image' as const }
+  const recovered = { status: 'failed' as const, history: [], error: error.split(' (taskId=')[0], query }
+  expect(dramaGenerationErrorText(recovered)).toContain(query.taskId)
+  expect(dramaGenerationErrorText({ ...recovered, query: { ...query, taskId: 'canvas-image:local' } })).not.toContain('canvas-image')
+})
+
 it('旧 LibTV 失败记录展示原厂原因或原节点，避免显示截断的创作提示词', () => {
   const node = { nodeKey: 'i-example', data: { params: { prompt: 'private character portrait' }, taskInfo: { failedReason: '积分将退还' } } }
   const suffix = ' (taskId=libtv, kind=text_to_image)'
@@ -110,7 +121,7 @@ describe('全剧资产生成', () => {
     await runDramaGenerationBatch({ ...io, assetIds: ['新造型'] })
     expect(generateDramaImage).toHaveBeenCalledTimes(1)
     expect(vi.mocked(generateDramaImage).mock.calls[0][0]).toMatchObject({
-      references: [image('林岚').url], writing: { prompt: '沿用图1的角色和构图，仅调整衣装。在图1人物现有衣着外披上一件男士工装衬衫。' },
+      references: [image('林岚').url], writing: { prompt: '保留图1人物的长相、发型、体型和构图，仅调整衣装。在图1人物现有衣着外披上一件男士工装衬衫。' },
     })
     expect(look.prompt).toBe('')
     expect(io.readRecords()['林岚'].selected).toEqual(image('林岚'))

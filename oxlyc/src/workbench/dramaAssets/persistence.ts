@@ -2,7 +2,8 @@ import { getDesktopBridge } from '../../desktop/bridge'
 import { originalAvailable } from '../../media/recoverOriginal'
 
 export type DramaLibrarySnapshot<T> = { revision: number; document: T | null }
-export type DramaImageRef = { url: string; name: string; projectId: string; mediaKey: string }
+export type DramaImageRef = { url: string; name: string; projectId: string; mediaKey: string; uploadBatch?: string }
+const maxImageBytes = 64 * 1024 * 1024
 
 export class DramaLibraryConflictError extends Error {
   constructor(readonly revision: number) {
@@ -28,8 +29,14 @@ export async function saveDramaLibrary<T>(projectId: string, expectedRevision: n
   return { document, revision: reply.revision }
 }
 
+export function dramaFileError(file: File): string {
+  if (file.size > maxImageBytes) return '单张资产图片不能超过 64 MB'
+  if (!file.size || (file.type && !file.type.startsWith('image/') && file.type !== 'application/octet-stream')) return '请选择有效的图片文件'
+  return ''
+}
+
 export async function importDramaImage(projectId: string, file: File): Promise<DramaImageRef> {
-  if (file.size > 64 * 1024 * 1024) throw new Error('单张资产图片不能超过 64 MB')
+  if (file.size > maxImageBytes) throw new Error('单张资产图片不能超过 64 MB')
   const bridge = desktop(projectId)
   const image = await bridge.image(projectId, file.name, await file.arrayBuffer())
   originalAvailable(image.url)

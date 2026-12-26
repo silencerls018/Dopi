@@ -5,7 +5,7 @@ const zh = {
   nap: '眯十分钟', wake: '叫醒她', home: '回花圃', off: '普通模式', close: '收起互动',
   summon: '召唤小白', unlockPuppy: '先点笼门放小白出来。', puppyBusy: '等我忙完再陪小白玩。', puppySpace: '挪出一点空地，小白就能来玩啦。',
   howTo: '双击聊天，也可以拖给我节点、文件或连线。',
-  hint: '单击摸头，双击聊天，拖动可以拎起我',
+  hint: '摸摸头，点手击掌，点鞋跳舞。游戏时单击一起玩，双击聊天，拖动拎起我。',
   catchMe: '松手，我来接！',
   tieRibbon: '松手，系个蝴蝶结！',
   pinched: ['呜哇，脸要变成年糕啦！', '轻点儿，腮红要蹭掉了！', '这边藏着半颗糖！', '笑都被你拉长啦！'],
@@ -58,6 +58,9 @@ const zh = {
   ],
   dizzy: ['好像有三位导演……', '我、我先扶一下地球。', '左脚，哪只才是你？', '导演，你先别转……'],
   encore: ['这一条，过！', '小场记宣布，收工一秒！', '这条我想再看一遍！', '手都拍红啦！'],
+  blurryPhoto: ['拍到了一只喷嚏！', '咦，我的刘海飞起来了。'],
+  freeze: ['木头人不许动……噗。', '是睫毛先动的！'],
+  wish: ['接到一颗星星。愿望分你一半。', '小小声许愿，它听得见。'],
 }
 
 type PetCopy = { [K in keyof typeof zh]: (typeof zh)[K] }
@@ -66,7 +69,7 @@ const en: PetCopy = {
   nap: 'Nap 10 min', wake: 'Wake up', home: 'Garden', off: 'Regular mode', close: 'Close menu',
   summon: 'Call Xiaobai', unlockPuppy: 'Click the cage to let Xiaobai out first.', puppyBusy: 'We can play when I’m free.', puppySpace: 'Make some room for Xiaobai to play.',
   howTo: 'Double-click to chat, drop a node or file, or drag a connection to me.',
-  hint: 'Click to pat, double-click to chat or drag to pick me up',
+  hint: 'Click my head to pat, hand to high-five, or shoes to dance. Click to join a game, double-click to chat or drag to lift me.',
   catchMe: 'Drop it, I’m ready!',
   tieRibbon: 'Release to tie a bow!',
   pinched: ['I’m turning into mochi!', 'Careful, my blush!', 'Half a sweet in that cheek!', 'You stretched my smile!'],
@@ -119,6 +122,9 @@ const en: PetCopy = {
   ],
   dizzy: ['I see three directors…', 'Hold still, planet!', 'Which one’s my left foot?', 'Stop spinning, director…'],
   encore: ['That’s a take!', 'A one-second wrap party!', 'Can we watch that one again?', 'I clapped my hands pink!'],
+  blurryPhoto: ['I caught a sneeze on camera!', 'My bangs are flying!'],
+  freeze: ['Ready, set, freeze… oops.', 'My eyelashes moved first!'],
+  wish: ['Caught a star! Half a wish for you.', 'Whisper a wish. It can hear you.'],
 }
 
 export const petWords = (language: string) => language.startsWith('en') ? en : zh

@@ -102,7 +102,8 @@ export function resolveRenderedControls(
     const specialized = specializeArchetypeForVariant(archetype, currentArchetypeVariant(archetype, meta)?.id)
     return localizeDynamicControls(
       buildDynamicControls({
-        parameterControls: archetypeModeParams(currentArchetypeMode(specialized, meta)),
+        parameterControls: archetypeModeParams(currentArchetypeMode(specialized, meta), meta,
+          (option?.meta as Record<string, unknown> | undefined)?.libtvSchema),
         imageCatalogConfig: null,
         videoCatalogConfig: null,
         isImageLike,

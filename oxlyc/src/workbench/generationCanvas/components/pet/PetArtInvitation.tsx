@@ -34,7 +34,8 @@ function Illustration({ art, en, page, projectId, canvasId, storageKey }: Props 
 }) {
   const allowed = useWorkbenchStore(state => categoryAllowsCreation(state.activeCategoryId, 'image'))
   const { preferences } = useCanvasAssistantPreferences(projectId, canvasId)
-  const agent = preferences.mode === 'native' ? nativeCanvasAgentNames[preferences.agent] : 'Hermes'
+  const agent = preferences.mode === 'native' ? nativeCanvasAgentNames[preferences.agent]
+    : preferences.mode === 'direct' ? 'Dopi API' : 'Hermes'
   const { entry, writing } = art
   const draft = entry && 'prompt' in entry ? entry : undefined
   const [pin, setPin] = React.useState(() => readArtPin(storageKey))

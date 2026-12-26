@@ -1,14 +1,13 @@
 import type { RawProject } from './originalBreakdownMerge'
 import type { DramaAsset, DramaLibrary } from './model'
 import { manualLookDefaultPrompt } from './manualLookPrompt'
-import { referenceChange, wardrobeEditPrompt } from './wardrobeEdit'
-import type { DramaPromptLanguage } from './promptLanguage'
+import { isUserPromptTemplate } from './importedPromptProfile'
+import { isWardrobeEdit, referenceChange, wardrobeEditPrompt } from './wardrobeEdit'
+import { portraitPromptParts, type DramaPromptLanguage } from './promptLanguage'
 
-// Preserve the scripted moment and its framing when normalizing built-in drafts.
+// Normalize layouts only for the built-in portrait writer. Authored skills own the entire draft.
 export function basicPortraitPrompt(text: string, language?: DramaPromptLanguage) {
-  const form = language === 'en' ? 'A single live-action film still. The character appears only once in the frame. ' : '单幅真人电影剧照，画面中只出现一次该角色。'
-  const trimmed = text.trim().replace(/^单人正面全身形象照，人物从头到脚完整入画。\s*/u, '')
-  const body = trimmed.startsWith(form) ? trimmed.slice(form.length).trim() : trimmed
+  const { form, body } = portraitPromptParts(text, language)
   const layout = /(?:三视图|多视图|多角度视图|三面图|转面图|九宫格|四宫格|拼图|turnaround|three[- ]view|multi[- ]view|contact sheet|[234]×[234]|FACE (?:FRONT|SIDE)|BODY FRONT|正侧背)/iu
   if (!layout.test(body)) return form + body
   const details = body.replace(/【(?:左侧|右侧|中间)】/gu, '。')
@@ -38,7 +37,8 @@ export function applyGeneratedLooks(raw: RawProject, library: DramaLibrary, prio
     if (!asset) return row
     const dep = asset.dependencies[0]
     const description = object(Object.prototype.hasOwnProperty.call(versions, name) ? versions[name] : undefined).identity_description
-    const prompt = analysisOnly ? '' : dep ? dep.editPrompt : builtin
+    const keepBody = isUserPromptTemplate(asset.writingProfile ?? asset.importedWritingProfile) && asset.prompt.trim()
+    const prompt = analysisOnly ? '' : dep && !keepBody && (builtin || isWardrobeEdit(asset)) ? dep.editPrompt : builtin && !keepBody
       ? basicPortraitPrompt(asset.prompt.trim() || (typeof description === 'string' ? description : '')) : asset.prompt
     if (dep) edits.set(name, { ...object(edits.get(name)), source_asset: dep.sourceName,
       ...(dep.editKind && { edit_kind: dep.editKind }), ...(!analysisOnly && dep.editPrompt && { changes: dep.editPrompt, edit_prompt: dep.editPrompt }) })
@@ -94,9 +94,11 @@ export function ensureCharacterBases(library: DramaLibrary, previous?: DramaLibr
   const groups = new Map<string, DramaAsset[]>()
   for (const asset of library.assets) {
     if (asset.archived || asset.identityReview || asset.category !== 'character' || !asset.subjectId.startsWith('role:')) continue
-    const looks = groups.get(asset.subjectId) ?? []
+    // A costume can reuse a face within its age stage. A child and an adult need separate bases.
+    const stageKey = JSON.stringify([asset.subjectId, asset.ageStage?.trim() || ''])
+    const looks = groups.get(stageKey) ?? []
     looks.push(asset)
-    groups.set(asset.subjectId, looks)
+    groups.set(stageKey, looks)
   }
   const changes = new Map<string, DramaAsset>()
   const priorBases = new Set(previous?.assets.filter(a => !a.archived && !a.dependencies.length).map(a => a.id))
@@ -114,7 +116,11 @@ export function ensureCharacterBases(library: DramaLibrary, previous?: DramaLibr
       // An existing link can contain breakdown changes while the authored prompt is
       // still blank. Reloading or saving a draft must not promote changes to card copy.
       const unwrittenLink = look.dependencies.length && !look.prompt.trim() && !look.sourcePrompt.trim()
-      if (!unwrittenLink && asset.dependencies.length === 1 && asset.prompt === asset.sourcePrompt && (!analysisOnly || !!asset.prompt)) {
+      // A writer can deliver both a self-contained portrait and a reference-image edit.
+      // Keep both through import, reload and analysis of a later episode.
+      const profile = asset.writingProfile ?? asset.importedWritingProfile
+      const authored = profile?.mode === 'external' && !!asset.prompt.trim() && (isUserPromptTemplate(profile) || !isWardrobeEdit(asset))
+      if (!unwrittenLink && !authored && asset.dependencies.length === 1 && asset.prompt === asset.sourcePrompt && (!analysisOnly || !!asset.prompt)) {
         const dep = asset.dependencies[0]
         const edit = (wardrobeEditPrompt(asset) ?? referenceChange(dep.editPrompt)) || (dep.editPrompt ? lookChange(asset) : '')
         if ((!analysisOnly || edit) && (edit !== asset.prompt || edit !== dep.editPrompt)) {

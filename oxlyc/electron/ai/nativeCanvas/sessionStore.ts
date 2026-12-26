@@ -12,6 +12,14 @@ export type NativeCanvasSession = { version: 1; projectId: string; canvasId: str
 
 const validNativeThreadId = (value: unknown): value is string => typeof value === 'string' && /^[\w:-]{1,200}$/.test(value);
 
+/** ACP loads may omit the ID. Validate any echo before configuring the session or sending a prompt. */
+export function resolveAcpSessionId(saved: NativeCanvasSession | null, reported: unknown, mismatch: string): string {
+  if (saved && reported !== undefined && reported !== saved.nativeThreadId) throw new Error(mismatch);
+  const id = saved?.nativeThreadId ?? reported;
+  if (!validNativeThreadId(id)) throw new Error('本机智能体未返回有效会话标识，本轮未发送。');
+  return id;
+}
+
 function sessionDirectory(identity: NativeCanvasIdentity, create: boolean) {
   for (const value of [identity.projectId, identity.canvasId, identity.threadId]) {
     if (!value || value.length > 512) throw new Error('原生画布会话标识无效');

@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
 import { withProductionFixture } from './productionFixture.mjs'
+import { legacyPromptSourceThread } from './helpers/legacyPromptSourceThread.mjs'
 
 await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'canvas-prompt-target', async (page, { base }) => {
-  for (const agent of ['hermes', 'workbuddy']) {
-    await page.goto(base + '?receipts=1')
+  const lighting = '洗手间的灯光太亮了，压暗，保留冷暖对比'
+  await page.goto(base)
+  async function open(agent, saved) {
+    if (saved) await page.evaluate(value => sessionStorage.setItem('receipt-conversations', JSON.stringify(value)), saved)
+    await page.goto(saved ? base + '?receipts=1' : base)
     await page.evaluate(() => {
       const card = { id: 'night-restroom', category: 'scene', name: '宴会厅洗手间（夜）',
         canonicalName: '宴会厅洗手间', sourceName: '宴会厅洗手间', archived: false, prompt: '资产原词：亮白色大理石洗手台。' }
@@ -26,15 +30,15 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
       const hermes = page.getByRole('button', { name: 'Hermes 模式', exact: true })
       if (await hermes.getAttribute('aria-pressed') !== 'true') await hermes.click()
     }
+  }
+  for (const agent of ['hermes', 'workbuddy']) {
+    await open(agent, legacyPromptSourceThread(agent, lighting, [['shot-one', '帘内'], ['shot-two', '镜前']]))
     const send = async text => {
       await page.getByRole('textbox', { name: '画布助手输入' }).fill(text)
       await page.getByRole('button', { name: '发送', exact: true }).click()
     }
-    const card = page.getByRole('region', { name: '你想改哪一处的提示词？' }).last()
-    await send('洗手间的灯光太亮了，压暗，保留冷暖对比')
-    await card.getByRole('button', { name: '视频节点 · 镜前', exact: true }).waitFor()
-    await send('提示词重新写')
     const current = page.locator('.canvas-assistant__messages').getByRole('region', { name: '你想改哪一处的提示词？' }).last()
+    await current.getByRole('button', { name: '视频节点 · 镜前', exact: true }).waitFor()
     await current.getByRole('button', { name: '视频节点 · 帘内', exact: true }).waitFor()
     assert.deepEqual(await page.evaluate(() => [nativeCanvasAudit.reservations.length, nativeCanvasAudit.requests.length,
       nativeCanvasAudit.hermesRequests.length, nativeCanvasAudit.approvals.length]), [0, 0, 0, 0])
@@ -60,10 +64,23 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
     }, stream)
     await page.getByText('提示词草稿', { exact: true }).waitFor()
     assert.deepEqual(await page.evaluate(() => nativeCanvasFixture.canvasState().nodes.map(n => n.prompt)), ['第一镜原词：洗手间的幕帘。', '第二镜原词：洗手间的镜面。'])
-    await send('请把玄关的资产提示词重写后贴给我')
-    await page.getByText('当前全剧资产库没有匹配的资产卡。', { exact: false }).waitFor()
-    assert.equal(await page.getByRole('button', { name: '宴会厅洗手间（夜）', exact: true }).count(), 0)
-    assert.equal(await page.evaluate(key => nativeCanvasAudit[key].length, stream), 1)
+    await open(agent)
+    for (const [i, text] of [lighting, '提示词重新写', '请把玄关的资产提示词重写后贴给我'].entries()) {
+      await send(text)
+      await page.waitForFunction(([key, n]) => nativeCanvasAudit[key].length === n, [stream, i + 1], { timeout: 8000 })
+      const draft = await page.evaluate(key => nativeCanvasAudit[key].at(-1), stream)
+      assert.ok((draft.message ?? draft.prompt).includes(text))
+      assert.equal(draft.assetFeedback, 'readOnly', agent + ' · ' + text)
+      assert.equal(draft.assetFeedbackCardId, undefined)
+      assert.equal(draft.promptEdit, undefined)
+      await page.evaluate(key => {
+        if (key === 'hermesRequests') nativeCanvasFixture.finishHermes('请补充需要调整的原词。')
+        else nativeCanvasFixture.emit({ type: 'result', result: { text: '请补充需要调整的原词。' } })
+      }, stream)
+      await page.getByRole('button', { name: '停止回复', exact: true }).waitFor({ state: 'hidden' })
+      assert.equal(await page.locator('.canvas-chat__question-options').count(), 0)
+    }
+    assert.equal(await page.evaluate(() => nativeCanvasAudit.approvals.length), 0)
     await page.evaluate(() => sessionStorage.clear())
   }
   for (const client of ['hermesRequests', 'requests']) {
@@ -119,9 +136,12 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
     await finish('已列出记录。')
     const next = await send('现在帮我看一下画布的布局。', 4)
     assert.equal(next.promptEdit, undefined)
-    assert.doesNotMatch(JSON.stringify(next), /车到站后仰拍站牌|本组20秒/u)
+    // Cold native sessions can replay authored dialogue. It must not become this turn's edit or media source.
+    const { recoveryDialogue, ...currentTurn } = next
+    assert.doesNotMatch(JSON.stringify(currentTurn), /车到站后仰拍站牌|本组20秒/u)
+    assert.doesNotMatch(JSON.stringify(recoveryDialogue ?? []), /本组20秒|另一段原词/u)
     await finish('布局正常。')
     await page.evaluate(() => sessionStorage.clear())
   }
-  console.log('Verified both prompt-source choices, original edit instructions and zero tool turns before selection.')
+  console.log('Verified restored source choices, model-led clarification of ambiguous or missing drafts, and explicit prompt edits.')
 })

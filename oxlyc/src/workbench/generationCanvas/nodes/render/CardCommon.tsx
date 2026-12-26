@@ -376,10 +376,10 @@ export function UploadFallback({
     <label
       className={cn(
         'flex flex-col items-center justify-center w-full h-full gap-1 cursor-pointer',
-        'text-oxlyc-ink-60 hover:text-oxlyc-ink hover:bg-oxlyc-ink-05/50 transition-colors',
+        'text-oxlyc-ink-80 hover:text-oxlyc-ink hover:bg-oxlyc-ink-05/50 transition-colors',
       )}
     >
-      <span className="text-body-sm font-medium tabular-nums pointer-events-none">
+      <span className="max-w-full px-2 text-center text-title font-medium pointer-events-none">
         {t('generationCommon.card.upload', { label })}
       </span>
       <input className="hidden" type="file" accept={accept} onChange={handleChange} />

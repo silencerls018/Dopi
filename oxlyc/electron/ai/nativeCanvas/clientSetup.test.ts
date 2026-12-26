@@ -26,6 +26,21 @@ function fixture() {
 }
 
 describe('on-demand canvas clients', () => {
+  it('does not restore a stale version or update when a pending check finishes after a path change', async () => {
+    const { setup, deps, setInstalled } = fixture()
+    setInstalled()
+    let finish!: (version: string) => void
+    deps.readVersion.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const checking = setup.refresh('doubaocli')
+    await vi.waitFor(() => expect(deps.readVersion).toHaveBeenCalledOnce())
+    setup.pathChanged('doubaocli', false)
+    finish('1.0.0')
+    await checking
+    expect(setup.snapshot().clients.doubaocli).toMatchObject({ checking: false, installed: false, updateAvailable: false })
+    expect(setup.snapshot().clients.doubaocli?.version).toBeUndefined()
+    expect(deps.latest).not.toHaveBeenCalled()
+  })
+
   it.each(['codex', 'workbuddy', 'qoder', 'trae', 'minimax', 'doubaocli'] as const)('checks only %s and revalidates the installed version after update', async client => {
     const { setup, deps, setInstalled } = fixture()
     setInstalled()

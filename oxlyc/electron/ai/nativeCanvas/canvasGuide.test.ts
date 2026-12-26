@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { canvasCreativeSkillGuidance } from '../../shared/canvasCreativeSkills';
-import { crossCanvasPromptGuidance } from '../../shared/canvasOperatingGuidance';
+import { canvasQuestionGuidance, crossCanvasPromptGuidance } from '../../shared/canvasOperatingGuidance';
+import { hermesCanvasReadGuidance } from '../hermes/canvasMcpInstructions';
+import { feedbackInstructionsFor } from './canvasToolPolicy';
 import { DRAMA_ANALYSIS_TOOL, dramaAnalysisGuidance } from '../../shared/dramaAnalysisTool';
 import { WRITING_SELECTION_PATH } from '../../shared/assetPromptRewriteTool';
 import { canvasGuideInstructions, canvasGuideTopics, readCanvasGuide } from './canvasGuide';
@@ -9,6 +11,18 @@ import { ORGANIZE_CANVAS_TOOL } from '../../shared/organizeCanvasTool';
 import { nativeCanvasTaskGuidance } from './taskGuidance';
 
 describe('on-demand canvas operating guidance', () => {
+  it('keeps clarification tied to unresolved decisions in normal and read-only conversations', () => {
+    for (const guide of [canvasGuideInstructions, nativeCanvasTaskGuidance, hermesCanvasReadGuidance, feedbackInstructionsFor('readOnly')]) {
+      expect(guide).toContain(canvasQuestionGuidance);
+      expect(guide).toContain('用户用文字回答');
+      expect(guide).toContain('不重复问');
+    }
+    for (const guide of [canvasGuideInstructions, nativeCanvasTaskGuidance]) {
+      expect(guide).toContain('按当前作品和任务拟定');
+      expect(guide).toContain('在已授权范围内自行纠正');
+      expect(guide).toContain('不扩大权限');
+    }
+  });
   it('reviews whole-canvas scope first and defaults to workflow order in both catalog paths', () => {
     for (const guide of [canvasGuideInstructions, nativeCanvasTaskGuidance, readCanvasGuide('layout')]) {
       expect(guide.indexOf(CANVAS_INTENT_TOOL)).toBeGreaterThanOrEqual(0);

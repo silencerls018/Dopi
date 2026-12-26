@@ -123,6 +123,8 @@ function applyLook(asset: DramaAsset, row: SceneSupplement, assets: DramaAsset[]
   const roles = new Set(source.usages.map(use => use.roleKey).filter(Boolean))
   const roleKey = source.subjectId.startsWith('role:') ? source.subjectId.slice(5) : roles.size === 1 ? [...roles][0] : ''
   const linked = { ...next, subject: source.subject || asset.subject, subjectId: source.subjectId, isLead: source.isLead,
+    ...(source.category === 'character' && source.ageStage && { ageStage: source.ageStage }),
+    ...(source.category === 'character' && source.identityFeatures && { identityFeatures: source.identityFeatures }),
     usages: asset.category === 'character' && (source.subjectId !== asset.subjectId || (roleKey && !asset.usages.some(use => use.roleKey)))
       ? asset.usages.map(use => ({ ...use, roleKey, roleName: roleKey ? source.subject : '' })) : asset.usages }
   if (asset.dependencies.length && !asset.dependencies.some(dep => dep.sourceId === source.id)) return linked

@@ -4,6 +4,7 @@ import type { BreakdownSource } from './canvasBreakdownRequest'
 import { canvasBreakdownSource, isBreakdownSourceReply } from './canvasBreakdownSource'
 import { CanvasDramaPublication } from './canvasDramaPublication'
 import { invokeProjectDrama } from './dramaProjectBridge'
+import { toolFailure } from './mcpErrors'
 
 const first = { title: '冬日.docx', attachmentId: 'a' }
 const second = { title: '雨夜.txt', attachmentId: 'b' }
@@ -11,6 +12,8 @@ const script = 'SC01 站台 夜 内\n乙：改用雨夜.txt'
 const current: BreakdownSource[] = []
 const prior: BreakdownSource[] = []
 let publication: CanvasDramaPublication
+let direct = false
+let hasAttachments = false
 const assertActive = vi.fn()
 const analyze = vi.fn(async (_root: string, _id: string, args: Record<string, unknown>, _canvas: boolean,
   source?: unknown, turn?: { assertActive: () => void; command?: string }) => {
@@ -19,8 +22,8 @@ const analyze = vi.fn(async (_root: string, _id: string, args: Record<string, un
   return { status: 'collecting', args, source }
 })
 vi.mock('./canvasAssistantScope', () => ({
-  captureCanvasBreakdown: () => ({ publication, assertActive }),
-  listCanvasScriptAttachments: (_params: unknown, scope: string) => scope === 'current' ? current : prior,
+  captureCanvasBreakdown: () => ({ publication, assertActive, direct, hasAttachments: hasAttachments || current.length > 0 }),
+  listCanvasScriptAttachments: (_params: unknown, scope: string) => (scope === 'current' ? current : prior).slice(),
 }))
 vi.mock('../projects/repository', () => ({ projectDirById: () => 'mock-root' }))
 vi.mock('../dramaAssets/projectAnalysis', () => ({
@@ -30,7 +33,8 @@ vi.mock('./canvasAttachmentReader', () => ({
   readCanvasAnalysisAttachment: (params: Record<string, unknown>) => {
     const file = [...current, ...prior].find(item => item.attachmentId === params.attachmentId)
     if (!file) throw new Error('附件未授权')
-    return file
+    if (file.attachmentId === 'missing') throw Object.assign(new Error('private-file-path'), { code: 'ENOENT' })
+    return { ...file, script: file.attachmentId === 'different' ? script + '。列车到站。' : script }
   },
 }))
 
@@ -41,12 +45,77 @@ const anotherNode = { sourceCanvasId: 'other', sourceNodeId: 'wrong' }
 
 beforeEach(() => {
   publication = CanvasDramaPublication.begin('拆资产')
+  direct = false
+  hasAttachments = false
   current.length = 0
   prior.length = 0
   vi.clearAllMocks()
 })
 
+it('prefers the one document reviewed in Dopi over available project text, without trusting tool overrides', async () => {
+  direct = true
+  prior.push(first)
+  publication = CanvasDramaPublication.begin('现在开始拆资产')
+  expect(await start(anotherNode)).toMatchObject({ source: first, args: { mode: 'analysis', attachmentId: 'a' } })
+  expect(analyze).toHaveBeenCalledTimes(1)
+})
+
+it('asks before starting either reviewed file, then revalidates the answer against new handles in the original scope', async () => {
+  direct = true
+  const plan = { title: '视觉开发方案.docx', attachmentId: 'plan' }
+  const screenplay = { title: '原始分场剧本.docx', attachmentId: 'script' }
+  prior.push(plan, screenplay)
+  const command = '现在开始拆资产'
+  publication = CanvasDramaPublication.begin(command)
+  expect(await start({ attachmentId: plan.attachmentId })).toMatchObject({ status: 'source_required', sources: [plan, screenplay] })
+  expect(analyze).not.toHaveBeenCalled()
+  const pending = publication.followup(command)
+  prior.splice(0, 2, { ...screenplay, attachmentId: 'new-script' }, { ...plan, attachmentId: 'new-plan' })
+  expect(pending).toMatchObject({ sources: [plan, screenplay] })
+  publication = CanvasDramaPublication.begin('第二份', pending)
+  expect(publication.request?.scopeCommand).toBe(command)
+  expect(await start({ attachmentId: 'new-plan' })).toMatchObject({
+    source: { ...screenplay, attachmentId: 'new-script' }, args: { attachmentId: 'new-script' },
+  })
+  expect(analyze).toHaveBeenCalledTimes(1)
+})
+
+it('only collapses reviewed copies with the same name and validated text', async () => {
+  direct = true
+  prior.push(first, { ...first, attachmentId: 'different' })
+  expect(await start()).toMatchObject({ status: 'source_required' })
+  expect(analyze).not.toHaveBeenCalled()
+  prior[1] = { ...first, attachmentId: 'copy' }
+  publication = CanvasDramaPublication.begin('拆资产')
+  expect(await start()).toMatchObject({ source: first })
+})
+
+it('keeps the project source for other agents, specific project requests, unrelated uploads and non-breakdown turns', async () => {
+  prior.push(first)
+  expect(await start()).toMatchObject({ source: undefined })
+  direct = true
+  publication = CanvasDramaPublication.begin('用当前项目剧本拆资产')
+  expect(publication.request).toBeDefined()
+  expect(await start()).toMatchObject({ source: undefined })
+  publication = CanvasDramaPublication.begin('拆资产')
+  hasAttachments = true
+  expect(await start()).toMatchObject({ source: undefined })
+  hasAttachments = false
+  publication = CanvasDramaPublication.begin('只分析，先不要入库')
+  expect(publication.request).toBeUndefined()
+  expect(await start()).toMatchObject({ source: undefined })
+})
+
+it('reports a missing duplicate as a failed read before starting, without guessing a version or leaking the path', async () => {
+  current.push(first, { ...first, attachmentId: 'missing' })
+  const failure = await start().then(() => undefined, error => toolFailure(error, 'execute', false))
+  expect(failure?.structuredContent).toMatchObject({ code: 'analysis_source_missing', performed: false, retryable: false })
+  expect(JSON.stringify(failure)).not.toContain('private-file-path')
+  expect(analyze).not.toHaveBeenCalled()
+})
+
 it('binds pasted text or the single current upload even if the tool suggests a different node or historical attachment', async () => {
+  direct = true
   prior.push(first)
   publication = CanvasDramaPublication.begin('拆资产\n' + script)
   for (const params of [anotherNode, { attachmentId: first.attachmentId }]) {

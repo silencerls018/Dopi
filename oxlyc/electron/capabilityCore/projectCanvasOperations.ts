@@ -1,4 +1,4 @@
-import { listProjects, createProject } from '../projects/repository'
+import { listProjectsForTools, createProject } from '../projects/repository'
 import { applyBlockingReference } from '../shared/blockingShot'
 import { projectShotCue } from './canvasBlocking'
 import {
@@ -16,11 +16,14 @@ import {
 import { canvasNodeText } from './canvasNodeText'
 import { canvasPromptVersion } from './canvasReadView'
 import type { ProjectGateway } from './gateway'
+import { planCanvasMutation, type CanvasMutationOptions } from './canvasMutation'
+import { CanvasOperationRejected } from '../shared/canvasOperationRejected'
 
 // ── 工程级 ─────────────────────────────────────────────────────────────
 
 export function listAllProjects(): Array<{ id: string; name: string; updatedAt: number }> {
-  return listProjects().map((project) => ({ id: project.id, name: project.name, updatedAt: project.updatedAt }))
+  return listProjectsForTools().map((project) => ({ id: project.id, name: project.name, updatedAt: project.updatedAt,
+    ...(project.missing && { unavailable: true }) }))
 }
 
 export function createNamedProject(name?: string): { id: string; name: string } {
@@ -100,22 +103,25 @@ export async function connectProjectNodes(gateway: ProjectGateway, connections: 
 export async function setProjectNodePrompt(gateway: ProjectGateway, nodeId: string, prompt: string, title?: string, projectId = '', version?: string): Promise<{ changed: boolean }> {
   const doc = await gateway.readDoc()
   const node = doc.nodes.find(item => item.id === nodeId)
-  if (!node) throw new Error(`画布「${doc.capabilitySceneName || doc.capabilityCanvasId || '当前画布'}」中找不到节点「${nodeId}」，请核对该场次的节点 ID。`)
-  if (version !== undefined && canvasPromptVersion(canvasNodeText(node)) !== version) throw new Error('提示词版本已变化，请重读完整正文后修改。')
-  if (node.locked) throw new Error(`节点已锁定，请先在画布解锁：${node.title || nodeId}`)
+  if (!node) throw new CanvasOperationRejected(`画布「${doc.capabilitySceneName || doc.capabilityCanvasId || '当前画布'}」中找不到节点「${nodeId}」，请核对该场次的节点 ID。`, 'not_found')
+  if (version !== undefined && canvasPromptVersion(canvasNodeText(node)) !== version) throw new CanvasOperationRejected('提示词版本已变化，请重读完整正文后修改。', 'revision_changed')
+  if (node.locked) throw new CanvasOperationRejected(`节点已锁定，请先在画布解锁：${node.title || nodeId}`, 'locked')
   if (node?.kind === 'video' && prompt.trim()) {
     prompt = applyBlockingReference(prompt, projectShotCue(projectId, doc.capabilityCanvasId, { ...node, prompt, title: title ?? node.title }, doc.nodes, doc.edges))
   }
   const { snapshot, changed } = setNodePrompt(doc, nodeId, prompt, title)
-  if (changed) await gateway.apply(snapshot, doc)
+  if (changed) await gateway.apply(snapshot, doc, undefined, undefined, nodeId)
   return { changed }
 }
 
-export async function deleteProjectNodes(gateway: ProjectGateway, nodeIds: string[], requireAll = false): Promise<{ deleted: string[] }> {
-  const doc = await gateway.readDoc()
+export async function deleteProjectNodes(gateway: ProjectGateway, nodeIds: string[], requireAll = false, options?: CanvasMutationOptions) {
+  if (!nodeIds.length || nodeIds.some(id => typeof id !== 'string' || !id.trim()))
+    throw new CanvasOperationRejected('nodeIds 必须是非空节点 ID 列表。', 'invalid_arguments')
+  const doc = await gateway.readDoc(undefined, { forLayout: true })
+  const commit = planCanvasMutation(doc, options, 'delete')
+  const targets = new Set(nodeIds)
   const { snapshot, deleted } = deleteNodes(doc, nodeIds)
-  if (requireAll && (!deleted.length || deleted.length !== new Set(nodeIds).size))
-    throw new Error('未删除任何节点。请从目标子项目列出真实节点 ID，然后按场次分别传 targetCanvasId 和 nodeIds。删除子项目本身请用 oxlyc_delete_subprojects。')
-  if (deleted.length) await gateway.apply(snapshot, doc)
-  return { deleted }
+  if (requireAll && (!deleted.length || deleted.length !== targets.size || new Set(deleted).size !== targets.size))
+    throw new CanvasOperationRejected('未删除任何节点。请从目标子项目列出真实节点 ID，然后按场次分别传 targetCanvasId 和 nodeIds。删除子项目本身请用 oxlyc_delete_subprojects。', 'not_found')
+  return { deleted: options?.dryRun ? [] : deleted, ...await commit(gateway, snapshot) }
 }

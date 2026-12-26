@@ -40,6 +40,7 @@ it('keeps the ordinary question mode independent of the MCP catalog', async () =
     roleId: 'canvas-assistant', mode: 'chat', snapshot: { nodes: [selected, another], edges: [], groups: [] }, selectedNodes: [selected] })
   const request = vi.mocked(runWorkbenchAgent).mock.lastCall![0]
   expect(request.canvasToolMode).toBeUndefined()
+  expect(request.canvasSelectionIds).toBeUndefined()
   expect(request.canvasTurnContext).toContain('台词原文')
   expect(request.canvasTurnContext).not.toContain('无关段落')
 })
@@ -54,4 +55,19 @@ it('passes a single confirmed edit to Hermes and rejects a mismatched scope befo
   const request = vi.mocked(runWorkbenchAgent).mock.lastCall![0]
   expect(request).toMatchObject({ prompt: '直接填进去', promptEdit })
   expect(request.canvasTurnContext).toContain(promptEdit.request)
+})
+
+it.each([1, 2, 32, 33, 200])('binds all %i selected IDs to the same turn, regardless of prompt paging', async count => {
+  const nodes = Array.from({ length: count }, (_, i) => ({ id: 'n' + i, kind: 'text', title: '作品' } as GenerationCanvasNode))
+  const selectedNodeIds = nodes.map(n => n.id).reverse()
+  const base = { message: '读选中节点', projectId: 'p', canvasId: 'c', sessionKey: 'test', roleId: 'canvas-assistant' as const,
+    selectedNodes: [], snapshot: { nodes, edges: [], groups: [], selectedNodeIds } }
+  await sendGenerationCanvasAgentMessage(base)
+  const request = vi.mocked(runWorkbenchAgent).mock.lastCall![0]
+  expect(request.canvasSelectionIds).toEqual(selectedNodeIds)
+  expect(request.canvasTurnContext?.includes('"selectionCount"')).toBe(count > 32)
+  await sendGenerationCanvasAgentMessage({ ...base, assetFeedback: 'independent' })
+  const independent = vi.mocked(runWorkbenchAgent).mock.lastCall![0]
+  expect(independent.canvasTurnContext).toBeUndefined()
+  expect(independent.canvasSelectionIds).toBeUndefined()
 })

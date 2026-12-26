@@ -104,17 +104,47 @@ export function subscribeConversations(cb: () => void): () => void {
 // ───────────────────────────── 回写 ─────────────────────────────
 
 function writeNow(projectId: string): void {
+  // Never race a background flush against a reread. A successful read checks
+  // the project reset epoch before permitting the in-memory transcript to win.
+  const read = pendingReads.get(projectId)
+  if (read) {
+    read.flush = true
+    return
+  }
   void writeProjectConversationsNow(projectId).catch(() => {})
+}
+
+// A failed reread must block writes even if this project was loaded earlier.
+// Write failures leave the latest version in memory and allow further editing.
+const failedReads = new Set<string>()
+const failedWrites = new Set<string>()
+const pendingWrites = new Map<string, symbol>()
+
+export function getConversationStorageIssue(projectId: string): 'read' | 'write' | undefined {
+  if (failedReads.has(projectId)) return 'read'
+  if (failedWrites.has(projectId)) return 'write'
+}
+
+export async function retryConversationStorage(projectId: string): Promise<void> {
+  if (projectId !== activeProjectId() || isCreationProjectSwitching() || pendingReads.has(projectId) ||
+      useProjectTaskHistoryState.getState().resettingProjectId === projectId) return
+  if (failedReads.has(projectId)) return loadProjectConversations(projectId)
+  if (!failedWrites.has(projectId)) return
+  prepareConversationSnapshot(projectId)
+  await writeProjectConversationsNow(projectId).catch(() => {})
 }
 
 async function writeProjectConversationsNow(projectId: string, preserveLegacyCanvas = true): Promise<void> {
   const api = getDesktopBridge()?.conversations
-  if (!api || !projectId || !loadedProjects.has(projectId)) return
+  if (!api || !projectId || !loadedProjects.has(projectId) || failedReads.has(projectId)) return
   const revision = localWriteRevisions.get(projectId) ?? 0
-  // Don't add a new role to an untouched legacy project. An empty last chat also deletes the bucket.
-  const roles = roleIdsFor(projectId).filter(id => id !== CREATION_HISTORY_ID
-    || listThreads(projectId, 'creation', now(), id).some(thread => thread.messages.length || thread.title))
-  const result = await api.write(projectId, {
+  const write = Symbol()
+  pendingWrites.set(projectId, write)
+  try {
+    // Don't add a new role to an untouched legacy project. An empty last chat also deletes the bucket.
+    const roles = roleIdsFor(projectId).filter(id => id !== CREATION_HISTORY_ID
+      || listThreads(projectId, 'creation', now(), id).some(thread => thread.messages.length || thread.title))
+    const result = await api.write(projectId, {
       resetAt: resetVersions.get(projectId) ?? 0,
       preserveLegacyCanvas,
       roles: Object.fromEntries(roles.map((roleId) => [roleId, {
@@ -124,17 +154,27 @@ async function writeProjectConversationsNow(projectId: string, preserveLegacyCan
       // S6-5 事务回执随对话落盘(审计 A6):「整笔撤销」入口不被一次 reload 蒸发。
       committedProposal: projectId === activeProjectId() ? getCommittedProposal() : projectProposals.get(projectId) ?? null,
     })
-  if (!result.ok) throw new Error('无法保存项目会话')
-  savedRevisions.set(projectId, Math.max(savedRevisions.get(projectId) ?? 0, revision))
+    if (!result.ok) throw new Error('无法保存项目会话')
+    savedRevisions.set(projectId, Math.max(savedRevisions.get(projectId) ?? 0, revision))
+    if (pendingWrites.get(projectId) === write && failedWrites.delete(projectId)) bump()
+  } catch (error) {
+    if (pendingWrites.get(projectId) === write) {
+      failedWrites.add(projectId)
+      bump()
+    }
+    throw error
+  } finally {
+    if (pendingWrites.get(projectId) === write) pendingWrites.delete(projectId)
+  }
 }
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>()
 const localWriteRevisions = new Map<string, number>()
 const savedRevisions = new Map<string, number>()
-const pendingReads = new Map<string, symbol>()
+const pendingReads = new Map<string, { flush: boolean }>()
 const loadedProjects = new Set<string>()
 export function isProjectConversationReady(projectId: string): boolean {
-  return loadedProjects.has(projectId) && !pendingReads.has(projectId)
+  return loadedProjects.has(projectId) && !pendingReads.has(projectId) && !failedReads.has(projectId)
 }
 
 /** An already-running reply may finish while its project is reopening. */
@@ -202,13 +242,18 @@ export async function loadProjectConversations(projectId: string): Promise<void>
   const epoch = useProjectTaskHistoryState.getState().epochs[projectId] ?? 0
   const runningAtRead = useCanvasAssistantTurn.getState().connections
   const revisionAtRead = localWriteRevisions.get(projectId) ?? 0
-  const awaitingSave = revisionAtRead > (savedRevisions.get(projectId) ?? 0)
-  const read = Symbol()
+  const awaitingSave = revisionAtRead > (savedRevisions.get(projectId) ?? 0) || failedWrites.has(projectId)
+  const read = { flush: pendingReads.get(projectId)?.flush ?? false }
+  let restoreWrites = false
   pendingReads.set(projectId, read)
+  bump()
   try {
     const { ok, conversations, resetAt } = await api.read(projectId)
-    if (!ok) return // Failed reads must never be converted into empty, writable histories.
     if (pendingReads.get(projectId) !== read || epoch !== (useProjectTaskHistoryState.getState().epochs[projectId] ?? 0)) return
+    if (!ok) {
+      failedReads.add(projectId)
+      return
+    }
     const sameHistory = loadedProjects.has(projectId) && (resetVersions.get(projectId) ?? 0) === (resetAt || 0)
     resetVersions.set(projectId, resetAt || 0)
     // The serialized copy treats a pending reply as interrupted on a fresh app start.
@@ -220,17 +265,28 @@ export async function loadProjectConversations(projectId: string): Promise<void>
     const knownRoles = new Set(roleIdsFor(projectId))
     const preserveLocal = sameHistory && (awaitingSave || (localWriteRevisions.get(projectId) ?? 0) !== revisionAtRead)
     projectRoleIds.set(projectId, [...new Set([...Object.keys(conversations?.roles || {}), ...liveRoles,
+      canvasRoles.get(projectId) || CANVAS_ASSISTANT_ID,
       ...(preserveLocal ? knownRoles : [])])])
     const stamp = now()
-    for (const roleId of roleIdsFor(projectId)) {
+    // Roles removed by a reset can still have in-memory threads even when
+    // absent from the new file. Invalidate them before a later role switch.
+    for (const roleId of new Set([...roleIdsFor(projectId), ...knownRoles])) {
       if (!sameHistory) hydrateArea(projectId, 'creation', conversations?.roles?.[roleId]?.creation, stamp, roleId)
       const hasLocalQueue = sameHistory && knownRoles.has(roleId) && listThreads(projectId, 'generation', stamp, roleId)
         .some(thread => thread.canvasQueue?.length)
-      if (!liveRoles.has(roleId) && !hasLocalQueue && !(preserveLocal && knownRoles.has(roleId))) {
+      if (!sameHistory || (!liveRoles.has(roleId) && !hasLocalQueue && !(preserveLocal && knownRoles.has(roleId)))) {
         hydrateArea(projectId, 'generation', conversations?.roles?.[roleId]?.generation, stamp, roleId)
       }
     }
     loadedProjects.add(projectId)
+    const recovered = failedReads.delete(projectId)
+    if (!sameHistory) {
+      pendingWrites.delete(projectId)
+      failedWrites.delete(projectId)
+      savedRevisions.set(projectId, localWriteRevisions.get(projectId) ?? 0)
+    }
+    // A background turn may have finished while disk writes were blocked.
+    restoreWrites = preserveLocal && (recovered || read.flush)
     if (activeProjectId() !== projectId) return
     const creationRole = getAssistantRoleId('creation')
     const generationRole = getAssistantRoleId('generation')
@@ -248,10 +304,13 @@ export async function loadProjectConversations(projectId: string): Promise<void>
       if (record) setCommittedProposal(record)
     }
   } catch {
-    /* 旁路:读失败不影响面板 */
+    if (pendingReads.get(projectId) === read && epoch === (useProjectTaskHistoryState.getState().epochs[projectId] ?? 0)) {
+      failedReads.add(projectId)
+    }
   } finally {
     if (pendingReads.get(projectId) === read) {
       pendingReads.delete(projectId)
+      if (restoreWrites && !failedReads.has(projectId)) writeNow(projectId)
       bump()
     }
   }
@@ -262,6 +321,7 @@ export async function persistActiveProjectConversations(projectId: string): Prom
   // A loaded project's live stores may be newer than the debounced disk snapshot.
   if (!loadedProjects.has(projectId)) await loadProjectConversations(projectId)
   if (activeProjectId() !== projectId) throw new Error('当前项目已切换，请在目标项目重新操作')
+  if (getDesktopBridge()?.conversations && !isProjectConversationReady(projectId)) throw new Error('项目会话尚未读取成功，请重试')
   prepareConversationSnapshot(projectId)
   for (const area of ['creation', 'generation'] as const) {
     syncActiveMessages(projectId, area, adapters[area].getMessages(), now(), getAssistantRoleId(area))
@@ -303,7 +363,7 @@ export async function clearProjectConversationHistory(projectId: string, resetAt
 /** 「新对话」:当前线程归档(留列表),建空活动线程,清面板投影。generation 连带清整笔撤销入口。 */
 export function startNewConversation(area: ConvArea, accountKey?: string): void {
   const projectId = activeProjectId()
-  if (!projectId) return
+  if (!projectId || !isProjectConversationReady(projectId)) return
   // 先把当前 store 消息同步进活动线程,再归档建新。
   const roleId = getAssistantRoleId(area)
   syncActiveMessages(projectId, area, adapters[area].getMessages(), now(), roleId)
@@ -347,7 +407,7 @@ export function bindDoubaoCanvasThread(projectId: string, roleId: string, thread
 /** 切到某历史线程:把它的气泡投影回面板。generation 切线程清整笔撤销入口(引用旧线程节点)。 */
 export function switchConversation(area: ConvArea, threadId: string): void {
   const projectId = activeProjectId()
-  if (!projectId) return
+  if (!projectId || !isProjectConversationReady(projectId)) return
   const roleId = getAssistantRoleId(area)
   if (area === 'generation' && isDoubaoCanvasRole(roleId)) {
     const owner = getActiveThread(projectId, area, now(), roleId).doubaoAccountKey
@@ -447,7 +507,7 @@ export function updateRoleConversationMessages(
 
 export function switchAssistantRole(area: ConvArea, roleId: AssistantRoleId): void {
   const projectId = activeProjectId()
-  if (!projectId || area === 'generation' || roleId === getAssistantRoleId(area)) return
+  if (!projectId || !isProjectConversationReady(projectId) || area === 'generation' || roleId === getAssistantRoleId(area)) return
   const previousRole = getAssistantRoleId(area)
   syncActiveMessages(projectId, area, adapters[area].getMessages(), now(), previousRole)
   setAssistantRoleId(area, roleId)
@@ -506,7 +566,8 @@ export function initConversationPersistence(getProjectId: () => string | null): 
   const onChange = (area: ConvArea) => {
     if (isCreationProjectSwitching()) return
     const projectId = getProjectId()
-    if (projectId && loadedProjects.has(projectId)) syncActiveMessages(projectId, area, adapters[area].getMessages(), now(), getAssistantRoleId(area))
+    if (!projectId || !isProjectConversationReady(projectId)) return
+    syncActiveMessages(projectId, area, adapters[area].getMessages(), now(), getAssistantRoleId(area))
     scheduleConversationsWrite(getProjectId)
   }
   const unsubscribeWorkbench = useWorkbenchStore.subscribe((state) => state.creationAiMessages, () => onChange('creation'))

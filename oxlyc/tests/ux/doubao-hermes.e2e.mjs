@@ -32,7 +32,7 @@ const base=${JSON.stringify(path.join(root,'dist-electron'))};
 const runtime=require(base+'/ai/doubaoAgent/runtime.js');
 const actualRun=runtime.runDoubao;
 if(!${live}){
-runtime.resolveDoubaoLocation=()=>({executablePath:'C:/fixture/Doubao.exe',dataDir:'C:/fixture/User Data'});
+runtime.discoverDoubaoLocation=async()=>({executablePath:'C:/fixture/Doubao.exe',dataDir:'C:/fixture/User Data'});
 runtime.probeDoubao=async()=>({account:'fixture',version:'2.32.6',models:[{id:'快速',name:'快速',nativeId:'0',isDefault:true,protocol:{key:'0',ndt:0,provider:''}}]});
 }
 runtime.runDoubao=async(...args)=>{const model=args[2],prompt=args[3];const result=${live}?await actualRun(...args):{text:'{"content":"DOUBAO_HERMES_OK","tool_calls":[]}'};fs.appendFileSync(${JSON.stringify(decisions)},JSON.stringify({model,promptLength:prompt.length,promptContainsHostReadback:prompt.includes(${JSON.stringify(marker)}),reply:result.text})+'\\n');return result};

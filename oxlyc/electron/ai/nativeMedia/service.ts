@@ -83,7 +83,8 @@ export async function getNativeMediaStatus(provider: NativeMediaProvider, force 
     if (provider === 'doubao' && waiting) await waiting.operation.catch(() => undefined);
     const login = await mediaLogin(provider, force);
     assertCurrent();
-    const entry = mediaEntry(provider);
+    const entry = await mediaEntry(provider);
+    assertCurrent();
     const version = provider === 'doubao' ? login.desktopVersion || '' : entry ? await nativeVersion(entry, provider) : '';
     let catalogChanged = false;
     const capabilities = await Promise.all((['image', 'video'] as const).map(async kind => {

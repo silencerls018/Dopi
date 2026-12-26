@@ -1,10 +1,12 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { readToken } from './security'
 import { DRAMA_ANALYSIS_METHOD, dramaLibraryLink } from '../shared/dramaAnalysisTool'
+import { CanvasOperationRejected } from '../shared/canvasOperationRejected'
 import { ASSET_PROMPT_REWRITE_METHOD } from '../shared/assetPromptRewriteTool'
 import { SCENE_BLOCKING_METHOD } from '../shared/sceneBlockingTool'
 import { canvasWritingSelection, captureCanvasBreakdown, listCanvasScriptAttachments } from './canvasAssistantScope'
 import { canvasBreakdownSource, namedInCommand, sourceRequired } from './canvasBreakdownSource'
+import { usesChatScript, type BreakdownSource } from './canvasBreakdownRequest'
 import type { AnalysisAttachmentSource } from '../dramaAssets/analysisSource'
 
 export const DRAMA_BOT_MCP_PATH = '/mcp/project-drama'
@@ -34,6 +36,34 @@ function verifyProjectToken(token: string, secret: string | null, audience: stri
 
 type BreakdownTurn = ReturnType<typeof captureCanvasBreakdown>
 
+async function readScript(params: Record<string, unknown>, turn: BreakdownTurn) {
+  const { readCanvasAnalysisAttachment } = await import('./canvasAttachmentReader')
+  try {
+    return await readCanvasAnalysisAttachment(params)
+  } catch (error) {
+    turn.assertActive()
+    if (error instanceof CanvasOperationRejected) throw error
+    // No project operation has run. Never expose a local file path to the model.
+    const missing = (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
+    throw new CanvasOperationRejected(missing ? '项目中已找不到指定的剧本附件。' :
+      '无法读取指定剧本的正文，请核对文件格式和文件是否可用。', 'analysis_source_missing')
+  }
+}
+
+// Repeated uploads have different handles. Compare only authorized, same-name
+// candidates, through the normal reader. Never guess by size, title or order.
+async function identicalScript(params: Record<string, unknown>, candidates: BreakdownSource[], turn: BreakdownTurn) {
+  if (candidates.length < 2 || candidates.length > 4 ||
+      candidates.some(item => !item.attachmentId || item.attachmentId === 'chat-script' || item.title !== candidates[0].title)) return
+  let first: AnalysisAttachmentSource | undefined
+  for (const { attachmentId } of candidates) {
+    const current = await readScript({ ...params, attachmentId }, turn)
+    if (!current.script?.trim() || first && first.script !== current.script) return
+    first ??= current
+  }
+  return first
+}
+
 async function analyzeProjectScript(root: string, projectId: string, params: Record<string, unknown>, turn?: BreakdownTurn): Promise<Record<string, unknown>> {
   const { runProjectDramaAnalysis } = await import('../dramaAssets/projectAnalysis')
   turn?.assertActive()
@@ -42,6 +72,7 @@ async function analyzeProjectScript(root: string, projectId: string, params: Rec
     runProjectDramaAnalysis(root, projectId, args, !!turn, source,
       turn && { assertActive: turn.assertActive, command: request?.scopeCommand ?? request?.command })
   if (params.action !== 'start') return run()
+  let verified: AnalysisAttachmentSource | undefined
   if (turn && request) {
     // Old tool schemas may supply a writer or a stale source. Rebuild the
     // choice from the user's message and this turn's readable documents.
@@ -50,8 +81,24 @@ async function analyzeProjectScript(root: string, projectId: string, params: Rec
       delete params[key]
     if (request.sourceNodeId)
       return run({ ...params, sourceCanvasId: params.expectedCanvasId, sourceNodeId: request.sourceNodeId })
-    const selected = canvasBreakdownSource(request, listCanvasScriptAttachments(params, 'current'), listCanvasScriptAttachments(params, 'prior'))
-    if (selected && 'status' in selected) return selected
+    const uploaded = listCanvasScriptAttachments(params, 'current')
+    const prior = listCanvasScriptAttachments(params, 'prior')
+    // The preceding document review can be the source of a direct breakdown.
+    // Rank that batch before project text without changing its read-only lease.
+    // An answer to a source question must still resolve against the original list.
+    const useReviewed = turn.direct && !turn.hasAttachments && !uploaded.length && prior.length > 0 &&
+      !request.script && !request.sources && usesChatScript(request.command)
+    const current = useReviewed ? prior : uploaded
+    let selected = canvasBreakdownSource(request, current, useReviewed ? [] : prior)
+    if (selected && 'status' in selected) {
+      if (request.sources || request.script) return selected
+      // Collapsing a group must still satisfy the user's filename/ordinal.
+      const single = canvasBreakdownSource(request, current.slice(0, 1), current.length ? [] : selected.sources.slice(0, 1))
+      if (!single || 'status' in single) return selected
+      verified = await identicalScript(params, selected.sources, turn)
+      if (!verified) return selected
+      selected = single
+    }
     if (selected?.sourceNodeId)
       return run({ ...params, sourceCanvasId: selected.sourceCanvasId, sourceNodeId: selected.sourceNodeId })
     if (selected?.attachmentId === 'chat-script' && request.script)
@@ -90,12 +137,15 @@ async function analyzeProjectScript(root: string, projectId: string, params: Rec
         confirmPrior = [document?.importedScript, existing?.script].some(script => typeof script === 'string' && script.trim())
       }
     }
-    if (sources.length > 1 || confirmPrior) return sourceRequired(sources)
+    if (confirmPrior) return sourceRequired(sources)
+    if (sources.length > 1) {
+      verified = await identicalScript(params, sources, turn)
+      if (!verified) return sourceRequired(sources)
+    }
     attachmentId = sources[0].attachmentId
   }
   const args = { ...params, attachmentId }
-  const { readCanvasAnalysisAttachment } = await import('./canvasAttachmentReader')
-  const source = await readCanvasAnalysisAttachment(args)
+  const source = verified ?? await readScript(args, turn)
   const result = await run(args, source)
   if (result.status === 'writing_skill_required') return { ...result, sourceDocument: { attachmentId, title: source.title },
     guide: result.guide + ' 收到用户选择后，继续拆解这份文件，使用新一轮文档清单中对应的 attachmentId。' }

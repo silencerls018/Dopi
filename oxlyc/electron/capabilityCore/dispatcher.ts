@@ -21,8 +21,11 @@ import { crewDelivery } from './crewDelivery'
 import { readCrewInput } from './crewHandoff'
 import { crewWork } from './crewWork'
 import { editProjectCanvas } from './canvasEditing'
+import { canvasLockConflict, canvasMutationOptions, type CanvasMutationOptions } from './canvasMutation'
 import { withCanvasEditGraph } from '../shared/canvasEditTargets'
+import { CanvasOperationRejected } from '../shared/canvasOperationRejected'
 import { findCanvasNodes } from './findCanvasNodes'
+import { readCanvasContext } from './canvasContext'
 import { isRendererAvailable, requestRenderer } from './rendererBridge'
 import { checkProjectConnections } from './checkProjectConnections'
 import { canvasControlActions } from '../shared/canvasControl'
@@ -44,9 +47,9 @@ import { reconcileShotClaim } from './reconcileShotClaim'
 import { VIDEO_ASSET_CATALOG_METHOD } from '../shared/videoAssetCatalogTool'
 import { readDramaVideoAssets } from '../dramaAssets/videoAssetDirectory'
 import { projectDirById } from '../projects/repository'
-import { askCanvasUser, assertCanvasAssistantAction, assertCanvasAssistantTurn, assertCanvasAssistantWrite, authorizeCanvasAssistantSpend, canLocateProjectNodes, canvasAssistantShotModel, canvasCardGeneration, canvasDraftCategory } from './canvasAssistantScope'
+import { askCanvasUser, assertCanvasAssistantAction, assertCanvasAssistantTurn, assertCanvasAssistantWrite, authorizeCanvasAssistantSpend, canLocateProjectNodes, canvasAssistantShotModel, canvasCardGeneration, canvasDraftCategory, canvasTurnSelection } from './canvasAssistantScope'
 import { deliverSavedGeneration, listPendingGenerationDeliveries, readGenerationDelivery } from './generationDeliveries'
-import { generationTask } from './generationTask'
+import { generationTask, localGenerationStatus } from './generationTask'
 
 export class RpcError extends Error {
   constructor(message: string, readonly httpStatus: number) {
@@ -71,6 +74,17 @@ export type DispatchContext = {
 }
 
 export async function dispatch(method: string, params: Record<string, unknown>, ctx: DispatchContext): Promise<unknown> {
+  // The versioned RPC names keep an older desktop from ignoring a preview or a write precondition.
+  if ((method === 'canvas.edit.v2' || method === 'canvas.deleteNodes.v2') &&
+      params.dryRun === undefined && params.ifRevision === undefined)
+    throw new RpcError('缺少 dryRun 或 ifRevision，未执行画布修改。', 400)
+  if (method === 'canvas.read.v2' || method === 'canvas.edit.v2' || method === 'canvas.deleteNodes.v2')
+    method = method.slice(0, -3)
+  const reviewChange: NonNullable<CanvasMutationOptions['reviewPreview']> = (before, after) => {
+    if (!params.canvasAssistantLease) return
+    assertCanvasAssistantAction(method === 'canvas.edit' ? withCanvasEditGraph(params, before, after) : params, method)
+    assertCanvasAssistantWrite(params, before, after)
+  }
   if (params.canvasAssistantLease) {
     // Direct provider calls must use the same graph review as the scoped MCP route.
     if (method === 'canvas.edit' || method === 'canvas.connect') params = { ...params, canvasIntentCheck: true }
@@ -128,11 +142,23 @@ export async function dispatch(method: string, params: Record<string, unknown>, 
       if (nodeCanvasId && nodeCanvasId !== params.expectedCanvasId) throw new Error('目标画布与本次绑定的画布不同')
     } else if (method !== 'canvas.deleteNodes' && !nodeCanvasId && typeof params.nodeId === 'string' && params.nodeId) {
       const projectGateway = ctx.makeGateway(projectIdOf(params))
-      nodeCanvasId = await projectGateway.locateNode?.(params.nodeId)
+      try {
+        nodeCanvasId = await projectGateway.locateNode?.(params.nodeId)
+      } catch (error) {
+        // This lookup precedes the write. Scope these refusals to the prompt
+        // tool, never classify a later delivery failure by its message.
+        if (method === 'canvas.setPrompt' && error instanceof Error) {
+          if (error.message.startsWith('本项目找不到节点「'))
+            throw new CanvasOperationRejected('本项目找不到指定节点，提示词未写入。请核对画布和节点。', 'not_found')
+          if (error.message.startsWith('节点 ID「') && error.message.includes('属于多个画布'))
+            throw new CanvasOperationRejected('节点 ID 属于多个画布，请先核对场次并指定 targetCanvasId。', 'ambiguous_target')
+        }
+        throw error
+      }
       if (params.canvasAssistantLease) assertCanvasAssistantAction(params, method)
       if (method === 'canvas.setPrompt' && nodeCanvasId && !params.version) {
         const origin = params.expectedCanvasId ?? (await projectGateway.readDoc()).capabilityCanvasId
-        if (nodeCanvasId !== origin) throw new Error(`节点「${params.nodeId}」属于另一画布（${nodeCanvasId}）。请先读取核对场次和节点标题，再传入 version 或显式 targetCanvasId。`)
+        if (nodeCanvasId !== origin) throw new CanvasOperationRejected(`节点「${params.nodeId}」属于另一画布（${nodeCanvasId}）。请先读取核对场次和节点标题，再传入 version 或显式 targetCanvasId。`, 'target_out_of_scope')
       }
     }
   } else if (method === 'generate' && params.blockingForVideoNodeId !== undefined) {
@@ -196,20 +222,17 @@ export async function dispatch(method: string, params: Record<string, unknown>, 
             return authorizeCanvasAssistantSpend(params, info, boundCanvasId)
           },
         } satisfies Partial<ProjectGateway> : {}),
-        apply: async (snapshot, expected, _id, autoPlaceIds) => {
+        apply: async (snapshot, expected, _id, autoPlaceIds, promptNodeId) => {
         const before = expected || baseline || await readDoc()
-        for (const node of before.nodes.filter(node => node.locked)) {
-          if (JSON.stringify(node) !== JSON.stringify(snapshot.nodes.find(item => item.id === node.id))
-            || JSON.stringify(before.edges.filter(edge => edge.target === node.id)) !== JSON.stringify(snapshot.edges.filter(edge => edge.target === node.id))) {
-            throw new Error(`节点已锁定，请先在画布解锁: ${node.title || node.id}`)
-          }
+        // A generation may have charged before delivery. A blocked delivery must
+        // not be reported as proof that the whole generation never took place.
+        if (method !== 'canvas.edit' && method !== 'canvas.deleteNodes') {
+          const conflict = canvasLockConflict(before, snapshot)
+          if (conflict) throw new Error(conflict)
         }
         await readDoc()
-        if (params.canvasAssistantLease) {
-          assertCanvasAssistantAction(method === 'canvas.edit' ? withCanvasEditGraph(params, before, snapshot) : params, method)
-          assertCanvasAssistantWrite(params, before, snapshot)
-        }
-        await gateway.apply(snapshot, before, boundCanvasId, autoPlaceIds)
+        reviewChange(before, snapshot)
+        await gateway.apply(snapshot, before, boundCanvasId, autoPlaceIds, method === 'canvas.setPrompt' ? promptNodeId : undefined)
         // Subsequent generation receipts address the committed node directly.
         // A later category change must not interrupt an already submitted job.
         destination = undefined
@@ -260,6 +283,11 @@ export async function dispatch(method: string, params: Record<string, unknown>, 
       // 按 name/directoryName 读一个技能正文。找不到 ⇒ null（协议层转 error）。
       return readSkillContent(String(params.name || params.directoryName || ''))
     case 'canvas.read': {
+      if (params.context !== undefined) {
+        if (params.nodeId !== undefined || params.titleSearch !== undefined) throw new Error('context 请单独查询。')
+        const snapshot = await ctx.makeGateway(projectIdOf(params)).readDoc(undefined, { forContext: true })
+        return readCanvasContext(snapshot, params, params.canvasAssistantLease ? canvasTurnSelection(params) : undefined)
+      }
       if (params.titleSearch !== undefined) {
         const snapshot = await ctx.makeGateway(projectIdOf(params)).readDoc()
         return { ...findCanvasNodes(snapshot, params.titleSearch),
@@ -299,7 +327,8 @@ export async function dispatch(method: string, params: Record<string, unknown>, 
       return requestRenderer(method, { ...target, approval }, 20000)
     }
     case 'canvas.edit':
-      return editProjectCanvas(ctx.makeGateway(projectIdOf(params)), params.operations, { appendGroupMembers: true })
+      return editProjectCanvas(ctx.makeGateway(projectIdOf(params)), params.operations,
+        { appendGroupMembers: true, ...canvasMutationOptions(params, reviewChange) })
     case 'canvas.control':
       if (!canvasControlActions.some(action => action === params.action)) throw new Error('未知画布控制操作')
       if (params.canvasAssistantLease && params.action === 'switch_category') {
@@ -350,13 +379,18 @@ export async function dispatch(method: string, params: Record<string, unknown>, 
     }
     case 'canvas.deleteNodes':
       return deleteProjectNodes(ctx.makeGateway(projectIdOf(params)), Array.isArray(params.nodeIds) ? (params.nodeIds as string[]) : [],
-        Boolean(params.canvasAssistantLease || params.targetCanvasId))
+        true, canvasMutationOptions(params, reviewChange))
     case 'generate': {
       const card = params.canvasAssistantLease ? canvasCardGeneration(params) : undefined
       const gateway = ctx.makeGateway(projectIdOf(params))
       const run = (input: GenerateInput) => generateOnProject(input, gateway, ctx.runTask, ctx.fetchTaskResult)
       const result = card ? await card.generate(params, gateway, run) : await run(params as unknown as GenerateInput)
       return nodeCanvasId ? { ...result, targetCanvasId: nodeCanvasId, blockingForVideoNodeId: params.blockingForVideoNodeId } : result
+    }
+    case 'generation.status': {
+      if (params.canvasAssistantLease) throw new Error('请使用当前画布的生成任务查询。')
+      const projectId = projectIdOf(params)
+      return localGenerationStatus(projectId, ctx.makeGateway(projectId), params)
     }
     case 'generation.task': {
       if (!params.canvasAssistantLease || params.canvasIntentCheck !== true || typeof params.expectedCanvasId !== 'string')

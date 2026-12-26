@@ -7,11 +7,13 @@ import { isCrossCanvasNodeReceipt } from '../agent/canvasChatReferences'
 import { conversationScope } from '../agent/canvasConversationScope'
 import { turnPurpose } from '../../../../electron/shared/canvasTurnPurpose'
 import { recallRequest } from '../agent/canvasChatRecall'
+import { conversationContext } from '../agent/directCanvasHistory'
 import './canvasAssistantScope.css'
 
 type Props = {
   projectId: string
   canvasId: string
+  directVendorKey?: string
   messages: readonly WorkbenchAiMessage[]
   turn: CanvasAssistantTurn | null
   subscribe: (onChange: () => void) => () => void
@@ -36,7 +38,7 @@ function receiptCanvas(reply: WorkbenchAiMessage | undefined, projectId: string)
 }
 
 /** This small view listens to drafts independently so typing never redraws the chat history. */
-export function CanvasAssistantScope({ projectId, canvasId, messages, turn, subscribe, getDraft, linked, fresh, en }: Props) {
+export function CanvasAssistantScope({ projectId, canvasId, directVendorKey, messages, turn, subscribe, getDraft, linked, fresh, en }: Props) {
   const current = useProjectCanvasStore(s => s.canvases.find(c => c.id === canvasId)?.name)
   const previousCanvasId = useProjectCanvasStore(s => s.previousCanvasId)
   const previous = useProjectCanvasStore(s => s.canvases.find(c => c.id === previousCanvasId)?.name)
@@ -44,12 +46,13 @@ export function CanvasAssistantScope({ projectId, canvasId, messages, turn, subs
   const selected = useGenerationCanvasStore(s => !!s.selectedNodeIds.length)
   const draft = React.useSyncExternalStore(subscribe, getDraft).trim()
   const next = React.useMemo(() => draft && !turn ? conversationScope({
-    text: draft, canvasId, previousCanvasId, history: messages, hasSelection: linked || selected, fresh,
-  }) : undefined, [draft, turn, canvasId, previousCanvasId, messages, linked, selected, fresh])
+    text: draft, canvasId, previousCanvasId, history: conversationContext(messages, draft, directVendorKey), hasSelection: linked || selected, fresh,
+  }) : undefined, [draft, turn, canvasId, previousCanvasId, messages, linked, selected, fresh, directVendorKey])
   const user = lastRequest(messages)
   const last = user?.canvasRequest
+  const serviceChanged = !turn && directVendorKey && user && last?.directVendorKey !== directVendorKey
   const reply = messages.at(-1)
-  const showLast = !turn && !next && last && last.canvasId === canvasId
+  const showLast = !turn && !next && !serviceChanged && last && last.canvasId === canvasId
   const chat = turn ? turn.assetFeedback === 'independent' || turn.assetFeedback === 'history'
     : next ? !!next.independent || !fresh && recallRequest(draft)
       : showLast && (last.independent || !user?.attachments?.length && recallRequest(user?.content ?? ''))
@@ -73,6 +76,7 @@ export function CanvasAssistantScope({ projectId, canvasId, messages, turn, subs
   const summary = en ? 'Current canvas ' + current + ', previous canvas ' + prev : '当前画布「' + current + '」，之前的画布「' + prev + '」'
   const detail = !en && first && mode === 'idle' ? (empty ? '空白画布。' : '') + '可贴原稿，或指定要操作的画布。' : ''
   return <div className="canvas-assistant__scope" data-scope={readOnly ? 'readOnly' : mode} role="status" aria-atomic="true">
+    {serviceChanged && <div>{en ? 'Previous provider not matched. Earlier messages stay here.' : '无法确认与上轮使用同一服务，本次不会附带旧对话。'}</div>}
     <div className="canvas-scope__line" title={[summary, label, unknown || detail].filter(Boolean).join(' · ')}>
       <span>{en ? 'Current' : '当前'} <bdi>{current}</bdi></span>
       <span>{en ? 'Previous' : '之前'} <bdi>{prev}</bdi></span>

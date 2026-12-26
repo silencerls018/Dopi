@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { NativeCanvasModel, NativeCanvasModels } from '../../shared/nativeCanvas';
 import type { RpcLaunch } from '../codexAgent/rpcClient';
 import { nativeAccountNetworkKey } from '../nativeAccountNetwork';
-import { readTraeMetadata, resolveTraeCanvasEntry, safeTraeError, TRAE_INSTALL_MESSAGE, traeObject, type TraeMetadata } from './traeAcp';
+import { readTraeMetadata, discoverTraeCanvasEntry, type resolveTraeCanvasEntry, safeTraeError, TRAE_INSTALL_MESSAGE, traeObject, type TraeMetadata } from './traeAcp';
 import { reasoningLevels } from './reasoning';
 import { cleanupModelProbeDirectory } from './modelProbeCleanup';
 import { NativeCanvasProcessStopError } from './processStop';
@@ -30,7 +30,7 @@ export function createTraeCanvasModelInventory(dependencies: { resolveEntry?: ty
   let cached: { key: string; until: number; value: NativeCanvasModels } | undefined;
   let pending: { key: string; promise: Promise<NativeCanvasModels> } | undefined;
   return async force => {
-    const entry = (dependencies.resolveEntry || resolveTraeCanvasEntry)();
+    const entry = dependencies.resolveEntry ? dependencies.resolveEntry() : await discoverTraeCanvasEntry();
     if (!entry) return { installed: false, loggedIn: false, message: TRAE_INSTALL_MESSAGE, models: [] };
     const key = JSON.stringify([entry.hostExe, fs.existsSync(entry.hostExe) ? fs.statSync(entry.hostExe).mtimeMs : 0,
       (dependencies.networkKey || (() => nativeAccountNetworkKey('trae')))()]);

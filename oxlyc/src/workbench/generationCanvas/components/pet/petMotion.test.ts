@@ -54,7 +54,7 @@ describe('local puppet motion', () => {
     const pixels = new Uint8ClampedArray(art.length)
     const face = faceTexture('idle', art)
     const motion = move(1030, 'idle', {}, { scene: 'foliage' })
-    const composite = face(motion)
+    const composite = face.sample(motion)
     expect(composite).not.toBe(art)
     expect(composite.some((n, i) => n !== art[i])).toBe(true)
     expect(art.every(n => n === 120)).toBe(true)

@@ -6,6 +6,11 @@ import { CANVAS_ASSISTANT_ID, canvasNativeAssistantRoleId } from '../shared/canv
 import { NATIVE_CANVAS_AGENTS } from '../shared/nativeCanvas'
 import { registerConversationsIpc } from './conversationsIpc'
 import { sanitizeMessages, type PersistedConversations } from './conversationsStore'
+import {
+  __resetConversationThreadsForTests, hydrateArea, serializeArea, syncActiveMessages,
+} from '../../src/workbench/ai/conversationThreads'
+import type { WorkbenchAiMessage } from '../../src/workbench/ai/workbenchAiTypes'
+import { conversationContext, directCanvasHistory } from '../../src/workbench/generationCanvas/agent/directCanvasHistory'
 
 type Handler = (...args: unknown[]) => Promise<unknown>
 const mock = vi.hoisted(() => ({ root: '', handlers: new Map<string, Handler>() }))
@@ -23,6 +28,83 @@ afterEach(() => { fs.rmSync(mock.root, { recursive: true, force: true }) })
 const area = (content: string) => ({ activeId: 't', threads: [{ id: 't', title: '', createdAt: 1, updatedAt: 2, messages: [{ id: 'm', role: 'user', content }] }] })
 const read = () => mock.handlers.get('oxlyc:conversations:read')!({}, { projectId: 'p' }) as Promise<{ ok: boolean; conversations: PersistedConversations }>
 const write = (roles: unknown) => mock.handlers.get('oxlyc:conversations:write')!({}, { projectId: 'p', roles, preserveLegacyCanvas: true })
+
+it('distinguishes a new project from unreadable history and refuses to overwrite unsupported formats', async () => {
+  const file = path.join(mock.root, '.oxlyc', 'conversations.json')
+  expect(await read()).toMatchObject({ ok: true, conversations: null })
+  for (const raw of ['{"v":4,"roles":{"future":{}}}', '{"v":3,"roles":[]}', 'null', '{']) {
+    fs.writeFileSync(file, raw)
+    expect(await read()).toMatchObject({ ok: false })
+    expect(await write({ [CANVAS_ASSISTANT_ID]: { generation: area('新对话') } })).toMatchObject({ ok: false })
+    expect(fs.readFileSync(file, 'utf8')).toBe(raw)
+  }
+  for (const legacy of [{ generationMessages: [] }, { v: 1, creationMessages: [] }, { v: 2, generation: area('旧对话') }]) {
+    fs.writeFileSync(file, JSON.stringify(legacy))
+    expect(await read()).toMatchObject({ ok: true, conversations: { v: 3 } })
+  }
+})
+
+it('keeps plain completed messages eligible after a cold restart, never reviving partial answers as completed', async () => {
+  const roles = [CANVAS_ASSISTANT_ID, canvasNativeAssistantRoleId('scene', 'dopi'),
+    ...NATIVE_CANVAS_AGENTS.map(agent => canvasNativeAssistantRoleId('scene', agent))]
+  const statuses = ['done', 'cancelled', 'streaming', 'pending', 'error', undefined] as const
+  function turns(role: string): WorkbenchAiMessage[] {
+    return statuses.flatMap<WorkbenchAiMessage>((status, i) => [
+      { id: 'u' + i, role: 'user', content: '写一段雨夜文案', canvasRequest: { canvasId: 'scene', independent: true } },
+      { id: 'a' + i, role: 'assistant', content: role + ' 的回复 ' + i, status },
+    ])
+  }
+  const payload = Object.fromEntries(roles.map(role => {
+    syncActiveMessages('p', 'generation', turns(role), 1, role)
+    return [role, { generation: serializeArea('p', 'generation', 2, role) }]
+  }))
+  expect(await write(payload)).toEqual({ ok: true })
+  __resetConversationThreadsForTests()
+  const stored = (await read()).conversations.roles
+  for (const role of roles) {
+    const messages = hydrateArea('p', 'generation', stored[role].generation, 3, role)
+    expect(messages.map(message => message.content)).toEqual(turns(role).map(message => message.content))
+    expect(messages[0].canvasRequest).toEqual({ canvasId: 'scene', independent: true })
+    expect(messages.filter(m => m.role === 'assistant').map(m => m.status))
+      .toEqual(['done', 'cancelled', 'cancelled', 'cancelled', 'error', undefined])
+  }
+})
+
+it('does not coerce malformed values or user-supplied statuses into a completion receipt', () => {
+  const assistant = { id: 'm', role: 'assistant', content: '正文' }
+  const user = { ...assistant, role: 'user' }
+  expect(sanitizeMessages([{ ...assistant, status: ['done'] }, { ...user, status: 'done' }])).toEqual([assistant, user])
+})
+
+it('resumes the last saved draft only for the original service on the same canvas', async () => {
+  const role = canvasNativeAssistantRoleId('scene', 'dopi')
+  const request = { canvasId: 'scene', independent: true as const, directVendorKey: 'vendor-one' }
+  const pair: WorkbenchAiMessage[] = [
+    { id: 'u', role: 'user', content: '写一段雨夜文案', canvasRequest: request },
+    { id: 'a', role: 'assistant', content: '巷口的灯影落进雨水。', status: 'done' },
+  ]
+  syncActiveMessages('p', 'generation', pair, 1, role)
+  expect(await write({ [role]: { generation: serializeArea('p', 'generation', 2, role) } })).toEqual({ ok: true })
+  __resetConversationThreadsForTests()
+  const saved = (await read()).conversations.roles[role].generation
+  const history = hydrateArea('p', 'generation', saved, 3, role)
+  const followup = conversationContext(history, '短一点', request.directVendorKey)
+  expect(directCanvasHistory(followup, 'scene', true)).toEqual(pair.map(({ role, content }) => ({ role, content })))
+  expect(directCanvasHistory(followup, 'another', true)).toEqual([])
+  expect(conversationContext(history, '短一点', 'vendor-two')).toEqual([])
+})
+
+it('keeps active, queued and unfinished chats when the history limit is reached', async () => {
+  const role = canvasNativeAssistantRoleId('scene', 'workbuddy')
+  const threads = Array.from({ length: 34 }, (_, i) => ({ id: 't' + i, updatedAt: i, messages: [] as unknown[] }))
+  Object.assign(threads[1], { canvasQueue: [{ id: 'queue', text: '接着写', canvasId: 'scene', state: 'queued', createdAt: 1 }] })
+  threads[2].messages.push({ id: 'pending', role: 'assistant', content: '开头', status: 'streaming' })
+  expect(await write({ [role]: { generation: { activeId: 't0', threads } } })).toEqual({ ok: true })
+  const saved = (await read()).conversations.roles[role].generation
+  expect(saved.activeId).toBe('t0')
+  expect(saved.threads).toHaveLength(30)
+  expect(saved.threads.map(t => t.id)).toEqual(expect.arrayContaining(['t0', 't1', 't2', 't33']))
+})
 
 it('round-trips ordinary generated destinations and earlier references-only messages for native and Hermes turns', async () => {
   const reference = { projectId: 'p', canvasId: 'child-destination', kind: 'node', id: 'image-a' }

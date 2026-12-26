@@ -1004,6 +1004,23 @@ describe("registerHermesAgentChatIpc", () => {
     const file = await send('参考选中的节点，导出 TXT 文件', 'readOnly')
     expect(file).toContain('oxlyc_deliver_file')
     expect(file).not.toContain('oxlyc_generate')
+    for (const [feedback, prompt] of [
+      ['prompt', '把刚才的提示词改一下，给我 MD 文件，不要写入资产库'],
+      ['prompt', '不用保存到资产库，只要一份提示词文件'],
+      ['cardDraft', '给我一份全剧资产库的提示词，保存为 Hunter.md'],
+    ]) {
+      const draft = await send(prompt, feedback)
+      expect(draft).toContain('oxlyc_deliver_file')
+      expect(draft).toContain('oxlyc_workspace')
+      if (feedback === 'cardDraft') expect(draft).toContain('read_card')
+      expect(draft).not.toMatch(/直接用画布编辑工具|直接执行任务所需|oxlyc_generate|oxlyc_process_video|update_card|本轮只在聊天中交付/)
+    }
+    const reply = await send('改一下提示词，不要生成文件', 'prompt')
+    expect(reply).not.toMatch(/oxlyc_workspace|oxlyc_deliver_file|oxlyc_generate/)
+    expect(await send('只要一份提示词文件', 'prompt', '')).not.toMatch(/oxlyc_/)
+    const normalFile = await send('给我 MD 文件')
+    expect(normalFile).toContain('oxlyc_deliver_file')
+    expect(normalFile).toContain('不为此创建节点、写入资产库或暂存候选')
     const card = await send('把提示词保存到资产卡', 'cardWrite')
     expect(card).toContain('update_card')
     const edit = await send('把节点名称改为雪山')

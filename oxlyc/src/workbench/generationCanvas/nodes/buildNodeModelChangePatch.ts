@@ -74,6 +74,8 @@ export function buildNodeModelChangePatch({
   const preferred = (isImageLike || isVideoLike) && !currentMeta.pendingCharacterTurnaroundDefaults
     ? userAspectRatio(currentMeta, previousControls) : null
   const carried = removePreviousControlParams(currentMeta, previousControls)
+  // A manual selection also supersedes a pending choice from a cold catalog.
+  delete carried.pendingGenerationChoice
   if (currentMeta.modelVendor === 'elevenlabs' && (currentMeta.modelKey !== nextOption?.modelKey || nextOption?.vendor !== 'elevenlabs')) {
     delete carried.finetune_id
     delete carried.finetune_strength
@@ -90,7 +92,9 @@ export function buildNodeModelChangePatch({
   // With a saved choice, only the final active mode should supply ratio values.
   // Clearing aliases afterwards can also erase a separate size=2K resolution.
   const initialControls = preferred ? controls.filter(control => !isAspectControl(control)) : controls
-  const defaultPatch = preferred && !currentAddress.modelKey
+  // The first assignment fills gaps in a draft. Only switching an existing
+  // model should discard the previous model's parameter values.
+  const defaultPatch = !currentAddress.modelKey
     ? initialPatchForControls(initialControls, carried)
     : defaultPatchForControls(initialControls)
   const nextArchetype = resolveArchetypeForOption(nextOption)

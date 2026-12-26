@@ -160,6 +160,7 @@ window.oxlycDesktop = {
     steerChatV2: async (sessionId: string, text: string) => { audit.steers.push({ sessionId, messageId: '', text }); return { ok: true } },
     cancelChatV2: async () => ({ ok: true }) },
   nativeCanvas: {
+    directApi: new URLSearchParams(location.search).has('direct'),
     reserveTurn: async (scope: CanvasTurnScope) => { audit.reservations.push(scope); return 'fixture-token-' + audit.reservations.length },
     textCompatibility: async () => ({ enabled: false }),
     setTextCompatibility: async enabled => ({ enabled }),
@@ -266,7 +267,7 @@ window.oxlycDesktop = {
     start: async (input: NativeCanvasRequest) => {
       audit.requests.push(input)
       if (audit.rejectNextStart) { audit.rejectNextStart = false; throw new Error('测试拒收：模型暂不可用') }
-      events.get(input.requestId)?.({ type: 'runtime-status', label: `${NATIVE_CANVAS_AGENT_NAMES[input.agent || 'codex']} 正在处理当前画布` })
+      events.get(input.requestId)?.({ type: 'runtime-status', label: input.directApi ? 'Dopi API 正在处理' : `${NATIVE_CANVAS_AGENT_NAMES[input.agent || 'codex']} 正在处理当前画布` })
       if (audit.deferNextStart) { audit.deferNextStart = false; await new Promise<void>(resolve => { completeStart = resolve }) }
       return { sessionId: input.requestId }
     },

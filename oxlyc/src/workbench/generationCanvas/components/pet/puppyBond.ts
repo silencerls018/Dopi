@@ -6,6 +6,7 @@ import type { DancePartner } from './petCelebration'
 import type { NodeVisit } from './petVisits'
 import type { BorrowCompanion } from './petRompPartner'
 import type { RompFrame } from './petRomp'
+import type { KittenPose, KittenTrick } from './kittenMotion'
 
 // Both companions live in the same unzoomed garden. A duet is a short,
 // revocable turn, so a dog can never take over a conversation or a task.
@@ -28,10 +29,10 @@ export type PuppyFriend = {
   readonly available: boolean
   invite: (manual: boolean, onCancel: () => void) => Duet | undefined
 }
-export type KittenGame = 'nose' | 'pounce' | 'nap'
+export type KittenGame = 'nose' | 'pounce' | 'nap' | 'yarn' | 'butterfly'
 export type KittenVisit = {
   readonly feet: PetPoint
-  arrive: () => void
+  arrive: (cue?: (pose: KittenPose, trick?: KittenTrick) => void) => number
   done: () => void
 }
 export type PuppyEvents = {

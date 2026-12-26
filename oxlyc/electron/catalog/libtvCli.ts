@@ -18,6 +18,8 @@ import { hardenedFetch } from "../hardenedFetch";
 import { resolveLibtvBin, runLibtvCli, type LibtvFinished } from "./libtvProcess";
 import { completeLibtvSubmission, definitiveLibtvResult, trackLibtvWriter } from "./libtvTaskResult";
 import { normalizeLibtvOutput } from "./libtvOutput";
+import { libtvImageSizing } from "./libtvImageRatios";
+import { isImagePortraitRatio } from "../shared/imagePortraitRatios";
 
 export { resolveLibtvBin, runLibtvCli } from "./libtvProcess";
 
@@ -119,7 +121,7 @@ function schemaFieldNames(group: unknown, nodeType: "image" | "video", modeType?
   if (typeof group === "string") return new Set([group]);
   if (!group || typeof group !== "object") return new Set();
   const modes = group as Record<string, unknown>;
-  const preferred = nodeType === "video" ? modes[modeType || "text2video"] : modes.text2image;
+  const preferred = modes[modeType || (nodeType === "video" ? "text2video" : "text2image")];
   return new Set(Array.isArray(preferred) ? preferred.map(String) : []);
 }
 
@@ -137,6 +139,14 @@ export function mapLibtvParamsToSchema(
   const settingsValues: Record<string, LibtvParamValue> = {};
   const advancedValues: Record<string, LibtvParamValue> = {};
   const resolved = { ...params };
+  if (nodeType === "image") {
+    const sizing = libtvImageSizing(schema, resolved.ratio, resolved.output_format);
+    if ((isImagePortraitRatio(resolved.ratio) || resolved.ratio === "auto") && !sizing.native) {
+      throw new Error(`LibTV 当前模型不支持所选比例 ${resolved.ratio}，请重新选择比例后再生成。`);
+    }
+    if (sizing.lockResolution) delete resolved.resolution;
+    if (sizing.omitFrameSize) delete resolved.frame_size;
+  }
   const countProperty = properties.count;
   const countSchema = Array.isArray(countProperty) ? { enum: countProperty } : countProperty;
   const allowedCounts = [...(schemaEnumValues(countSchema?.enum) ?? [])]

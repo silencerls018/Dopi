@@ -265,7 +265,7 @@ export default function OxlycStudioApp(): JSX.Element {
           return false
         }
       }
-      const finishOpening = beginCanvasProjectOpening(projectId)
+      const finishOpening = beginCanvasProjectOpening(projectId, activeProjectIdRef.current)
       hydratingProjectRef.current = true
       const endCreationProjectSwitch = beginCreationProjectSwitch()
       try {

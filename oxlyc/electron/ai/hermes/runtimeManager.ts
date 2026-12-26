@@ -60,7 +60,10 @@ async function confirmUpdateIdle(profile: string, read: Promise<unknown>, checkW
 export type ProjectGatewayPreflight = { consume: (generation: symbol, launch: ManagedHermesLaunch) => boolean };
 
 export class HermesRuntimeManager {
+  /** Only project BOT gateways and their settings sidecars share the canvas catalog. */
+  projectEnvironment?: (home: string) => Environment;
   private runtimeGeneration = Symbol();
+  private hostReload?: symbol;
   private readonly options: RuntimeManagerOptions;
   private readonly env: Environment;
   private child: HermesChildProcess | undefined;
@@ -97,9 +100,12 @@ export class HermesRuntimeManager {
   }
 
   /** Reload profile model/.env changes without restarting the Electron app. */
-  async restart(): Promise<void> {
+  async restart(options: { keepProjectBots?: boolean } = {}): Promise<void> {
     if (this.isUpdateBlocked()) throw new Error('Hermes 正在切换版本，请稍后重试。');
-    await this.suspendForUpdate();
+    const generation = Symbol();
+    if (options.keepProjectBots) this.hostReload = generation;
+    await this.suspend(generation);
+    if (generation !== this.runtimeGeneration || this.isUpdateBlocked()) return;
     this.stopped = false;
     this.updating = false;
     await this.ensureClient();
@@ -372,7 +378,7 @@ export class HermesRuntimeManager {
    * retaining Hermes' own messaging, notifications, sessions and backend lifecycle. */
   private forHome(home: string): HermesRuntimeManager {
     if (this.isUpdateBlocked()) throw new Error('Hermes 正在切换版本，请稍后重试。');
-    if (this.stopped) throw new Error('Hermes runtime is shutting down');
+    if (this.stopped && this.hostReload !== this.runtimeGeneration) throw new Error('Hermes runtime is shutting down');
     if (!path.isAbsolute(home)) throw new Error('Hermes project home must be absolute');
     const resolved = path.resolve(home);
     const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
@@ -381,6 +387,7 @@ export class HermesRuntimeManager {
       const temporary = path.join(resolved, 'cache', 'temp');
       mkdirSync(temporary, { recursive: true });
       manager = new HermesRuntimeManager({ ...this.options, env: { ...this.env,
+        ...this.projectEnvironment?.(resolved),
         // A host API connection cannot own another project's Bot Chat sessions.
         API_SERVER_KEY: undefined, HERMES_PROFILE: undefined,
         HERMES_HOME: resolved, TMP: temporary, TEMP: temporary, TMPDIR: temporary,
@@ -554,8 +561,13 @@ export class HermesRuntimeManager {
     for (const manager of this.homeManagers.values()) manager.cancelUpdatePreparation();
   }
 
-  async suspendForUpdate(): Promise<void> {
-    this.runtimeGeneration = Symbol();
+  suspendForUpdate(): Promise<void> {
+    return this.suspend(Symbol());
+  }
+
+  private async suspend(generation: symbol): Promise<void> {
+    this.runtimeGeneration = generation;
+    const keepProjectBots = generation === this.hostReload;
     this.stopped = true;
     await this.startPromise?.catch(() => undefined);
     this.child = undefined;
@@ -563,9 +575,9 @@ export class HermesRuntimeManager {
     this.managedConfig = undefined;
     this.startPromise = undefined;
     this.stopped = true;
-    const homes = new Set([...this.homeManagers.values(), ...this.retiredHomeManagers]);
+    const homes = new Set(keepProjectBots ? [] : [...this.homeManagers.values(), ...this.retiredHomeManagers]);
     for (const manager of homes) this.retiredHomeManagers.add(manager);
-    this.homeManagers.clear();
+    if (!keepProjectBots) this.homeManagers.clear();
     await Promise.all([this.stopDashboardBackends(),
       ...[...homes].map(manager => manager.suspendForUpdate()),
       ...[...this.spawnedChildren].map(child => this.stopTrackedChild(child))]);

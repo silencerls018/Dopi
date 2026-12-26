@@ -4,6 +4,7 @@
 // 对话 bundle；generationRunController 改 re-export 保持既有 import 不破。
 import {
   narrateGenerationError,
+  narrateCreditRefund,
   narrateGenerationErrorActions,
   type GenerationErrorAction,
   type GenerationErrorKind,
@@ -13,6 +14,7 @@ import i18n from '../../i18n'
 import { isRunningHubStandardAccessDenied } from '../../../electron/catalog/runninghubAccessMessage'
 import { matchesImageRouteDisabledText } from '../../../electron/catalog/imageRouteMessage'
 import { narrateElevenLabs } from './narrateElevenLabs'
+import { creditRefundNotice, TASK_DIAGNOSTIC_SUFFIX } from './creditRefundNotice'
 
 export type GenerationErrorReport = {
   /** 分类结果本身（错误卡按它取动作/埋点，别再从 reason 文案反猜）。 */
@@ -25,10 +27,13 @@ export type GenerationErrorReport = {
   secondary: GenerationErrorAction
   /** Optional official provider destination in place of the generic settings button. */
   helpLink?: { href: string; label: string }
+  /** Exact external task ID, kept as text even for long numeric receipts. */
+  taskId?: string
   /** Short human reason, e.g. 配额或限流. */
   reason: string
   /** Actionable suggestion sentence (empty for unknown errors). */
   hint: string
+  compactHint?: string
   /**
    * 服务商的**真实原话**（如「官方算力限制，请等待一段时间后再进行使用」）。分类标题
    * 只说"哪一类"，这条说"服务商到底咋讲的"——以前它被埋进折叠的「技术详情」，用户一脸懵逼。
@@ -361,6 +366,14 @@ export function classifyGenerationError(message: string, audioMode?: string): Ge
       .trim() || i18n.t('generationCommon.observability.error.unknown.reason')
   const eleven = narrateElevenLabs(cleanRaw.replace(IPC_WRAPPER_PREFIX, ''), cleanRaw, audioMode)
   if (eleven) return eleven
+  const refund = creditRefundNotice(message)
+  if (refund) {
+    return {
+      kind: 'credit-refund', raw: cleanRaw, taskId: refund.taskId,
+      ...narrateCreditRefund(refund),
+      ...narrateGenerationErrorActions('credit-refund'),
+    }
+  }
   if (/原生输出为.*与所选|原生工具未按所选参数执行|原生参数.{0,12}回执|原生图片透明通道与所选|无法确认.{0,12}设置生效/.test(cleanRaw))
     return reportFor('native-parameters', cleanRaw, cleanRaw)
   if (localImageUnavailable(cleanRaw))
@@ -430,7 +443,7 @@ export function classifyGenerationError(message: string, audioMode?: string): Ge
       ...narrateGenerationErrorActions('unknown'),
     }
   }
-  const kind = detectLegacyErrorKind(raw)
+  const kind = detectLegacyErrorKind(raw.replace(TASK_DIAGNOSTIC_SUFFIX, ''))
   if (kind) return reportFor(kind, raw, undefined)
   // 兜底:抠 raw 可读首行当 reason,通用建议出自 narrate 的 unknown 词条。
   return {

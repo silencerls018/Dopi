@@ -45,8 +45,14 @@ function runProbe(command: string, args: string[], signal: AbortSignal): Promise
   })
 }
 
+// Only local self-contained video containers, never playlists, protocols or arbitrary demuxers.
+export const localVideoInputs = ['-protocol_whitelist', 'file', '-format_whitelist',
+  'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,ogg,flv,asf,h264,hevc']
+
 export async function probeAttachmentVideo(filePath: string, signal: AbortSignal): Promise<MediaProbeMetadata> {
-  return probeMediaMetadata(filePath, { runProcess: (command, args) => runProbe(command, args, signal) })
+  // Preview verification reads a single JPEG. Never let image2 expand a user's path as a sequence.
+  const inputs = /\.jpe?g$/iu.test(filePath) ? ['-protocol_whitelist', 'file', '-f', 'jpeg_pipe'] : localVideoInputs
+  return probeMediaMetadata(filePath, { runProcess: (command, args) => runProbe(command, [...inputs, ...args], signal) })
 }
 
 /** Temporary preview only: never imports frames as project assets or changes the canvas. */
@@ -56,7 +62,7 @@ export async function sampleAttachmentVideo(filePath: string, timeSeconds: numbe
   const output = path.join(directory, 'frame.jpg')
   try {
     await runFfmpegProcess(resolveFfmpegPath(), ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
-      '-ss', String(timeSeconds), '-i', filePath, '-frames:v', '1', '-an',
+      ...localVideoInputs, '-ss', String(timeSeconds), '-i', filePath, '-frames:v', '1', '-an',
       '-vf', 'scale=w=min(1600\\,iw):h=min(1600\\,ih):force_original_aspect_ratio=decrease', '-q:v', '3', output],
     (_code, stderr) => new Error(`视频抽帧失败：${stderr}`), { signal, timeoutMs: 20_000 })
     signal.throwIfAborted()

@@ -1,12 +1,16 @@
-import { canvasGuideTopics, readCanvasGuide, type CanvasGuideTopic } from './canvasGuide';
+import { WORKSPACE_TOOL } from '../../shared/canvasWorkspace';
+import { advertisedSchema, canvasReadHelp, conditional } from '../../shared/mcpToolSchema';
+import { canvasGuideTopics, canvasPreviewGuide, readCanvasGuide, type CanvasGuideTopic } from './canvasGuide';
 import { ASSET_PROMPT_REWRITE_TOOL } from '../../shared/assetPromptRewriteTool';
 import { DRAMA_ANALYSIS_TOOL } from '../../shared/dramaAnalysisTool';
 import { ORGANIZE_CANVAS_TOOL } from '../../shared/organizeCanvasTool';
 import { VIDEO_ASSET_CATALOG_TOOL } from '../../shared/videoAssetCatalogTool';
 import { CANVAS_INTENT_TOOL } from '../../shared/canvasRequestIntent';
+import { GENERATION_TASK_TOOL } from '../../shared/generationTaskTool';
 import type { CanvasMcpClient, CanvasMcpResult, CanvasMcpTool } from './mcpClient';
+import { LEGACY_CANVAS_TOOL } from './mcpClientProtocol';
 import type { AssetFeedbackMode } from '../../shared/canvasAssetFeedback';
-import { CANVAS_DELIVER_FILE_TOOL } from '../../shared/assistantFiles';
+import { CANVAS_PROCESS_VIDEO_TOOL, CANVAS_DELIVER_FILE_TOOL } from '../../shared/assistantFiles';
 import { feedbackCatalog, feedbackInstructionsFor, feedbackOperation } from './canvasToolPolicy';
 import { initialCanvasOverview } from './canvasOverview';
 import { largeSelection, selectionPage, selectionTool } from '../../shared/canvasTurnSelection';
@@ -46,8 +50,8 @@ const topicTools: Record<CanvasGuideTopic, string[]> = {
   assets: [DRAMA_ANALYSIS_TOOL, ASSET_PROMPT_REWRITE_TOOL, VIDEO_ASSET_CATALOG_TOOL, 'oxlyc_read_chat_attachment', 'oxlyc_read_canvas', 'oxlyc_set_node_prompt',
     'oxlyc_generate', 'oxlyc_ask_user'],
   scenes: ['oxlyc_scene_canvas', 'oxlyc_scene_blocking', 'oxlyc_delete_subprojects', 'oxlyc_read_canvas', 'oxlyc_set_node_prompt'],
-  media: ['oxlyc_list_models', 'oxlyc_generate', 'oxlyc_generation_task', 'oxlyc_scene_blocking', 'oxlyc_read_canvas', 'oxlyc_read_chat_attachment', 'oxlyc_ask_user'],
-  creative: [CANVAS_DELIVER_FILE_TOOL, 'oxlyc_load_canvas_skill', 'oxlyc_install_canvas_skill', 'oxlyc_read_chat_attachment', 'oxlyc_count_prompt_characters'],
+  media: [CANVAS_PROCESS_VIDEO_TOOL, 'oxlyc_list_models', 'oxlyc_generate', GENERATION_TASK_TOOL, 'oxlyc_scene_blocking', 'oxlyc_read_canvas', 'oxlyc_read_chat_attachment', 'oxlyc_ask_user'],
+  creative: [WORKSPACE_TOOL, CANVAS_PROCESS_VIDEO_TOOL, CANVAS_DELIVER_FILE_TOOL, 'oxlyc_load_canvas_skill', 'oxlyc_install_canvas_skill', 'oxlyc_read_chat_attachment', 'oxlyc_count_prompt_characters'],
   drama: [ASSET_PROMPT_REWRITE_TOOL, DRAMA_ANALYSIS_TOOL, 'oxlyc_read_chat_attachment', 'oxlyc_scene_canvas', 'oxlyc_ask_user'],
 };
 
@@ -67,9 +71,21 @@ const continuationActions = ['status', 'next', 'material', 'reference', 'submit'
 
 // A legacy flat registration is also used by project BOTs. Keep its schema and
 // fingerprint intact and describe canvas defaults only in live directory replies.
-function canvasToolHelp(tool: CanvasMcpTool): CanvasMcpTool {
-  if (tool.name === 'oxlyc_read_canvas') return { ...tool, description:
-    '精读 nodeId 可核对当前 resultId、资产卡 assetId 和依赖 links。from 是来源，to 是使用者。旧引用标 historical。按 nextEdgeOffset 传 edgeOffset 查其余关联。' + (tool.description ?? '') };
+function canvasToolHelp(tool: CanvasMcpTool, exact = false): CanvasMcpTool {
+  if (tool[LEGACY_CANVAS_TOOL]) return tool;
+  if (tool.name === 'oxlyc_ask_user') return { ...tool,
+    description: '只问必须由用户决定且尚未回答的问题，按真实对象和可行结果设计选项，不询问内部工具参数。' + (tool.description ?? '') };
+  if (record(tool.inputSchema.properties) && tool.inputSchema.type === 'object') {
+    // The native model adapter pages locally by offset and rejects server cursors.
+    if (tool.name === 'oxlyc_list_models' && Object.hasOwn(tool.inputSchema.properties, 'offset')) return tool;
+    tool = { ...tool, inputSchema: advertisedSchema(tool.name, tool.inputSchema, {}) };
+    if (tool.name === 'oxlyc_generate') return { ...tool,
+      description: '付费生成图片、视频、文本或音频。默认新建节点并保留原结果。中断或交付待恢复时查 media 主题，核对原任务，勿重复生成。' };
+    if (exact && conditional.has(tool.name)) return { ...tool, description: (tool.description ?? '') + canvasPreviewGuide };
+    if (tool.name === 'oxlyc_read_canvas') return { ...tool,
+      description: canvasReadHelp + '选区用 context.selectedOnly=true，选区不可用或为空时勿扩大范围。' +
+        '精读 nodeId 可核对当前 resultId、资产卡 assetId 和依赖 links。from 是来源，to 是使用者。旧引用标 historical。按 nextEdgeOffset 传 edgeOffset 查其余关联。' };
+  }
   if (tool.name === VIDEO_ASSET_CATALOG_TOOL) return { ...tool,
     description: '仅在视频需要素材引用时查此目录。优先限定 scene，默认每页 12 项，按 nextOffset 续读。' + (tool.description ?? '') };
   if (tool.name !== DRAMA_ANALYSIS_TOOL) return tool;
@@ -78,12 +94,44 @@ function canvasToolHelp(tool: CanvasMcpTool): CanvasMcpTool {
     || !Array.isArray(properties.action.enum) || !properties.action.enum.includes('publish')) return tool;
   return {
     ...tool,
-    description: '拆资产时直接 start，按同一任务逐段 submit，校验完成后自动入库。status 查进度，next 取待交段，material 读所需规则，reference 取参考图。用户明确要求旧清单入库时查 status 后 publish。只有 published 才表示已入库。',
+    description: '拆资产先核对本轮范围，再 start 创建或接续相同来源和规则的任务。重拆并写词用 mode=full，附件用本轮文档清单中的 attachmentId，不删除旧任务。按同一 taskId 逐段 next、submit。校验退回用 status.recovery 中的修订号和路径改稿，不要重开。material 读所需规则，reference 取参考图。普通清单交齐后自动入库。用户明确要求旧清单入库时查 status 后 publish。只有 published 才表示已入库。',
     inputSchema: { ...tool.inputSchema, properties: {
       ...properties,
       mode: { ...properties.mode, description: '普通拆资产默认 analysis，新卡提示词留空。明确要求一起写提示词时用 full。' },
     } },
   };
+}
+
+function topicGuide(topic: string, tools: CanvasMcpTool[]) {
+  const fields = tools.find(item => item.name === 'oxlyc_read_canvas')?.inputSchema.properties;
+  const context = record(fields) && record(fields.context) ? fields.context.properties : undefined;
+  return readCanvasGuide(topic, {
+    context: record(context),
+    preview: tools.some(({ name, inputSchema: { properties } }) =>
+      conditional.has(name) && record(properties) && !!properties.dryRun && !!properties.ifRevision),
+    generationTask: tools.some(item => item.name === GENERATION_TASK_TOOL),
+    taskFilter: record(context) && !!context.hasGenerationTask,
+  });
+}
+
+// A common edit should not require loading the full layout, intent and edit
+// schemas. This is a recipe for the existing operations, never a new grant.
+function quickEdit(tools: CanvasMcpTool[]) {
+  const fields = (name: string) => {
+    const item = tools.find(tool => tool.name === name);
+    const properties = item && !item[LEGACY_CANVAS_TOOL] && canvasToolHelp(item).inputSchema.properties;
+    return record(properties) ? properties : {};
+  };
+  const edit = fields('oxlyc_edit_canvas');
+  if (!edit.operations || !edit.dryRun || !edit.ifRevision || !fields('oxlyc_read_canvas').context ||
+      !fields(CANVAS_INTENT_TOOL).userQuote) return;
+  return [
+    '节点改名示例，按顺序分别 run，用真实值替换占位。排版查 layout，改正文查 prompts。',
+    'oxlyc_read_canvas {"context":{"selectedOnly":true,"include":["version"]}}。指定标题时可用 query 和 kind。选区不可用、目标不明确时不要扩大范围。',
+    CANVAS_INTENT_TOOL + ' {"userQuote":"本轮用户原话节选","target":"目标名称","effects":["edit"],"nodeIds":["目标ID"]}。仅 ready 后继续。',
+    'oxlyc_edit_canvas {"operations":[{"type":"update","nodeId":"目标ID","title":"新标题"}],"dryRun":true,"ifRevision":"读取的revision"}。',
+    '核对 preview 的 impact。只要预览就停下。已授权修改才另次去掉 dryRun，带预演的 revision 作为 ifRevision 提交。核对 verification 和正文 version。冲突时重读，勿重放。',
+  ];
 }
 
 export function readCanvasRunArguments(value: unknown): Record<string, unknown> {
@@ -154,7 +202,8 @@ export function withCanvasDirectory(source: CanvasMcpClient | (() => CanvasMcpCl
         // Keep saved catalog fingerprints stable. Bound only the implicit catalog
         // read. Explicit pages, offsets and exact node reads stay lossless.
         if (args.name === VIDEO_ASSET_CATALOG_TOOL && values.limit === undefined) values = { ...values, limit: 12 };
-        if (args.name === 'oxlyc_read_canvas') return initialCanvasOverview(await scoped().callTool(args.name, values), values);
+        if (args.name === 'oxlyc_read_canvas' && values.context === undefined)
+          return initialCanvasOverview(await scoped().callTool(args.name, values), values);
         return scoped().callTool(args.name, values);
       }
       if (Object.keys(args).some(key => key !== 'topic' && key !== 'tool')) return failure('支持的查询参数为 topic 和 tool');
@@ -163,17 +212,20 @@ export function withCanvasDirectory(source: CanvasMcpClient | (() => CanvasMcpCl
       if (tool !== undefined && typeof tool !== 'string') return failure('tool 应为完整的操作名');
       const available = await load();
       if (topic === undefined && tool === undefined) {
-        const topics = options.feedback === 'history' ? {} : options.feedback === 'independent' ? { creative: '本轮 Skill 和附件' }
+        const topics = options.feedback === 'history' ? {} : options.feedback === 'independent' ? { creative: '本轮工作区、文件、Skill 和附件' }
           : options.feedback ? { prompts: '核对提示词原文', assetWriting: '核对所选资产卡',
           creative: '本轮 Skill 和附件', assets: '项目资料', ...(options.feedback === 'cardGenerate' && { media: '生成指定卡候选图' }) } : canvasGuideTopics;
-        return textResult({ topics, tools: available.map(item => item.name) });
+        return textResult({ topics, tools: available.map(item => item.name),
+          ...(!options.feedback && { quickEdit: quickEdit(available) }) });
       }
-      const selected = (tool !== undefined ? available.filter(item => item.name === tool)
-        : available.filter(item => item.name === 'oxlyc_ask_user' || item.name === CANVAS_INTENT_TOOL || topicTools[topic as CanvasGuideTopic].includes(item.name)))
-        .map(canvasToolHelp);
+      const inTopic = typeof topic === 'string' ? available.filter(item =>
+        item.name === 'oxlyc_ask_user' || item.name === CANVAS_INTENT_TOOL || topicTools[topic as CanvasGuideTopic].includes(item.name))
+        .map(item => canvasToolHelp(item)) : [];
+      const selected = tool === undefined ? inTopic : available.filter(item => item.name === tool)
+        .map(item => canvasToolHelp(item, topic !== 'layout'));
       if (tool !== undefined && !selected.length) return failure('本轮画布未提供该操作');
       if (typeof topic !== 'string') return textResult({ tools: selected });
-      const guidance = options.feedback ? feedbackInstructionsFor(options.feedback, available.some(item => item.name === CANVAS_DELIVER_FILE_TOOL)) : readCanvasGuide(topic);
+      const guidance = options.feedback ? feedbackInstructionsFor(options.feedback, available.some(item => item.name === CANVAS_DELIVER_FILE_TOOL), available.some(item => item.name === WORKSPACE_TOOL)) : topicGuide(topic, inTopic);
       // Large schemas (media, layout) can outweigh the actual task. Keep exact lookups
       // lossless while returning short discovery entries for an oversized topic.
       const topicPage = { guidance, tools: selected };

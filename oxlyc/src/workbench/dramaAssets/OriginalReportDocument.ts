@@ -7,7 +7,7 @@ import stylesheet from './OriginalReportReader.css?raw'
 import embeddedStyles from './OriginalReportEmbedded.css?raw'
 import type { LibraryDocument } from './librarySession'
 import { parseOxlycLocalAssetUrl } from '../../media/oxlycLocalAssetUrl'
-import { wardrobeEditPrompt } from '../../../electron/shared/drama/wardrobeEdit'
+import { wardrobeCardInstruction } from '../../../electron/shared/drama/wardrobeEdit'
 import { isFinalDramaTurnaround } from '../../../electron/shared/drama/imageVersions'
 
 const categories = { 人物资产: 'character', 场景资产: 'scene', 道具资产: 'prop' } as const
@@ -30,7 +30,7 @@ export function originalAssetStates(doc: LibraryDocument, projectId: string): Re
   return doc.library.assets
     .filter(isProductionAsset)
     .map((asset) => {
-      const wardrobe = wardrobeEditPrompt(asset)
+      const wardrobe = wardrobeCardInstruction(asset)
       const record = doc.generation[asset.id]
       const ref = record?.selected
       const address = parseOxlycLocalAssetUrl(ref?.url)

@@ -6,7 +6,7 @@ import { nativeCanvasAgentChoices } from '../generationCanvas/agent/nativeCanvas
 import { listNativeCanvasModels } from '../generationCanvas/agent/nativeCanvasClient'
 import { useHermesCanvasModel } from '../generationCanvas/components/useHermesCanvasModel'
 import { textApiId } from '../settings/textApiState'
-import { canvasExecutionChoice, dramaExecutionLabel, type DramaExecutionSelection } from './dramaExecutionSelection'
+import { canvasExecutionChoice, directExecutionChoice, directModelMissing, dramaExecutionLabel, type DramaExecutionSelection } from './dramaExecutionSelection'
 import { StudioPickerRow } from './StudioPickerRow'
 import { useDramaExecutionSources } from './useDramaExecutionSources'
 import './DramaExecutionPicker.css'
@@ -87,6 +87,9 @@ export function DramaExecutionPicker({ projectId, value, onChange, onResolveDefa
   const busy = agent && canvasBusy(agent)
   const native = useSelectedNativeModels(value?.kind === 'native' ? value.agent : undefined, refreshKey)
   const hermes = useHermesCanvasModel(value?.kind === 'hermes', value?.kind === 'hermes' ? value.model : undefined)
+  const resolvingDirect = preferences.mode === 'direct' && value?.kind === 'api' && !value.id
+  const direct = useHermesCanvasModel(resolvingDirect, preferences.directModel, false, true)
+  const canvasApiId = preferences.mode === 'direct' ? directExecutionChoice(preferences.directModel ?? direct.choice).id : undefined
   const hermesModels = hermes.data?.choices.filter(row => row.configured ?? row.available) ?? []
   const hermesId = value?.kind === 'hermes' ? textApiId(value.model || hermes.choice) : ''
   const hermesSelection = hermesModels.find(row => textApiId(row) === hermesId)
@@ -108,18 +111,21 @@ export function DramaExecutionPicker({ projectId, value, onChange, onResolveDefa
   // Pin the resolved default to the task, including a resume following a settings change.
   React.useEffect(() => {
     if (disabled) return
-    if (value?.kind === 'native' && !value.model && nativeModel && native?.data?.loggedIn) {
+    if (resolvingDirect && direct.choice) {
+      onResolveDefault(directExecutionChoice(direct.choice))
+    } else if (value?.kind === 'native' && !value.model && nativeModel && native?.data?.loggedIn) {
       onResolveDefault(canvasExecutionChoice({ ...preferences, mode: 'native', agent: value.agent,
         modelsByAgent: { ...preferences.modelsByAgent, [value.agent]: nativeModel.id } }))
     } else if (value?.kind === 'hermes' && !value.model && hermes.ready && hermes.choice && hermesSelection?.available) {
       onResolveDefault({ kind: 'hermes', model: hermes.choice })
     }
-  }, [disabled, value, nativeModel, native?.data?.loggedIn, preferences, hermes.ready, hermes.choice, hermesSelection?.available, onResolveDefault])
+  }, [disabled, value, resolvingDirect, direct.choice, nativeModel, native?.data?.loggedIn, preferences, hermes.ready, hermes.choice, hermesSelection?.available, onResolveDefault])
 
   let reason = ''
   if (!value) reason = `请选择本次${purpose}使用的智能体或文本模型。`
   else if (value.kind === 'api') {
-    if (!apis) reason = '正在读取文本模型…'
+    if (resolvingDirect) reason = direct.loading || direct.choice ? '正在读取文本模型…' : direct.error || directModelMissing
+    else if (!apis) reason = '正在读取文本模型…'
     else if (!apiChoice?.available) reason = apiChoice?.reason || apis.error || '上次选择的连接已不可用，请选择其他模型。'
   } else if (!activity) reason = '正在读取智能体运行状态…'
   else if (activity.error) reason = activity.error
@@ -181,7 +187,7 @@ export function DramaExecutionPicker({ projectId, value, onChange, onResolveDefa
           const installation = row.id === 'hermes' ? undefined : installations[row.id]
           const selected = row.id === agent
           const pressed = selected && (!inUse || separateAgent === row.id) && !drafting
-          const isCanvasChoice = row.id === (preferences.mode === 'native' ? preferences.agent : 'hermes')
+          const isCanvasChoice = row.id === (preferences.mode === 'native' ? preferences.agent : preferences.mode === 'hermes' ? 'hermes' : undefined)
           const checked = selected && row.id !== 'hermes' ? native?.data : undefined
           let state = isCanvasChoice ? '画布当前选择' : row.source || (installation?.installed ? '已安装' : '本机客户端')
           if (row.id === 'doubao') state = '桌面账号 · 文字'
@@ -222,7 +228,7 @@ export function DramaExecutionPicker({ projectId, value, onChange, onResolveDefa
             if (compactWhenReady) setEditing(true)
             choose({ kind: 'api', id: row.id, label: row.label })
           }}>
-          {inlineModels && <IconPlug size={16} aria-hidden="true" />}<span>{row.label}</span><small>{row.reason || sourceLabels[row.source]}</small>
+          {inlineModels && <IconPlug size={16} aria-hidden="true" />}<span>{row.label}</span><small>{row.reason || (row.id === canvasApiId ? '画布当前选择' : sourceLabels[row.source])}</small>
           {studio && row.id === apiChoice?.id && <IconCheck size={14} aria-hidden="true" />}
         </button>)}
       </div>

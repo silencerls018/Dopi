@@ -467,10 +467,9 @@
   outline-offset: 1px;
 }
 
-/* Keep the old result's history and split controls below the reconnect panel.
-   Only the message scrolls. The connection row and retry bar share no pixels. */
-.generation-node-error[data-doubao-connection] {
-  container: doubao-connection / size;
+/* Keep previous result controls below the error, including on a compact node. */
+.generation-node-error:is([data-doubao-connection], [data-credit-refund]) {
+  container: generation-notice / size;
   z-index: 10;
   padding: min(4%, 16px);
   overflow-y: auto;
@@ -480,7 +479,7 @@
   background: var(--oxlyc-paper);
   border-color: var(--oxlyc-line);
 }
-.generation-node-error[data-doubao-connection] .generation-node-error__body {
+.generation-node-error:is([data-doubao-connection], [data-credit-refund]) .generation-node-error__body {
   position: relative;
 }
 .generation-node-error[data-doubao-connection] pre {
@@ -508,11 +507,17 @@
 .generation-node-error__connect button:hover {
   border-color: var(--oxlyc-accent);
 }
-.generation-node-error[data-doubao-connection] .generation-node-error__actions {
+.generation-node-error:is([data-doubao-connection], [data-credit-refund]) .generation-node-error__actions {
   flex-shrink: 0;
   margin-top: 0;
 }
-@container doubao-connection (width < 300px) or (height < 135px) {
+.generation-node-error__compact-hint { display: none; }
+@container generation-notice (width < 300px) or (height < 140px) {
+  .generation-node-error__compact-hint { display: block; }
+  [data-credit-refund] .generation-node-error__hint,
+  [data-credit-refund] .generation-node-error__task-id { display: none; }
+}
+@container generation-notice (width < 300px) or (height < 135px) {
   .generation-node-error__body > div { margin-bottom: 2px; }
   .generation-node-error__body p { line-height: 1.35; }
   .generation-node-error__connect { padding-block: 3px; }

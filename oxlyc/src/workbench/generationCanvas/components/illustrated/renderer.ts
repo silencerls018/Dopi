@@ -19,9 +19,10 @@ export function mountBackground(
   onFirstFrame: (canvas: HTMLCanvasElement) => void,
 ) {
   const canvas = document.createElement('canvas')
-  const context = canvas.getContext('webgl2', { alpha: false, antialias: true, powerPreference: 'low-power' })
+  const { maxPixels = MAX_PIXELS, frameInterval = 32, antialias = true } = createScene.budget ?? {}
+  const context = canvas.getContext('webgl2', { alpha: false, antialias, powerPreference: 'low-power' })
   if (!context) throw new Error('WebGL 2 unavailable')
-  const renderer = new WebGLRenderer({ canvas, context, alpha: false, antialias: true })
+  const renderer = new WebGLRenderer({ canvas, context, alpha: false, antialias })
   const releaseContext = () => {
     renderer.dispose()
     if (!context.isContextLost()) renderer.forceContextLoss()
@@ -54,7 +55,7 @@ export function mountBackground(
   function paint() {
     // Resizing clears WebGL. Only do it when we can fill the new buffer now,
     // including when a panel has covered the stage or it temporarily had no size.
-    const ratio = Math.min(devicePixelRatio || 1, 1.5, Math.sqrt(MAX_PIXELS / (width * height)))
+    const ratio = Math.min(devicePixelRatio || 1, 1.5, Math.sqrt(maxPixels / (width * height)))
     if (canvas.width !== Math.floor(width * ratio) || canvas.height !== Math.floor(height * ratio)) {
       renderer.setDrawingBufferSize(width, height, ratio)
     }
@@ -63,7 +64,7 @@ export function mountBackground(
     const px = clamp(x - 0.26 * Math.tanh(offset.x / width))
     const py = clamp(y - 0.26 * Math.tanh(offset.y / height))
     const scale = 1 + Math.max(0, Math.min(0.12, Math.log2(zoom / 0.8) * 0.055))
-    scene.render(time, px, py, scale)
+    scene.render(time, px, py, scale, zoom)
     if (shaderError) throw new Error('Cannot compile canvas background shader')
     if (!presented) {
       // A rejected texture upload can leave just the rain over a black frame.
@@ -101,7 +102,8 @@ export function mountBackground(
     const moving = !covered && !held.size && document.hasFocus() &&
       !(document.activeElement?.matches(INPUT) && stage.contains(document.activeElement))
     if (!moving) last = now
-    if (!covered && (dirty || (moving && elapsed >= 32))) {
+    // Viewport updates always take priority over the idle animation's frame budget.
+    if (!covered && (dirty || (moving && elapsed >= frameInterval))) {
       if (moving) {
         const dt = last ? Math.min(elapsed / 1000, 0.08) : 0
         last = now

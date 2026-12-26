@@ -2,7 +2,8 @@ import { CanvasOperationRejected } from '../shared/canvasOperationRejected'
 import { isDramaTaskId } from '../shared/dramaAnalysisTool'
 import { isAnalysisListSave } from '../shared/canvasPromptRevision'
 import type { CanvasChatQuestion } from '../shared/canvasChat'
-import { canvasBreakdownRequest, canvasChoiceAnswer, type BreakdownRequest, type BreakdownSource } from './canvasBreakdownRequest'
+import { canvasBreakdownRequest, canvasChoiceAnswer, requestsBreakdownDraft, type BreakdownRequest, type BreakdownSource } from './canvasBreakdownRequest'
+import type { CanvasRequestIntent } from '../shared/canvasRequestIntent'
 import { isDramaContinuationReply } from '../shared/dramaContinuation'
 import { isBreakdownSourceReply } from './canvasBreakdownSource'
 
@@ -42,18 +43,24 @@ export function checkPublicationChoice(message: string, question: CanvasChatQues
     throw new CanvasOperationRejected('入库选项的可见按钮也须明确写出「加入全剧资产库」。', 'ambiguous_choice')
 }
 
-type Followup = { taskId: string; checking?: boolean } | { sources: BreakdownSource[]; script?: string; scopeCommand: string }
+type Followup = { taskId: string; checking?: boolean } | { draftTaskId: string } | { sources: BreakdownSource[]; script?: string; scopeCommand: string }
 
 /** A read for one project-bound task authorizes no other task, revision or turn. */
 export class CanvasDramaPublication {
   private review?: { taskId: string; revision: number }
   private publishing?: string
   private activeTask?: string
+  private draftTaskId?: string
   private sources?: BreakdownSource[]
   private checkedTasks = new Set<string>()
 
   static begin(message: string, pending?: Followup) {
     const answer = canvasChoiceAnswer(message)
+    if (pending && 'draftTaskId' in pending && isDramaContinuationReply(answer)) {
+      const resumed = new CanvasDramaPublication()
+      resumed.draftTaskId = pending.draftTaskId
+      return resumed
+    }
     if (pending && 'sources' in pending && isBreakdownSourceReply(answer, pending.sources))
       return new CanvasDramaPublication({ command: answer, ...pending })
     if (pending && 'taskId' in pending) {
@@ -75,13 +82,50 @@ export class CanvasDramaPublication {
     if (this.request && !this.activeTask && !this.publishing) this.sources = sources
   }
 
+  // A create review can cover the new analysis draft, never a blanket edit grant.
+  private isCreationReview(plan: CanvasRequestIntent | undefined, message: string): boolean {
+    return !!plan && !plan.nodeIds && plan.effects.includes('create') && !plan.effects.includes('edit')
+      && (!!this.request || !!this.draftTaskId || requestsBreakdownDraft(message))
+  }
+
+  // Rechecking a previously approved draft as edit must not grant general edits.
+  preserveDraftReview(previous: CanvasRequestIntent, message: string, plan: CanvasRequestIntent) {
+    if (plan.nodeIds || !plan.effects.includes('edit') || !this.isCreationReview(previous, message)) return
+    plan.effects = [...new Set(plan.effects.map(effect => effect === 'edit' ? 'create' : effect))]
+  }
+
+  reviewDraft(plan: CanvasRequestIntent | undefined, message: string, params: Record<string, unknown>) {
+    if (!plan || !this.isCreationReview(plan, message)) return plan
+    if (params.action === 'start') {
+      if (params.rememberPromptSkill === true)
+        throw new CanvasOperationRejected('新建拆解不改项目默认写词规则。请省略 rememberPromptSkill。', 'action_not_requested')
+      if (this.draftTaskId || this.activeTask && !this.publishing)
+        throw new CanvasOperationRejected('本轮已经开始拆解，请继续原任务，不要再次启动。', 'target_out_of_scope')
+    } else if (params.action === 'submit') {
+      const bound = this.draftTaskId ?? this.activeTask ?? this.publishing
+      if (!bound || params.taskId !== bound)
+        throw new CanvasOperationRejected('只可提交本轮启动的拆解任务。请核对 start 回执中的 taskId。', 'target_out_of_scope')
+    } else return plan
+    return { ...plan, effects: ['edit'] as CanvasRequestIntent['effects'] }
+  }
+
+  // Only a successful host start can bind a draft. Status and model-supplied IDs cannot.
+  recordDraft(plan: CanvasRequestIntent | undefined, message: string, action: unknown, result: unknown) {
+    if (this.request || !result || typeof result !== 'object' || !('taskId' in result) || !isDramaTaskId(result.taskId)
+      || !('status' in result)) return
+    if (action === 'start' && result.status === 'collecting' && this.isCreationReview(plan, message)) this.draftTaskId ??= result.taskId
+    if (action === 'submit' && result.taskId === this.draftTaskId &&
+        (result.status === 'ready' || result.status === 'analysis' || result.status === 'published')) this.draftTaskId = undefined
+  }
+
   assertSubmission(taskId: unknown) {
     const bound = this.activeTask ?? this.publishing
-    if (this.request && (this.sources || bound && bound !== taskId))
+    if (this.draftTaskId && this.draftTaskId !== taskId || this.request && (this.sources || bound && bound !== taskId))
       throw new CanvasOperationRejected('只能提交本轮已确定的剧本和任务。', 'target_out_of_scope')
   }
 
   followup(message: string): Followup | undefined {
+    if (this.draftTaskId) return { draftTaskId: this.draftTaskId }
     if (this.activeTask) return { taskId: this.activeTask }
     if (this.sources?.length && this.request) return { sources: this.sources, script: this.request.script,
       scopeCommand: this.request.scopeCommand ?? this.request.command }

@@ -3,6 +3,33 @@ import { elevenLabsHttpError } from '../../../../electron/catalog/elevenLabsErro
 import { classifyGenerationError } from './generationRunController'
 
 describe('classifyGenerationError — 已知分类', () => {
+  it('keeps the exact refund receipt, without promising a completed refund or recommending resubmission', () => {
+    const taskId = '20261224093503401402429'
+    const raw = '生图服务异常，积分将会在2小时内返还，请稍后重新生成 (taskId=' + taskId + ', kind=text_to_image)'
+    const report = classifyGenerationError(raw)
+    expect(report).toMatchObject({ kind: 'credit-refund', primary: 'copy-receipt', secondary: 'copy-receipt', taskId, raw })
+    expect(report.reason).toBe('生图服务异常')
+    expect(report.hint).toMatch(/预计.*2 小时.*再次扣费.*积分明细.*客服/)
+    expect(report.hint).not.toMatch(/已返还|已到账|充值/)
+    expect(report.providerMessage).toBeUndefined()
+  })
+  it('respects the actual time estimate and never presents a local receipt as a provider ID', () => {
+    const reason = "Error invoking remote method 'oxlyc:tasks:run': Error: 生成失败，积分将在 12 小时内退还，请稍后重试"
+    for (const suffix of ['', ' (kind=text_to_image)', ' (taskId=libtv, kind=image_edit)', ' (taskId=libtv-node:i-123, kind=image_edit)', ' (taskId=canvas-image:abc, kind=image_edit)']) {
+      const report = classifyGenerationError(reason + suffix)
+      expect(report.hint).toContain('12 小时')
+      expect(report.taskId).toBeUndefined()
+    }
+    for (const text of ['生成失败，积分已返还', '生成失败，积分将会在2小时内返还失败', '生成失败，积分不会在2小时内返还', '余额不足，请充值']) {
+      expect(classifyGenerationError(text).kind).not.toBe('credit-refund')
+    }
+  })
+  it('ignores HTTP-looking digits inside task IDs while retaining real status codes', () => {
+    const suffix = ' (taskId=20261224093503401402429, kind=text_to_image)'
+    expect(classifyGenerationError('任务失败' + suffix).kind).toBe('unknown')
+    expect(classifyGenerationError('HTTP 429' + suffix).kind).toBe('quota')
+    expect(classifyGenerationError('HTTP 401' + suffix).kind).toBe('auth')
+  })
   it('keeps the original ElevenLabs 400 for support without guessing a phase or recommending resubmission', () => {
     const raw = "Error invoking remote method 'oxlyc:tasks:run': Error: ElevenLabs HTTP 400：服务端处理失败，请到官网核对任务状态。"
     const report = classifyGenerationError(raw, 'reference_music')

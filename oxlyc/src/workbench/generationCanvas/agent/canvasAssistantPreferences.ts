@@ -3,12 +3,13 @@ import type { NativeCanvasAgent } from './nativeCanvasClient'
 import { isNativeCanvasAgent, NATIVE_CANVAS_AGENTS } from '../../../../electron/shared/nativeCanvas'
 import { isContextTokens } from '../../../../electron/shared/canvasContextWindow'
 
-export type CanvasAssistantRuntimeMode = 'hermes' | 'native'
+export type CanvasAssistantRuntimeMode = 'hermes' | 'native' | 'direct'
 export type CanvasAssistantPreferences = {
   mode: CanvasAssistantRuntimeMode; agent: NativeCanvasAgent
   modelsByAgent: Partial<Record<NativeCanvasAgent, string>>
   effortsByAgent: Partial<Record<NativeCanvasAgent, Record<string, string>>>
   contextsByAgent: Partial<Record<NativeCanvasAgent, Record<string, number>>>
+  directModel?: import('../../../../electron/catalog/textApiSelectionContract').TextApiRef
   hermesModel?: import('../../../../electron/catalog/textApiSelectionContract').TextApiDefault
 }
 
@@ -36,10 +37,13 @@ export function normalizeCanvasAssistantPreferences(value: unknown): CanvasAssis
       if (valid.length) effortsByAgent[agent] = Object.fromEntries(valid)
     }
   }
+  const api = raw.directModel as Record<string, unknown> | undefined
   // The original single-agent preference always belonged to Codex.
   if (!('codex' in modelsByAgent) && typeof raw.model === 'string' && raw.model) modelsByAgent.codex = raw.model
   return {
-    mode: raw.mode === 'native' ? 'native' : 'hermes',
+    mode: raw.mode === 'native' || raw.mode === 'direct' ? raw.mode : 'hermes',
+    ...(typeof api?.vendorKey === 'string' && api.vendorKey && typeof api.modelKey === 'string' && api.modelKey
+      ? { directModel: { vendorKey: api.vendorKey, modelKey: api.modelKey } } : {}),
     agent: isNativeCanvasAgent(raw.agent) ? raw.agent : 'codex',
     modelsByAgent,
     effortsByAgent,

@@ -1,4 +1,5 @@
 import { sourceText } from '../i18n/uiText'
+import { libtvImageSizing } from './libtvImageRatios'
 // Serializable subset of the renderer archetype contract, shared across the IPC boundary.
 type ModelParameterControl = { key: string; label: string; type: 'select' | 'number' | 'text'; options: { value: string | number | boolean; label: string }[]; defaultValue: string | number | boolean; min?: number; max?: number; step?: number; placeholder?: string }
 type TaskKind = 'text_to_image' | 'image_edit' | 'text_to_video' | 'image_to_video'
@@ -51,6 +52,7 @@ export function archetypeFromLibtvSchema(modelKey: string, raw: unknown): ModelA
     const keys = ['count', ...list(Array.isArray(settings) ? settings : record(settings)[modeType]), ...list(config.advancedSettings)].filter((key): key is string => typeof key === 'string')
     const params: ModelParameterControl[] = []
     for (const key of new Set(keys)) {
+      if (image && key === 'frame_size' && !keys.includes('output_format') && libtvImageSizing(schema, undefined).omitFrameSize) continue
       if (!(key in properties)) { if (key === 'count') continue; return null }
       const control = parameter(key, properties[key])
       if (!control) return null

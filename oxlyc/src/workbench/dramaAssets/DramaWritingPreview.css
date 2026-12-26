@@ -36,4 +36,5 @@
   resize: vertical;
   line-height: 1.6;
   overflow-wrap: anywhere;
+  overscroll-behavior-y: contain;
 }

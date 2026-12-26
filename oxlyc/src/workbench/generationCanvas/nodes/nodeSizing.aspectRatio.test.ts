@@ -118,6 +118,38 @@ describe('buildAspectRatioNodePatch', () => {
     expect(node.position.y).toBeCloseTo(original.position.y)
   })
 
+  it.each(['cast', 'prop'])('keeps %s landscape cards readable from saved draft through final image', categoryId => {
+    const draft = imageNode({ categoryId, size: { width: 340, height: 280 },
+      meta: { ratio: '16:9', inlineComposerWidth: 200, inlineComposerMediaHeight: 112.5 } })
+    const result = { id: 'wide', type: 'image' as const, url: 'asset://wide', createdAt: 1, width: 1920, height: 1080 }
+    const expected = { width: 288, height: 162 }
+    for (const node of [draft, { ...draft, result, meta: { ratio: '9:16' } }]) {
+      expect(resolveNodeVisualSize(node)).toEqual(expected)
+      expect(getNodeSize(node)).toEqual(expected)
+    }
+    expect(draft.size).toEqual({ width: 340, height: 280 })
+    expect(resolveNodeVisualSize({ ...draft, meta: { ratio: '9:16' } })).toEqual({ width: 200, height: 200 * 16 / 9 })
+    expect(resolveNodeVisualSize({ ...draft, meta: { ratio: '1:1' } })).toEqual({ width: 200, height: 200 })
+    expect(resolveNodeVisualSize({ ...draft, meta: { ratio: '21:9' } }).height).toBeGreaterThanOrEqual(120)
+    expect(resolveNodeVisualSize({ ...draft, result, size: { width: 480, height: 270 }, meta: { userResized: true } }))
+      .toEqual({ width: 480, height: 270 })
+    expect(resolveNodeVisualSize({ ...draft, renderKind: 'shot-frame' })).toEqual({ width: 520, height: 292.5 })
+  })
+
+  it.each(['top', 'bottom'] as const)('keeps the real %s anchor when a character card changes aspect', side => {
+    let node = imageNode({ kind: 'character', meta: { ratio: '9:16' } })
+    const before = resolveNodeVisualSize(node)
+    const start = node.position
+    for (const ratio of ['16:9', '1:1', '21:9', '9:16']) {
+      const [w, h] = ratio.split(':').map(Number)
+      node = { ...node, ...buildAspectRatioNodePatch(node, { ratio }, w / h, side) }
+      const frame = resolveNodeVisualSize(node)
+      expect(node.size).toEqual(frame)
+      expect(node.position.x + frame.width / 2).toBeCloseTo(start.x + before.width / 2)
+      expect(node.position.y).toBeCloseTo(start.y + (side === 'bottom' ? before.height - frame.height : 0))
+    }
+  })
+
   it('keeps current geometry for auto and only updates meta', () => {
     const patch = buildAspectRatioNodePatch(imageNode(), { aspect_ratio: 'auto' }, null, 'bottom')
 

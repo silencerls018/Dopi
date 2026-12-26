@@ -6,6 +6,8 @@ import type { WorkBuddyAgentStatus } from '../../desktop/workbuddyAgentBridgeTyp
 import type { CodexAgentStatus } from '../../desktop/codexAgentBridgeTypes'
 import type { AntigravityAgentStatus } from '../../desktop/antigravityAgentBridgeTypes'
 import type { DoubaoAgentStatus } from '../../desktop/doubaoAgentBridgeTypes'
+import type { ClientPathStatus } from '../../../electron/shared/nativeCanvas'
+import { isCanvasPathDialogOpen } from './canvasClientPathEvents'
 
 export type NativeAccountId = 'qoder' | 'workbuddy' | 'codex' | 'antigravity' | 'doubao'
 export type AccountId = NativeAccountId
@@ -42,6 +44,18 @@ export function useAccountLoginState() {
     if (!api) throw new Error(t('settings.textApi.unavailable'))
     return api.status(force)
   }, [t])
+  const updateDoubaoPath = ({ configured, resolved }: ClientPathStatus) => {
+    const status = native.doubao.status as DoubaoAgentStatus | null
+    if (!status) return
+    const changed = status.resolvedPath !== resolved
+    updateNative('doubao', {
+      message: '', error: '', modelError: '',
+      status: {
+        ...status, installed: !!resolved, executablePath: configured, resolvedPath: resolved,
+        ...(changed && { loggedIn: false, models: [], modelOptions: [], message: '', checkState: resolved ? 'needs-login' as const : 'unavailable' as const }),
+      },
+    })
+  }
   const refresh = React.useCallback(async (id: AccountId, force = false) => {
     if (locks.current.has(id)) return
     locks.current.add(id)
@@ -71,7 +85,7 @@ export function useAccountLoginState() {
   React.useEffect(() => {
     alive.current = true
     void scan(false)
-    const onReturn = () => { if (document.visibilityState !== 'hidden') void scan(false) }
+    const onReturn = () => { if (!isCanvasPathDialogOpen() && document.visibilityState !== 'hidden') void scan(false) }
     window.addEventListener('focus', onReturn)
     document.addEventListener('visibilitychange', onReturn)
     return () => {
@@ -151,6 +165,6 @@ export function useAccountLoginState() {
     finally { locks.current.delete(id); updateNative(id, { busy: false, operation: null }) }
     if (enableAfterLogin.current.has(id) || ((id === 'codex' || id === 'antigravity' || id === 'doubao') && action === 'login')) void refresh(id, true)
   }
-  return { native, scan, refresh, act,
+  return { native, scan, refresh, act, updateDoubaoPath,
     scanning: accountIds.some(id => native[id].checking), busy: accountIds.some(id => native[id].busy) }
 }

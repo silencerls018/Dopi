@@ -15,8 +15,8 @@ import { cn } from '../../utils/cn'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { toast } from '../toast'
 import { FoldableModelCard } from './FoldableModelCard'
-import { DesignSegmentedControl } from '../../design'
-import type { McpInfo, McpVerifyReason } from '../../desktop/mcpBridgeTypes'
+import { DesignButton, DesignCheckbox, DesignSegmentedControl } from '../../design'
+import type { McpInfo, McpPolicy, McpVerifyReason } from '../../desktop/mcpBridgeTypes'
 
 const GUIDE_URL = 'https://github.com/silencerls018/Dopi/blob/main/oxlyc/docs/guide/capability-core-cli-mcp.md'
 type ClientKey = 'claude' | 'codex' | 'cursor'
@@ -29,7 +29,7 @@ const CLIENT_ORDER: ClientKey[] = ['claude', 'codex', 'cursor']
 /**
  * 实连验证状态。**「配置里有 oxlyc 这行字」≠「还连得上」**——老版本写的 `node …/scripts/oxlyc-mcp.mjs`
  * 早已随仓库删除、从 dev 构建点的接入会把路径钉在随时会消失的 worktree 上，两者在旧口径下都显示
- * 「已接入」，用户却在助手里发消息石沉大海。故打开面板即真起一次配置里那条命令握手（见 mcpVerify）。
+ * 「已接入」。只对匹配当前 Dopi 启动方式的配置进行真实握手，其他配置提示重新接入。
  */
 // 卡头徽章只放「已接入 / 配置已失效 / 检测中」。曾试过在徽章里带握手耗时当证据，真机走查发现
 // 卡头本来就窄，多这一截会把标题挤成「接入 AI 编程...」，且实测常是 0.0s（读起来像没算出来）。
@@ -66,6 +66,7 @@ export function ConnectAssistantCard({ info, onChanged }: ConnectAssistantCardPr
   const [error, setError] = React.useState('')
   const [verify, setVerify] = React.useState<VerifyState | null>(null)
   const [checkNonce, setCheckNonce] = React.useState(0)
+  const [draft, setDraft] = React.useState<McpPolicy | null>(null)
 
   const capability = getDesktopBridge()?.capability
 
@@ -91,7 +92,7 @@ export function ConnectAssistantCard({ info, onChanged }: ConnectAssistantCardPr
     void verifyBridge(target)
       .then((res) => {
         if (!alive) return
-        setVerify({ phase: res.ok ? 'ok' : 'broken', toolCount: res.toolCount, reason: res.reason })
+        setVerify({ phase: res.ok ? 'ok' : 'broken', toolCount: res.toolCount, reason: res.stale ? 'command-missing' : res.reason })
       })
       .catch(() => {
         // 老 preload / 桥异常：退回「只读配置」的老口径，不误报失效。
@@ -107,13 +108,24 @@ export function ConnectAssistantCard({ info, onChanged }: ConnectAssistantCardPr
 
   const label = CLIENT_LABEL[target]
   const client = info.clients[target]
+  const policy = draft ?? client.policy
+  const changed = policy && client.policy && (policy.readOnly !== client.policy.readOnly ||
+    policy.canvasProfile !== client.policy.canvasProfile)
+  const snippet = policy?.readOnly ? (policy.canvasProfile ? 'readOnlyCanvas' : 'readOnly')
+    : (policy?.canvasProfile ? 'canvas' : 'standard')
+  const choosePolicy = (next: McpPolicy) => {
+    setDraft(next)
+    setCopied(false)
+    setError('')
+  }
 
   const handleInstall = () => {
     if (!capability.installMcp) return
     setBusy(true)
     setError('')
     try {
-      capability.installMcp(target)
+      capability.installMcp(target, changed ? policy : undefined)
+      setDraft(null)
       onChanged()
       setCheckNonce((n) => n + 1) // 重连后立刻复验，别让刚修好的还挂着「已失效」。
       toast(t('onboardingProviders.assistant.connectedToast', { client: label }), 'success')
@@ -130,6 +142,7 @@ export function ConnectAssistantCard({ info, onChanged }: ConnectAssistantCardPr
     setError('')
     try {
       capability.uninstallMcp(target)
+      setDraft(null)
       onChanged()
       toast(t('onboardingProviders.assistant.disconnectedToast'), 'success')
     } catch (e) {
@@ -139,12 +152,15 @@ export function ConnectAssistantCard({ info, onChanged }: ConnectAssistantCardPr
     }
   }
 
-  const handleCopy = () => {
-    void navigator.clipboard.writeText(client.snippet).then(() => {
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(client.snippets?.[snippet] ?? client.snippet)
       setCopied(true)
       toast(t('onboardingProviders.assistant.copiedToast'), 'success')
       window.setTimeout(() => setCopied(false), 1600)
-    })
+    } catch {
+      setError(t('onboardingProviders.assistant.copyFailed'))
+    }
   }
 
   // 状态以**实连结果**为准；没验证能力（老 preload）才退回「配置里有这行字」的老口径。
@@ -181,9 +197,43 @@ export function ConnectAssistantCard({ info, onChanged }: ConnectAssistantCardPr
             size="xs"
             fullWidth
             value={target}
-            onChange={(value) => setTarget(value as ClientKey)}
+            onChange={(value) => {
+              if (value === target) return
+              setDraft(null)
+              setCopied(false)
+              setError('')
+              setVerify(null)
+              setTarget(value as ClientKey)
+            }}
             data={CLIENT_ORDER.map((key) => ({ label: CLIENT_LABEL[key], value: key }))}
           />
+
+          {policy && client.snippets && (
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <DesignCheckbox checked={policy.readOnly} disabled={busy}
+                  onChange={e => choosePolicy({ ...policy, readOnly: e.currentTarget.checked })}
+                  label={t('onboardingProviders.assistant.readOnly')} />
+                <DesignCheckbox checked={policy.canvasProfile} disabled={busy}
+                  onChange={e => choosePolicy({ ...policy, canvasProfile: e.currentTarget.checked })}
+                  label={t('onboardingProviders.assistant.canvasProfile')} />
+              </div>
+              <div className="text-caption text-oxlyc-ink-60 leading-relaxed">
+                {t(policy.readOnly ? 'onboardingProviders.assistant.readHint' : 'onboardingProviders.assistant.writeHint')}
+                {policy.canvasProfile && ' ' + t('onboardingProviders.assistant.canvasHint')}
+              </div>
+              {client.installed && changed && !broken && (
+                <DesignButton disabled={busy} onClick={handleInstall}>
+                  {t('onboardingProviders.assistant.savePolicy')}
+                </DesignButton>
+              )}
+              {client.installed && changed && (
+                <div className="text-caption text-oxlyc-ink-60">
+                  {t('onboardingProviders.assistant.pendingPolicy', { client: label })}
+                </div>
+              )}
+            </div>
+          )}
 
           {client.installed && broken ? (
             <>
@@ -238,7 +288,7 @@ export function ConnectAssistantCard({ info, onChanged }: ConnectAssistantCardPr
               </div>
               <div className="text-caption text-oxlyc-ink-40">{t('onboardingProviders.assistant.sayNow')}</div>
               <div className="text-body-sm text-oxlyc-ink-80 leading-relaxed rounded-oxlyc-sm border border-oxlyc-line bg-oxlyc-paper px-3 py-2.5">
-                “{t('onboardingProviders.assistant.example')}”
+                “{t(policy?.readOnly || client.policy?.readOnly ? 'onboardingProviders.assistant.readExample' : 'onboardingProviders.assistant.example')}”
               </div>
               <button
                 type="button"
@@ -252,7 +302,7 @@ export function ConnectAssistantCard({ info, onChanged }: ConnectAssistantCardPr
           ) : (
             <>
               <div className="text-caption text-oxlyc-ink-60 leading-relaxed">
-                {t('onboardingProviders.assistant.description', { client: label })}
+                {t('onboardingProviders.assistant.restartClient', { client: label })}
               </div>
               <button
                 type="button"

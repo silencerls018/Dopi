@@ -43,6 +43,23 @@ function resetCanvas(): void {
 describe('画布插入避让：所有交互式入口都不让卡片相互遮挡', () => {
   beforeEach(resetCanvas)
 
+  it('横版角色卡在旧整理间距下不盖住邻居，新插入和重新整理也使用实际尺寸', () => {
+    const store = useGenerationCanvasStore.getState()
+    const draft = { kind: 'image' as const, categoryId: 'cast', size: { width: 340, height: 280 },
+      meta: { modelKey: 'test', ratio: '16:9' } }
+    for (const x of [160, 472]) {
+      store.addNode({ ...draft, position: { x, y: 160 }, exactPosition: true })
+    }
+    const saved = useGenerationCanvasStore.getState().nodes
+    expect(saved.map(node => node.position.x)).toEqual([160, 472])
+    expect(saved.map(node => resolveNodeVisualSize(node).width)).toEqual([288, 288])
+    expect(hasOverlapWithinCategory(saved)).toBe(false)
+    store.addNode({ ...draft, position: { x: 400, y: 160 } })
+    expect(hasOverlapWithinCategory(useGenerationCanvasStore.getState().nodes)).toBe(false)
+    store.tidyCategory('cast', 1.7)
+    expect(hasOverlapWithinCategory(useGenerationCanvasStore.getState().nodes)).toBe(false)
+  })
+
   it('addNode：传入与已有卡相同的落点，被挪开不重叠', () => {
     const store = useGenerationCanvasStore.getState()
     store.addNode({ kind: 'image', position: { x: 100, y: 100 }, categoryId: 'shots' })

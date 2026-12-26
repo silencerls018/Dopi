@@ -10,31 +10,30 @@ type Props = {
   phase: 'reading' | 'nodes' | 'previews' | 'ready' | 'partial'
   completed?: number
   total?: number
-  onSettled?: () => void
 }
 
-export function CanvasLoadingScreen({ progress, styleIndex, phase, completed = 0, total = 0, onSettled }: Props): JSX.Element {
+export function CanvasLoadingScreen({ progress, styleIndex, phase, completed = 0, total = 0 }: Props): JSX.Element {
   const { t } = useTranslation()
   const canvasRef = React.useRef<HTMLCanvasElement>(null)
   const fillRef = React.useRef<HTMLDivElement>(null)
   const numberRef = React.useRef<HTMLElement>(null)
   const barRef = React.useRef<HTMLDivElement>(null)
   const initialProgress = React.useRef(progress)
-  const latest = React.useRef({ progress, onSettled })
-  latest.current = { progress, onSettled }
+  const latest = React.useRef(progress)
+  latest.current = progress
   React.useEffect(() => {
     const canvas = canvasRef.current!
     const reduced = matchMedia('(prefers-reduced-motion: reduce)')
     let renderer: Awaited<ReturnType<typeof import('./progressRenderer')['createProgressRenderer']>> | undefined
-    let disposed = false, frame = 0, displayed = initialProgress.current, last = performance.now(), lastDraw = 0, seconds = 0, settled = false
+    let disposed = false, frame = 0, displayed = initialProgress.current, last = performance.now(), lastDraw = 0, seconds = 0
     const draw = (now: number) => {
       frame = 0
       if (disposed || document.hidden) return
       const dt = Math.min(now - last, 64)
       last = now
-      const target = latest.current.progress
-      // Interpolate completed work only; never predict beyond the real milestone.
-      displayed += (target - displayed) * (reduced.matches ? 1 : 1 - Math.exp(-dt / 130))
+      const target = latest.current
+      // The canvas is interactive as soon as it is ready, even on a slow GPU.
+      displayed += (target - displayed) * (reduced.matches || target === 100 ? 1 : 1 - Math.exp(-dt / 130))
       if (target - displayed < .08) displayed = target
       const integer = Math.floor(displayed)
       if (numberRef.current) numberRef.current.textContent = String(integer)
@@ -45,7 +44,6 @@ export function CanvasLoadingScreen({ progress, styleIndex, phase, completed = 0
         lastDraw = now - (now - lastDraw) % (1000 / 60)
         renderer.draw(displayed, seconds)
       }
-      if (displayed === 100 && !settled) { settled = true; latest.current.onSettled?.() }
       if (!reduced.matches || displayed !== target) frame = requestAnimationFrame(draw)
     }
     const resume = () => {

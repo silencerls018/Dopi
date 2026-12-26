@@ -70,22 +70,37 @@ export function ensureQoderAgentToken(): string {
 export function resolveConfiguredQoderEntry(): QoderAgentEntry | null {
   return resolveQoderAgentEntry(process.env, undefined, readQoderAgentSettings().executablePath);
 }
+export async function discoverConfiguredQoderEntry(force = false) {
+  const selected = readQoderAgentSettings().executablePath;
+  if (selected) return resolveQoderAgentEntry(process.env, undefined, selected);
+  await discoverQoderPaths(force);
+  return resolveConfiguredQoderEntry();
+}
 export async function prepareQoderCli() {
-  if (!resolveConfiguredQoderEntry()) await discoverQoderPaths();
+  await discoverConfiguredQoderEntry();
   const { ensureNativeCli } = await import('../nativeCliInstall');
   return ensureNativeCli('qoder', resolveConfiguredQoderEntry, readQoderAgentSettings().executablePath);
 }
 
-export async function configureQoderAgent(input: { executablePath?: string; model?: string; reasoningEffort?: string }) {
+/** Path changes do not probe login, launch the CLI or change model preferences. */
+export function saveQoderExecutablePath(executablePath: string) {
+  return configureQoderAgent({ executablePath });
+}
+type QoderConfiguration = { executablePath?: string; model?: string; reasoningEffort?: string };
+export function configureQoderAgent(input: QoderConfiguration) {
+  return serialize(() => applyQoderConfiguration(input));
+}
+async function applyQoderConfiguration(input: QoderConfiguration) {
   const current = readQoderAgentSettings();
   const next = normalizeQoderAgentSettings({ ...current, ...input });
   if (next.executablePath && (!path.isAbsolute(next.executablePath) || !/^(qoder(?: cn)?|qodercli)\.exe$/i.test(path.basename(next.executablePath)))) {
     return { ok: false as const, error: '请选择 Qoder.exe、Qoder CN.exe 或 qodercli.exe 的完整路径。' };
   }
-  let entry = resolveQoderAgentEntry(process.env, undefined, next.executablePath);
-  if (!entry && !next.executablePath) { await discoverQoderPaths(); entry = resolveConfiguredQoderEntry(); }
+  const pathOnly = input.executablePath !== undefined && input.model === undefined && input.reasoningEffort === undefined;
+  let entry = pathOnly && !next.executablePath ? null : resolveQoderAgentEntry(process.env, undefined, next.executablePath);
+  if (!entry && !pathOnly && !next.executablePath) { await discoverQoderPaths(); entry = resolveQoderAgentEntry(); }
   if (!entry && next.executablePath) return { ok: false as const, error: '未找到可用的 Qoder 入口，请选择 Qoder.exe、Qoder CN.exe 或 qodercli.exe。' };
-  if (next.reasoningEffort && !(await qoderReasoningEfforts(entry)).includes(next.reasoningEffort)) {
+  if (!pathOnly && next.reasoningEffort && !(await qoderReasoningEfforts(entry)).includes(next.reasoningEffort)) {
     return { ok: false as const, error: '当前 Qoder 入口不支持这个推理强度，请更新客户端或选择自动。' };
   }
   if (input.model !== undefined) {
@@ -95,6 +110,7 @@ export async function configureQoderAgent(input: { executablePath?: string; mode
     }
   }
   writeQoderAgentSettings(next);
+  if (input.executablePath !== undefined) loginProbe.invalidate();
   return { ok: true as const };
 }
 
@@ -161,8 +177,8 @@ export async function startQoderAgentBackend(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!isNativeTextBridgeEnabled()) return { ok: false as const, error: nativeTextCompatibilityMessage() };
   if (handle) return { ok: true };
-  if (!options.resolveEntry && !resolveConfiguredQoderEntry()) await discoverQoderPaths();
-  if (!(options.resolveEntry || resolveConfiguredQoderEntry)()) return { ok: false, error: '未检测到 Qoder CLI，请先通过官方渠道安装并登录，再开启兼容接入。' };
+  const entry = options.resolveEntry ? options.resolveEntry() : await discoverConfiguredQoderEntry();
+  if (!entry) return { ok: false, error: '未检测到 Qoder CLI，请先通过官方渠道安装并登录，再开启兼容接入。' };
   if (!isNativeTextBridgeEnabled()) return { ok: false as const, error: nativeTextCompatibilityMessage() };
   const started = await startQoderAgentServer({ ...options, isAvailable: isNativeTextBridgeEnabled, token: options.token || ensureQoderAgentToken(),
     resolveEntry: options.resolveEntry || resolveConfiguredQoderEntry,
@@ -250,9 +266,8 @@ export async function getQoderAgentStatus(
   force = false,
   snapshot = false,
 ): Promise<QoderAgentStatus> {
+  const entry = resolveEntry ? resolveEntry() : await discoverConfiguredQoderEntry(force);
   const settings = readQoderAgentSettings();
-  let entry = (resolveEntry || resolveConfiguredQoderEntry)();
-  if (!resolveEntry && (force || !entry)) { await discoverQoderPaths(force); entry = resolveConfiguredQoderEntry(); }
   const [login, reasoningEfforts] = await Promise.all([probeLogin(entry, force, snapshot), qoderReasoningEfforts(entry)]);
   return {
     enabled: isNativeTextBridgeEnabled() && settings.enabled,

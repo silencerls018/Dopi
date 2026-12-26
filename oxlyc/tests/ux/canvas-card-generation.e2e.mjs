@@ -161,10 +161,24 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
         assert.equal(record.sourcesByImage.new[0].mediaKey, 'source')
         assert.equal(record.writingByImage.new.prompt, '按底图调整纸张形状')
         await page.evaluate(() => nativeCanvasFixture.selectNode('new-image'))
-        await send('颜色不要变啊，文字都是英文，我靠')
-        const keep = page.getByRole('button', { name: '保留现图', exact: true })
-        await keep.waitFor({ timeout: 5000 })
-        assert.equal(await page.evaluate(key => nativeCanvasAudit[key].length, stream), 1)
+        const questions = page.locator('.canvas-chat__question-options')
+        const previousQuestions = await questions.count()
+        const feedback = '颜色不要变啊，文字都是英文，我靠'
+        await send(feedback)
+        await page.waitForFunction(key => nativeCanvasAudit[key].length >= 2, stream, { timeout: 8000 })
+        const followup = await page.evaluate(key => nativeCanvasAudit[key][1], stream)
+        assert.equal(followup.message ?? followup.prompt, feedback)
+        assert.equal(followup.assetFeedback, 'readOnly')
+        const reply = '明白，保留原来的颜色，邀请函上的文字全部用英文。'
+        await page.evaluate(({ agent, text }) => {
+          if (agent === 'hermes') nativeCanvasFixture.finishHermes(text)
+          else nativeCanvasFixture.emit({ type: 'result', result: { text } })
+        }, { agent, text: reply })
+        await page.getByText(reply, { exact: false }).waitFor({ timeout: 5000 })
+        await page.getByRole('button', { name: '停止回复', exact: true }).waitFor({ state: 'hidden' })
+        assert.equal(await questions.count(), previousQuestions, 'ordinary feedback must not add a paid generation question')
+        assert.equal(await page.getByRole('button', { name: '保留现图', exact: true }).count(), 0)
+        assert.equal(await page.evaluate(() => nativeCanvasAudit.cardWrites.length), 1)
         await send('可以啊，放到资产库里去吧，就这个了')
         await page.getByText('已将这张图设为「' + target + '」的定稿', { exact: false }).waitFor({ timeout: 5000 })
         await send('我的意思是把它放到资产库里，然后作为定稿')
@@ -174,7 +188,7 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
         const result = await page.evaluate(key => ({
           requests: nativeCanvasAudit[key].length, writes: nativeCanvasAudit.cardWrites,
         }), stream)
-        assert.equal(result.requests, 1)
+        assert.equal(result.requests, 2)
         assert.equal(result.writes.length, 2)
         const saved = result.writes.at(-1).next.generation[cardId(target)]
         assert.equal(saved.selected.mediaKey, 'new')

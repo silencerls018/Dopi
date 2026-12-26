@@ -1,4 +1,4 @@
-import { petLanding, type PetPoint } from './petPaths'
+import { petLanding, petWalkTarget, type PetPoint } from './petPaths'
 import { distance, type Garden } from './petStage'
 
 export type RompStage = { feet: PetPoint; side: 1 | -1; chase?: PetPoint; head: boolean }
@@ -21,13 +21,14 @@ function runway({ width, size, raw }: Garden, feet: PetPoint, direction: number)
   if (length >= 95) return { x: feet.x + direction * length, y: feet.y }
 }
 
-export function rompStage(field: Garden, drop: PetPoint, animal: PetPoint): RompStage | undefined {
+export function rompStage(field: Garden, drop: PetPoint, animal: PetPoint, spontaneous = false): RompStage | undefined {
   if (![drop.x, drop.y, animal.x, animal.y].every(Number.isFinite)) return
   const { size, raw, width } = field
   const gap = rompGap(size)
   let best: RompStage | undefined
   let score = Infinity
   for (const side of [1, -1] as const) {
+    if (spontaneous && (animal.x - drop.x) * side < 0) continue
     // Project both footprints together. A clear landing for Ranran alone
     // could put the animal inside a card, or beyond the edge of the stage.
     const left = Math.max(size / 2 + 4, 44 - side * gap)
@@ -42,6 +43,15 @@ export function rompStage(field: Garden, drop: PetPoint, animal: PetPoint): Romp
     const shift = distance(feet, wish)
     const reach = distance(feet, drop)
     if (shift > 104 + size * .2 || reach > 120 + size * .68) continue
+
+    // For a chance meeting, walk directly to the friend. Never move them
+    // off their spot, cross a card, or run past them to find a bigger stage.
+    if (spontaneous) {
+      if (shift || reach > 180) continue
+      const step = reach > 1 ? petWalkTarget(field.bounds, field.blocks, drop, feet) : feet
+      if (step && distance(step, feet) < .01) return { feet, side, head: false }
+      continue
+    }
 
     // Reserve the jump above her hair and the space swept by the animal.
     // A low ceiling still allows a greeting on the ground.

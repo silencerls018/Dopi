@@ -26,8 +26,9 @@ export function buildNativeMediaArgs(input: MediaLaunchInput): string[] {
     : input.references.length ? 'imageToVideoModel' : 'textToVideoModel'] = input.model;
   return [...common, '--verbose', '--allowedTools', allowed.join(','), '--no-session-persistence', '--setting-sources', 'none', '--settings', JSON.stringify(settings)];
 }
-export function launchNativeMedia(input: MediaLaunchInput) {
-  const entry = mediaEntry(input.provider);
+export async function launchNativeMedia(input: MediaLaunchInput & { signal?: AbortSignal }) {
+  const entry = await mediaEntry(input.provider);
+  if (input.signal?.aborted) throw new Error('已取消');
   if (!entry) throw new Error('没有找到已配置的原生客户端，请刷新账号检测。');
   let env = { ...process.env };
   const args = buildNativeMediaArgs(input);

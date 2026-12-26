@@ -3,6 +3,7 @@ import type { PlayStage, petCardPlay } from './petCardPlay'
 import type { createLeisure } from './petLeisure'
 import type { PetPoint } from './petPaths'
 import { createPetGestures } from './petGestures'
+import { tapStory, type PetTap } from './petStories'
 import { bubbleOffset, PET_SIZE, petPanels } from './petStage'
 import { dropTarget } from './petVisits'
 
@@ -19,11 +20,12 @@ type InputStage = Pick<PetElements, 'actor' | 'rig'> &
     readonly performing: boolean
     readonly directedWalk: boolean
     readonly lastShow: number
-    action: (name: PetAction) => void
+    action: (name: PetAction, tap?: PetTap) => void
     napping: () => boolean
     pose: (value: PetFrame['pose'], line?: PetFrame['line'], effect?: PetFrame['effect']) => void
     settle: (target: PetPoint, cancelled: boolean, dizzy?: boolean, pinched?: boolean, inspect?: string) => void
     beginPress: () => boolean
+    joinGame: () => void
     dropped: () => void
     romp: (event: PointerEvent, overNode: boolean) => boolean
     openMenu: () => void
@@ -133,10 +135,15 @@ export function bindPetInput(stage: InputStage) {
   actor.addEventListener('click', e => {
     if (e.detail && moved) { e.preventDefault(); e.stopPropagation() }
     else if ((leisure.active || cards.gripping) && e.detail === 1) {
+      if (motion.matches) return
       actor.querySelector('.pet-pat-heart')?.animate([{ opacity: 0, translate: '0 4px' }, { opacity: 1, offset: .28 },
         { opacity: 0, translate: '0 -23px' }], { duration: 1000 })
+      // A second press cancels this just like a pat, leaving double-click for chat.
+      if (actor.dataset.petGame) pendingPat = window.setTimeout(stage.joinGame, 260)
     } else if (e.detail === 1 && (e as PointerEvent).pointerType !== 'touch' && !stage.chatting && !cards.current) {
-      pendingPat = window.setTimeout(() => action('pat'), 260)
+      const rect = actor.getBoundingClientRect()
+      const tap = tapStory((e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height)
+      pendingPat = window.setTimeout(() => action('pat', tap), 260)
     }
     moved = false
   }, events)

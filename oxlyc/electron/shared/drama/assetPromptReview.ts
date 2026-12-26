@@ -26,6 +26,7 @@ export function promptChangeForCard(change: PromptChange) {
 }
 export type PromptReview = {
   basis: string
+  visualProfile?: DramaLibrary['visualProfile']
   category: DramaAssetCategory | 'all'
   scene: string
   selection: string
@@ -50,6 +51,8 @@ export function restorePromptReview(value: unknown, initial: PromptReview, libra
     throw new Error('写词预览格式无效，请检查项目备份。')
   }
   if (stored.basis !== initial.basis) return { review: initial, restored: false, outdated: stored.changed.length }
+  if (stored.changed.length && JSON.stringify(stored.visualProfile) !== JSON.stringify(library.visualProfile))
+    return { review: { ...initial, changed: [], accepted: [] }, restored: false, outdated: stored.changed.length }
   const assets = new Map(library.assets.filter(a => !a.archived).map(a => [a.id, a]))
   const wanted = new Set(stored.wanted.filter(id => assets.has(id)))
   let outdated = 0

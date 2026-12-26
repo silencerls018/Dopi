@@ -96,7 +96,8 @@ describe('oxlyc-mcp · MCP Apps 活生成 widget serving', () => {
     const res = await h.call(2, 'tools/list')
     const tools = (res.result as { tools: Array<{ name: string; annotations?: { readOnlyHint?: boolean } }> }).tools
     const readOnly = tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name).sort()
-    expect(readOnly).toEqual(['oxlyc_ask_user', 'oxlyc_crew_status', 'oxlyc_list_models', 'oxlyc_list_projects', 'oxlyc_read_canvas', 'oxlyc_read_crew_source'])
+    expect(readOnly).toEqual(['oxlyc_crew_status', 'oxlyc_list_models', 'oxlyc_list_projects', 'oxlyc_read_canvas', 'oxlyc_read_crew_source'])
+    expect(tools.some(t => t.name === 'oxlyc_ask_user')).toBe(false)
     // 花钱的那个绝不能被标成只读。
     expect(tools.find((t) => t.name === 'oxlyc_generate')?.annotations?.readOnlyHint).toBeUndefined()
   })

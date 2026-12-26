@@ -15,8 +15,11 @@ export function beginAccountChange(agent: NativeCanvasAgent) {
   changing.add(agent)
   return () => { changing.delete(agent) }
 }
+export function accountChanging(agent: NativeCanvasAgent) {
+  return changing.has(agent)
+}
 export function assertAccountAvailable(agent: NativeCanvasAgent) {
-  if (changing.has(agent)) throw new Error(uiText('canvasAccountWait'))
+  if (accountChanging(agent)) throw new Error(uiText('canvasAccountWait'))
 }
 export function beginNativeAccountTask(agent: NativeCanvasAgent) {
   assertAccountAvailable(agent)

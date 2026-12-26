@@ -9,9 +9,9 @@ const fake = vi.hoisted(() => ({
 vi.mock('node:child_process', async original => ({ ...await original<typeof import('node:child_process')>(), execFile: fake.exec }))
 vi.mock('./clientSetup', () => ({ resolveCanvasSetupEntry: fake.setup }))
 vi.mock('../codexAgent/service', () => ({ discoverCodexAgentEntry: fake.codex }))
-vi.mock('../workbuddyAgent/service', () => ({ resolveConfiguredWorkBuddyEntry: fake.workbuddy }))
+vi.mock('../workbuddyAgent/service', () => ({ discoverConfiguredWorkBuddyEntry: fake.workbuddy }))
 vi.mock('../workbuddyAgent/officialSdk', () => ({ logoutOfficialCodeBuddy: fake.sdk }))
-vi.mock('../qoderAgent/service', () => ({ resolveConfiguredQoderEntry: fake.qoder }))
+vi.mock('../qoderAgent/service', () => ({ discoverConfiguredQoderEntry: fake.qoder }))
 vi.mock('../antigravityAgent/workerLaunch', () => ({ antigravityProbeEnv: () => ({ AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }) }))
 vi.mock('../nativeAccountNetwork', () => ({ buildNativeAccountEnv: (client: string, env = {}) => ({ ...env, client }) }))
 

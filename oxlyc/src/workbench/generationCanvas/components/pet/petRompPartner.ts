@@ -21,7 +21,7 @@ export type Companion = {
   act: (mood: Mood, right: boolean) => void
   done: () => void
 }
-export type BorrowCompanion = (onCancel: () => void) => Companion | undefined
+export type BorrowCompanion = (onCancel: () => void, spontaneous?: boolean) => Companion | undefined
 
 // The real companion keeps its own pose renderer and returns to its own
 // scheduler after the scene. Only its outer position is animated here.

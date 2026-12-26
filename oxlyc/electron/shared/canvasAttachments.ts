@@ -1,3 +1,4 @@
+import { canvasVideoRequest, isCanvasVideoAttachment } from './canvasVideoRequest'
 import { isScriptTextDocument, isSubtitleDocument, isWebDocument, SCRIPT_FILE_EXTENSIONS } from './scriptFiles'
 
 /** User-provided files for one canvas assistant message; never executable Skill instructions. */
@@ -6,9 +7,10 @@ export type CanvasAssistantAttachment = {
   source?: { projectId: string; canvasId: string; nodeId: string }
 }
 /** Doubao's canvas chat receives text tool receipts, unlike the media generation nodes. */
-export function doubaoChatAttachmentError(agent: string | undefined, files: readonly CanvasAssistantAttachment[] = []) {
+export function doubaoChatAttachmentError(agent: string | undefined, files: readonly CanvasAssistantAttachment[] = [], message = '') {
   if (agent !== 'doubao' && agent !== 'doubaocli') return ''
-  return files.some(file => file.kind === 'image' || /^(image|audio|video)\//i.test(file.contentType))
+  const localVideo = files.some(isCanvasVideoAttachment) && !!canvasVideoRequest(message)
+  return files.some(file => file.kind === 'image' || /^(image|audio)\//i.test(file.contentType) || !localVideo && isCanvasVideoAttachment(file))
     ? '当前豆包聊天无法读取图片、视频或音频等媒体附件。请移除媒体附件或切换助手，生成参考图请添加到画布节点。'
     : ''
 }

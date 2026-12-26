@@ -19,6 +19,7 @@ import { readToken } from './security'
 const SERVER_NAME = 'oxlyc'
 
 export type McpClientKey = 'claude' | 'codex' | 'cursor'
+export type McpPolicy = { readOnly: boolean; canvasProfile: boolean }
 
 type ClientSpec = {
   label: string
@@ -34,7 +35,9 @@ const CLIENTS: Record<McpClientKey, ClientSpec> = {
 }
 
 function resolveClient(client?: string): McpClientKey {
-  return client === 'codex' || client === 'cursor' ? client : 'claude'
+  if (client === undefined) return 'claude'
+  if (client === 'claude' || client === 'codex' || client === 'cursor') return client
+  throw new Error('无法识别接入客户端。原文件未修改。')
 }
 
 /** MCP server 启动条目（command/args/env），三客户端共用。 */
@@ -50,6 +53,29 @@ export function mcpServerEntry(): McpServerEntry {
     command: process.execPath,
     args: app.isPackaged ? [] : [app.getAppPath()],
     env: { OXLYC_MCP_STDIO: '1' },
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+function readPolicy(env: unknown): McpPolicy {
+  return {
+    readOnly: isRecord(env) && env.DOPI_MCP_READ_ONLY === '1',
+    canvasProfile: isRecord(env) && env.DOPI_MCP_PROFILE === 'canvas',
+  }
+}
+
+/** Rebuild the launcher unconditionally. Only known Dopi policies survive a reconnect. */
+function policyEntry(policy: McpPolicy, server = mcpServerEntry()): McpServerEntry {
+  return {
+    ...server,
+    env: {
+      ...server.env,
+      ...(policy.readOnly && { DOPI_MCP_READ_ONLY: '1' }),
+      ...(policy.canvasProfile && { DOPI_MCP_PROFILE: 'canvas' }),
+    },
   }
 }
 
@@ -73,11 +99,14 @@ function atomicWrite(target: string, content: string): string | null {
 
 // ── JSON 客户端（Claude Code / Cursor）：root.mcpServers.oxlyc ─────────────
 
-function readJsonConfig(target: string): Record<string, unknown> {
+function readJsonConfig(target: string, forUpdate = false): Record<string, unknown> {
   try {
-    const parsed = JSON.parse(fs.readFileSync(target, 'utf8'))
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {}
-  } catch {
+    const parsed: unknown = JSON.parse(fs.readFileSync(target, 'utf8').replace(/^\uFEFF/, ''))
+    if (isRecord(parsed) && (parsed.mcpServers === undefined || isRecord(parsed.mcpServers))) return parsed
+    throw new Error('invalid MCP config')
+  } catch (error) {
+    if (forUpdate && (error as NodeJS.ErrnoException).code !== 'ENOENT')
+      throw new Error('无法安全读取现有 MCP 配置，请检查 JSON 格式和文件权限。原文件未修改。', { cause: error })
     return {}
   }
 }
@@ -91,21 +120,22 @@ function jsonSnippet(server: McpServerEntry): string {
   return JSON.stringify({ mcpServers: { [SERVER_NAME]: server } }, null, 2)
 }
 
-function jsonInstall(target: string): string | null {
-  const backupPath = fs.existsSync(target) ? `${target}.oxlyc-backup` : null
-  const config = readJsonConfig(target)
-  const servers = (config.mcpServers && typeof config.mcpServers === 'object' && !Array.isArray(config.mcpServers)
-    ? (config.mcpServers as Record<string, unknown>)
-    : {}) as Record<string, unknown>
-  servers[SERVER_NAME] = mcpServerEntry()
+function jsonInstall(target: string, policy?: McpPolicy): string | null {
+  const config = readJsonConfig(target, true)
+  const servers = isRecord(config.mcpServers) ? config.mcpServers : {}
+  const previous = servers[SERVER_NAME]
+  if (isRecord(previous) && previous.env !== undefined && !isRecord(previous.env))
+    throw new Error('无法安全合并 Dopi 的 env 配置。原文件未修改。')
+  const access = isRecord(previous) ? Object.fromEntries(Object.entries(previous).filter(([name]) =>
+    ['disabled', 'enabled', 'enabledTools', 'disabledTools', 'alwaysAllow', 'autoApprove'].includes(name))) : {}
+  servers[SERVER_NAME] = { ...access, ...policyEntry(policy ?? readPolicy(isRecord(previous) ? previous.env : undefined)) }
   config.mcpServers = servers
-  atomicWrite(target, JSON.stringify(config, null, 2))
-  return backupPath
+  return atomicWrite(target, JSON.stringify(config, null, 2))
 }
 
 function jsonUninstall(target: string): void {
   if (!fs.existsSync(target)) return
-  const config = readJsonConfig(target)
+  const config = readJsonConfig(target, true)
   const servers = config.mcpServers as Record<string, unknown> | undefined
   if (servers && typeof servers === 'object' && servers[SERVER_NAME]) {
     delete servers[SERVER_NAME]
@@ -116,7 +146,8 @@ function jsonUninstall(target: string): void {
 
 // ── TOML 客户端（Codex）：[mcp_servers.oxlyc]，块级合并不引依赖 ──────────────
 
-const CODEX_HEADER_RE = /^\s*\[mcp_servers\.oxlyc\]\s*$/
+const CODEX_HEADER_RE = /^\s*\[\s*(?:mcp_servers|"mcp_servers"|'mcp_servers')\s*\.\s*(?:oxlyc|"oxlyc"|'oxlyc')\s*\]\s*(?:#.*\r?)?$/
+const CODEX_SUBTABLE_RE = /^\s*\[+\s*(?:mcp_servers|"mcp_servers"|'mcp_servers')\s*\.\s*(?:oxlyc|"oxlyc"|'oxlyc')\s*\./
 
 function tomlEscape(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
@@ -151,12 +182,46 @@ function codexBlock(server: McpServerEntry): string {
   return block
 }
 
-function readText(target: string): string {
+function readText(target: string, forUpdate = false): string {
   try {
     return fs.readFileSync(target, 'utf8')
-  } catch {
+  } catch (error) {
+    if (forUpdate && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     return ''
   }
+}
+
+function unsupportedCodexConfig(): never {
+  throw new Error('无法安全合并 Codex 中的 Dopi 配置。请将 env 放在 [mcp_servers.oxlyc] 下的单行内联表中。原文件未修改。')
+}
+
+// Parse only a complete inline table of strings. Matching substrings would mistake
+// text inside another variable, a comment or another server for a policy setting.
+function inlineCodexEnv(body: string): Record<string, string> {
+  const lines = body.split('\n').filter(line => /^\s*(?:env|"env"|'env')\s*[.=]/.test(line))
+  if (!lines.length) return {}
+  const raw = lines[0].trim().match(/^(?:env|"env"|'env')\s*=\s*\{(.*)\}\s*(?:#.*)?$/)?.[1]
+  if (lines.length !== 1 || raw === undefined) unsupportedCodexConfig()
+  const env: Record<string, string> = Object.create(null)
+  if (!raw.trim()) return env
+  const pair = /\s*(?:([A-Za-z0-9_-]+)|"([A-Za-z0-9_-]+)"|'([A-Za-z0-9_-]+)')\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*')\s*(,|$)/y
+  while (pair.lastIndex < raw.length) {
+    const match = pair.exec(raw)
+    if (!match || (match[5] && pair.lastIndex === raw.length)) unsupportedCodexConfig()
+    const name = match[1] ?? match[2] ?? match[3]
+    if (Object.hasOwn(env, name)) unsupportedCodexConfig()
+    try {
+      env[name] = match[4].startsWith("'") ? match[4].slice(1, -1) : JSON.parse(match[4])
+    } catch { unsupportedCodexConfig() }
+  }
+  return env
+}
+
+function codexEnv(text: string) {
+  const lines = text.split('\n')
+  if (lines.some(line => CODEX_SUBTABLE_RE.test(line)) || lines.filter(line => CODEX_HEADER_RE.test(line)).length > 1)
+    unsupportedCodexConfig()
+  return inlineCodexEnv(codexBlockBody(text) ?? '')
 }
 
 function codexInstalled(target: string): boolean {
@@ -178,24 +243,55 @@ function removeCodexBlock(text: string): string {
   return out.join('\n')
 }
 
-function codexInstall(target: string): string | null {
-  const backupPath = fs.existsSync(target) ? `${target}.oxlyc-backup` : null
-  const base = removeCodexBlock(readText(target)).replace(/\s*$/, '')
-  const next = (base ? `${base}\n\n` : '') + codexBlock(mcpServerEntry())
-  atomicWrite(target, next)
-  return backupPath
+function codexInstall(target: string, policy?: McpPolicy): string | null {
+  const original = readText(target, true)
+  const previous = codexEnv(original)
+  const server = policyEntry(policy ?? readPolicy(previous))
+  const base = removeCodexBlock(original).replace(/\s*$/, '')
+  const next = (base ? `${base}\n\n` : '') + preserveCodexAccess(codexBlockBody(original), codexBlock(server))
+  return atomicWrite(target, next)
+}
+
+// Reconnecting the launcher must not silently re-enable disabled tools or
+// replace the user's approval policy. Preserve complete access-control lines.
+function preserveCodexAccess(body: string | null, generated: string): string {
+  if (!body) return generated
+  const settings = new Map<string, string>()
+  for (const line of body.split(/\r?\n/)) {
+    const match = /^\s*(["']?)(enabled|disabled_tools|enabled_tools|required|default_tools_approval_mode)\1\s*=\s*(.*)$/.exec(line)
+    if (!match) continue
+    const [, , key, value] = match
+    if (settings.has(key)) unsupportedCodexConfig()
+    if (key.endsWith('_tools') && !/^\[.*\]\s*(?:#.*)?$/.test(value))
+      throw new Error('无法安全保留 Codex 工具限制。请将工具列表写在同一行。原文件未修改。')
+    settings.set(key, line)
+  }
+  if (!settings.size) return generated
+  const approval = settings.get('default_tools_approval_mode')
+  if (approval) {
+    generated = generated.replace(/^default_tools_approval_mode = .*$/m, () => approval)
+    settings.delete('default_tools_approval_mode')
+  }
+  return settings.size ? generated + [...settings.values()].join('\n') + '\n' : generated
 }
 
 function codexUninstall(target: string): void {
-  if (!fs.existsSync(target)) return
-  if (!codexInstalled(target)) return
-  const next = removeCodexBlock(readText(target)).replace(/\s*$/, '') + '\n'
+  const original = readText(target, true)
+  if (!original.split('\n').some(line => CODEX_HEADER_RE.test(line))) return
+  codexEnv(original)
+  const next = removeCodexBlock(original).replace(/\s*$/, '') + '\n'
   atomicWrite(target, next)
 }
 
 // ── 对外 API ───────────────────────────────────────────────────────────
 
-export type McpClientInfo = { installed: boolean; configPath: string; snippet: string }
+export type McpClientInfo = {
+  installed: boolean
+  configPath: string
+  policy: McpPolicy
+  snippet: string
+  snippets: { standard: string; readOnly: string; canvas: string; readOnlyCanvas: string }
+}
 
 export type McpInfo = {
   tokenReady: boolean
@@ -208,9 +304,30 @@ export type McpInfo = {
 function clientInfo(client: McpClientKey, server: McpServerEntry): McpClientInfo {
   const spec = CLIENTS[client]
   const target = spec.configPath()
-  const installed = spec.format === 'toml' ? codexInstalled(target) : jsonInstalled(target)
-  const snippet = spec.format === 'toml' ? codexBlock(server) : jsonSnippet(server)
-  return { installed, configPath: target, snippet }
+  let installed: boolean
+  let env: unknown
+  if (spec.format === 'toml') {
+    const text = readText(target)
+    installed = codexBlockBody(text) !== null
+    try { env = codexEnv(text) } catch { /* Hand-edited forms are never auto-merged. */ }
+  } else {
+    const servers = readJsonConfig(target).mcpServers
+    const current = isRecord(servers) ? servers[SERVER_NAME] : undefined
+    installed = !!current
+    if (isRecord(current)) env = current.env
+  }
+  const policy = readPolicy(env)
+  const render = spec.format === 'toml' ? codexBlock : jsonSnippet
+  const snippets = {
+    standard: render(server),
+    readOnly: render(policyEntry({ readOnly: true, canvasProfile: false }, server)),
+    canvas: render(policyEntry({ readOnly: false, canvasProfile: true }, server)),
+    readOnlyCanvas: render(policyEntry({ readOnly: true, canvasProfile: true }, server)),
+  }
+  const snippet = policy.canvasProfile
+    ? (policy.readOnly ? snippets.readOnlyCanvas : snippets.canvas)
+    : (policy.readOnly ? snippets.readOnly : snippets.standard)
+  return { installed, configPath: target, policy, snippet, snippets }
 }
 
 /** 读接入状态 + 各客户端配置片段。rpcPort 由调用方（appIntegration）传入。 */
@@ -228,10 +345,6 @@ export function readMcpInfo(rpcPort: number | null): McpInfo {
   }
 }
 
-function tomlUnescape(value: string): string {
-  return value.replace(/\\"/g, '"').replace(/\\\\/g, '\\')
-}
-
 /** 取 [mcp_servers.oxlyc] 块的正文（到下一个 [表头] 或 EOF）；没这块回 null。 */
 function codexBlockBody(text: string): string | null {
   const lines = text.split('\n')
@@ -243,25 +356,24 @@ function codexBlockBody(text: string): string | null {
 }
 
 function codexConfiguredEntry(target: string): McpServerEntry | null {
-  const body = codexBlockBody(readText(target))
+  const text = readText(target)
+  const body = codexBlockBody(text)
   if (body === null) return null
-  const command = body.match(/^\s*command\s*=\s*"((?:[^"\\]|\\.)*)"\s*$/m)?.[1]
-  if (!command) return null
-  const argsRaw = body.match(/^\s*args\s*=\s*\[(.*)\]\s*$/m)?.[1] ?? ''
-  const args = [...argsRaw.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => tomlUnescape(m[1]))
-  const env: Record<string, string> = {}
-  // 只认我们写的行内表；用户手改成 [mcp_servers.oxlyc.env] 子表时 env 留空（不影响 command 可执行性判断）。
-  const envRaw = body.match(/^\s*env\s*=\s*\{(.*)\}\s*$/m)?.[1] ?? ''
-  for (const m of envRaw.matchAll(/([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"((?:[^"\\]|\\.)*)"/g)) env[m[1]] = tomlUnescape(m[2])
-  return { command: tomlUnescape(command), args, env }
+  // Our generated TOML strings and argument arrays are a JSON-compatible subset.
+  // Avoid extracting just the quoted pieces of an unrecognized command line.
+  const lines = body.split('\n').map(line => line.trim())
+  const commands = lines.filter(line => /^(?:command|"command"|'command')\s*=/.test(line))
+  const argumentsList = lines.filter(line => /^(?:args|"args"|'args')\s*=/.test(line))
+  if (commands.length !== 1 || argumentsList.length !== 1) return null
+  try {
+    const command: unknown = JSON.parse(commands[0].slice(commands[0].indexOf('=') + 1))
+    const args: unknown = JSON.parse(argumentsList[0].slice(argumentsList[0].indexOf('=') + 1))
+    if (typeof command !== 'string' || !Array.isArray(args) || args.some(arg => typeof arg !== 'string')) return null
+    return { command, args, env: codexEnv(text) }
+  } catch { return null }
 }
 
-/**
- * 读回该客户端**实际会启动的那条命令**——注意不是 mcpServerEntry()（那是「我们现在会写什么」）。
- * 两者可能天差地别：老版本 oxlyc 写过 `node <repo>/scripts/oxlyc-mcp.mjs`（该脚本已随 5a40acbc 删除）、
- * 从 dev 构建点接入会把 args 钉在一条随时会消失的 git worktree 上。「已接入」若只看配置里有没有这行字，
- * 这些全都显示绿灯而实际早断了——验证必须拿这条读回来的命令去真跑（见 mcpVerify）。
- */
+/** Untrusted client data. Never execute this object directly. */
 export function configuredMcpEntry(client?: string): McpServerEntry | null {
   const key = resolveClient(client)
   const spec = CLIENTS[key]
@@ -269,24 +381,41 @@ export function configuredMcpEntry(client?: string): McpServerEntry | null {
   if (spec.format === 'toml') return codexConfiguredEntry(target)
   const servers = readJsonConfig(target).mcpServers as Record<string, unknown> | undefined
   const entry = servers && typeof servers === 'object' ? servers[SERVER_NAME] : undefined
-  if (!entry || typeof entry !== 'object') return null
-  const record = entry as Record<string, unknown>
-  const command = typeof record.command === 'string' ? record.command : ''
-  if (!command) return null
-  const args = Array.isArray(record.args) ? record.args.filter((a): a is string => typeof a === 'string') : []
-  const env: Record<string, string> = {}
-  if (record.env && typeof record.env === 'object') {
-    for (const [k, v] of Object.entries(record.env as Record<string, unknown>)) if (typeof v === 'string') env[k] = v
+  if (!isRecord(entry) || typeof entry.command !== 'string' || !entry.command) return null
+  const { args = [], env = {} } = entry
+  if (!Array.isArray(args) || args.some(arg => typeof arg !== 'string') || !isRecord(env) ||
+      Object.values(env).some(value => typeof value !== 'string')) return null
+  return { command: entry.command, args, env: env as Record<string, string> }
+}
+
+/** Compare against fresh trusted defaults and only ever return those defaults. */
+export function mcpProbeEntry(client?: string): McpServerEntry | 'stale' | null {
+  const actual = configuredMcpEntry(client)
+  if (!actual) {
+    const spec = CLIENTS[resolveClient(client)]
+    const installed = spec.format === 'toml' ? codexInstalled(spec.configPath()) : jsonInstalled(spec.configPath())
+    return installed ? 'stale' : null
   }
-  return { command, args, env }
+  const expected = policyEntry(readPolicy(actual.env))
+  if (actual.command !== expected.command || actual.args.length !== expected.args.length ||
+      actual.args.some((arg, i) => arg !== expected.args[i])) return 'stale'
+  const env = actual.env ?? {}
+  const safe = expected.env ?? {}
+  if (Object.keys(env).length !== Object.keys(safe).length ||
+      Object.keys(safe).some(key => !Object.hasOwn(env, key) || env[key] !== safe[key])) return 'stale'
+  return expected
 }
 
 /** 一键写入指定客户端：备份 → 合并 oxlyc 条目（保留其它）→ 原子写回。默认 Claude Code。 */
-export function installMcp(client?: string): { ok: boolean; client: McpClientKey; configPath: string; backupPath: string | null } {
+export function installMcp(client?: string, policy?: McpPolicy): { ok: boolean; client: McpClientKey; configPath: string; backupPath: string | null } {
+  if (policy !== undefined && (!isRecord(policy) || Object.keys(policy).length !== 2 ||
+      !Object.hasOwn(policy, 'readOnly') || !Object.hasOwn(policy, 'canvasProfile') ||
+      typeof policy.readOnly !== 'boolean' || typeof policy.canvasProfile !== 'boolean'))
+    throw new Error('MCP 接入选项必须包含布尔值 readOnly 和 canvasProfile。原文件未修改。')
   const key = resolveClient(client)
   const spec = CLIENTS[key]
   const target = spec.configPath()
-  const backupPath = spec.format === 'toml' ? codexInstall(target) : jsonInstall(target)
+  const backupPath = spec.format === 'toml' ? codexInstall(target, policy) : jsonInstall(target, policy)
   return { ok: true, client: key, configPath: target, backupPath }
 }
 

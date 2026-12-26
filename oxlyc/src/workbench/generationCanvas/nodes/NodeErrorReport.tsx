@@ -1,8 +1,9 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
-import { IconAlertTriangle, IconChevronDown, IconChevronRight, IconCircleCheck, IconRefresh, IconReplace, IconSettings } from '@tabler/icons-react'
+import { IconAlertTriangle, IconChevronDown, IconChevronRight, IconCircleCheck, IconCopy, IconRefresh, IconReplace, IconSettings } from '@tabler/icons-react'
 import doubaoLogo from '../../../assets/vendor-logos/doubao.png'
 import { DesignModal, WorkbenchButton } from '../../../design'
+import { toast } from '../../../ui/toast'
 import { isKnownVendor } from '../../../config/knownVendors'
 import { setPendingCustomCallIntent } from '../../../ui/onboarding/customCallIntent'
 import { isComfyuiVendorKey } from '../runner/comfyuiTaskControl'
@@ -16,6 +17,7 @@ import { narrateErrorActionLabel, type GenerationErrorAction } from '../../obser
 import './audioStripReports.css'
 
 const ACTION_ICON: Record<GenerationErrorAction, typeof IconRefresh> = {
+  'copy-receipt': IconCopy,
   retry: IconRefresh,
   'switch-model': IconReplace,
   'open-model-access': IconSettings,
@@ -49,13 +51,14 @@ export function NodeErrorReport({
   const { t } = useTranslation()
   const report = classifyGenerationError(message, elevenAudioMode(meta, elevenLabsPurpose(meta) || ''))
   const [showRaw, setShowRaw] = React.useState(false)
-  const [copied, setCopied] = React.useState(false)
+  const [copied, setCopied] = React.useState<'task' | 'details'>()
   const rootRef = React.useRef<HTMLDivElement>(null)
   const bodyRef = React.useRef<HTMLDivElement>(null)
   const address = React.useMemo(() => nodeSelectedModelAddress(meta), [meta])
   const doubao = canReconnectDoubao(report.raw, address)
   const [connection, setConnection] = React.useState<{ state: 'pending' | 'ready' | 'failed'; error?: string }>()
   React.useEffect(() => { setConnection(undefined) }, [message, address.modelKey, address.vendorKey])
+  React.useEffect(() => { setCopied(undefined); setShowRaw(false) }, [message])
   const connecting = doubao && connection?.state === 'pending'
   const connected = doubao && connection?.state === 'ready'
   const state = doubao && !connected && (doubaoRuntimeWaitState(connection?.error || '') ?? doubaoRuntimeWaitState(report.raw))
@@ -140,7 +143,27 @@ export function NodeErrorReport({
     window.dispatchEvent(new CustomEvent('oxlyc-open-model-catalog'))
   }, [])
 
+  const handleCopy = React.useCallback(
+    async (event: React.MouseEvent, taskId?: string) => {
+      event.stopPropagation()
+      try {
+        await navigator.clipboard.writeText(taskId || diagnostic)
+        setCopied(taskId ? 'task' : 'details')
+      } catch {
+        setShowRaw(true)
+        toast(t('generationCommon.error.copyFailed'), 'warning')
+      }
+    },
+    [diagnostic, t],
+  )
+  React.useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(undefined), 1200)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+
   const actionHandlers: Record<GenerationErrorAction, ((event: React.MouseEvent) => void) | undefined> = {
+    'copy-receipt': event => void handleCopy(event, report.taskId),
     retry: onRetry ? handleRetry : undefined,
     'switch-model': handleSwitchModel,
     'open-model-access': handleOpenModelAccess,
@@ -148,22 +171,13 @@ export function NodeErrorReport({
   const primaryAction = doubao && onRetry ? 'retry' : actionHandlers[report.primary] ? report.primary : 'open-model-access'
   const secondaryAction = doubao && onRetry ? 'switch-model' : report.secondary !== primaryAction && actionHandlers[report.secondary] ? report.secondary : null
 
-  const handleCopy = React.useCallback(
-    async (event: React.MouseEvent) => {
-      event.stopPropagation()
-      try {
-        await navigator.clipboard.writeText(diagnostic)
-        setCopied(true)
-        window.setTimeout(() => setCopied(false), 1200)
-      } catch {
-        /* read-only env */
-      }
-    },
-    [diagnostic],
-  )
+  const primaryLabel = primaryAction === 'copy-receipt' && copied === (report.taskId ? 'task' : 'details')
+    ? t('generationCommon.error.copied') : narrateErrorActionLabel(primaryAction, 'primary', report.taskId)
+  const detailsLabel = t(copied === 'details' ? 'generationCommon.error.copied' : 'generationCommon.error.copyDetails')
 
-  // Audio strips have a fixed 72px height. Keep the full diagnostic readable even at low canvas zoom.
-  const details = !showRaw ? null : audioStrip ? (
+  // The compact card and the 72px audio strip leave too little room for inline details.
+  const modalDetails = audioStrip || Boolean(report.compactHint)
+  const details = !showRaw ? null : modalDetails ? (
     <DesignModal opened centered size="lg" zIndex={10000} onClose={() => setShowRaw(false)}
       title={t('generationCommon.error.technicalDetails')}
       onKeyDown={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}
@@ -175,7 +189,7 @@ export function NodeErrorReport({
         <pre className="min-w-0 overflow-auto whitespace-pre-wrap break-all rounded-oxlyc-sm bg-oxlyc-ink-05 p-3 font-oxlyc-mono text-caption"
           style={{ maxHeight: '45vh' }} tabIndex={0}>{diagnostic}</pre>
         <WorkbenchButton className="justify-self-end" onClick={handleCopy}>
-          {copied ? t('generationCommon.error.copied') : t('generationCommon.error.copyDetails')}
+          {detailsLabel}
         </WorkbenchButton>
       </div>
     </DesignModal>
@@ -194,6 +208,7 @@ export function NodeErrorReport({
       role={connected ? 'status' : 'alert'}
       aria-label={connected ? reason : t('generationCommon.error.failedAria', { reason })}
       data-doubao-connection={doubao ? (connection?.state ?? 'offline') : undefined}
+      data-credit-refund={report.kind === 'credit-refund' || undefined}
       className="generation-node-error absolute inset-0 z-[5] flex flex-col rounded-oxlyc p-4"
       // 不拦 pointerdown：错误卡 inset-0 盖住整个节点正文，若 stopPropagation 会让节点**拖不动也选不中**
       // （用户真机反馈）。放行 → 节点可拖可选、参数框正常弹；复制错误详情走卡里的「复制详情」按钮（不靠划选）。
@@ -210,7 +225,7 @@ export function NodeErrorReport({
           <span className="select-text cursor-text text-body font-semibold leading-snug text-oxlyc-ink">{reason}</span>
         </div>
         {hint || customCallTarget ? (
-          <p className="select-text cursor-text text-caption leading-relaxed text-oxlyc-ink-60">
+          <p className="generation-node-error__hint select-text cursor-text text-caption leading-relaxed text-oxlyc-ink-60">
             {hint}
             {customCallTarget ? (
               <button
@@ -234,6 +249,15 @@ export function NodeErrorReport({
             {report.providerMessage}
           </p>
         ) : null}
+        {report.compactHint && (
+          <p className="generation-node-error__compact-hint select-text cursor-text text-caption text-oxlyc-ink-60">{report.compactHint}</p>
+        )}
+        {report.taskId && (
+          <p className="generation-node-error__task-id mt-2 select-text cursor-text break-all font-oxlyc-mono text-caption text-oxlyc-ink-60"
+            onPointerDown={event => event.stopPropagation()}>
+            {t('generationCommon.error.taskId', { id: report.taskId })}
+          </p>
+        )}
         {doubao && details}
       </div>
 
@@ -265,11 +289,11 @@ export function NodeErrorReport({
               size="sm"
               disabled={connecting || (verifyOnly && primaryAction === 'retry')}
               onClick={actionHandlers[primaryAction]}
-              aria-label={narrateErrorActionLabel(primaryAction, 'primary')}
+              aria-label={primaryLabel}
               className="bg-oxlyc-ink text-oxlyc-paper border-0 hover:bg-oxlyc-ink-80"
             >
               <PrimaryIcon size={13} stroke={1.6} />
-              {narrateErrorActionLabel(primaryAction, 'primary')}
+              {primaryLabel}
             </WorkbenchButton>
           )
         })()}
@@ -282,9 +306,11 @@ export function NodeErrorReport({
             {narrateErrorActionLabel(secondaryAction, 'secondary')}
           </button>
         ) : null}
-        <button type="button" onClick={handleCopy} className="generation-node-error__copy text-caption text-oxlyc-ink-40 hover:text-oxlyc-ink">
-          {copied ? t('generationCommon.error.copied') : t('generationCommon.error.copyDetails')}
-        </button>
+        {(primaryAction !== 'copy-receipt' || report.taskId) && (
+          <button type="button" onClick={handleCopy} className="generation-node-error__copy text-caption text-oxlyc-ink-40 hover:text-oxlyc-ink">
+            {detailsLabel}
+          </button>
+        )}
         {!audioStrip && <div className="min-w-0 flex-1" />}
         <button
           type="button"
@@ -293,7 +319,7 @@ export function NodeErrorReport({
             setShowRaw((value) => !value)
           }}
           aria-expanded={showRaw}
-          aria-haspopup={audioStrip ? 'dialog' : undefined}
+          aria-haspopup={modalDetails ? 'dialog' : undefined}
           className="inline-flex items-center gap-0.5 text-micro text-oxlyc-ink-40 hover:text-oxlyc-ink-60"
         >
           {t('generationCommon.error.technicalDetails')}

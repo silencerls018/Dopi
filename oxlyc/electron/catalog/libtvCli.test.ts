@@ -124,6 +124,27 @@ describe("LibTV schema parameter mapping", () => {
     });
   });
 
+  it("honors the image mode and omits controls locked by LibTV auto sizing", () => {
+    const schema = {
+      properties: {
+        ratio: { enum: [{ value: "auto" }, "1:2", "9:21"] },
+        resolution: { lockedWhen: { ratio: "auto" }, enum: ["2K"] },
+        frame_size: { activeWhen: { output_format: "gif" }, enum: ["512x512"] },
+        quality: { enum: ["low"] },
+      },
+      config: { settings: { image2image: ["ratio", "resolution", "quality", "frame_size"] } },
+    };
+    const settings = { ratio: "auto", resolution: "2K", quality: "low", frame_size: "512x512" };
+    expect(mapLibtvParamsToSchema(settings, schema, "image", "image2image"))
+      .toEqual({ settings: { ratio: "auto", quality: "low" } });
+    for (const ratio of ["1:2", "9:21"]) {
+      expect(mapLibtvParamsToSchema({ ...settings, ratio }, schema, "image", "image2image"))
+        .toEqual({ settings: { ratio, resolution: "2K", quality: "low" } });
+    }
+    expect(() => mapLibtvParamsToSchema({ ratio: "6:11" }, schema, "image")).toThrow(/6:11/);
+    expect(() => mapLibtvParamsToSchema({ ratio: "auto" }, { properties: { ratio: ["1:1"] } }, "image")).toThrow(/auto/);
+  });
+
   it("uses the text-to-video settings group and originalField", () => {
     expect(mapLibtvParamsToSchema(
       { duration: 5, ratio: "16:9", unknown: true },

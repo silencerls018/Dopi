@@ -31,20 +31,29 @@ describe('companion games', () => {
   const open: RompStage = { feet: center, head: true, side: 1, chase: { x: 475, y: center.y } }
   const narrow = { ...open, head: false, chase: undefined }
   it('saves the first climb until there is space for it', () => {
-    const choose = rompStories()
-    const quiet = Array.from({ length: 4 }, () => choose(narrow))
-    expect(quiet.sort()).toEqual(['kiss', 'mess', 'nap', 'wrestle'])
+    const choose = rompStories('cat')
+    const quiet = Array.from({ length: 7 }, () => choose(narrow))
+    expect(quiet.sort()).toEqual(['copycat', 'kiss', 'mess', 'nap', 'peekaboo', 'pollen', 'wrestle'])
     expect(choose(open)).toBe('hat')
     expect(choose(open)).toBe('tag')
   })
 
   it('shows a complete repertoire per friend without consecutive repeats', () => {
-    for (const choose of [rompStories(), rompStories()]) {
-      const games = Array.from({ length: 24 }, () => choose(open))
+    for (const choose of [rompStories('cat'), rompStories('dog')]) {
+      const games = Array.from({ length: 36 }, () => choose(open))
       expect(games[0]).toBe('hat')
-      for (let i = 0; i < games.length; i += 6) expect(new Set(games.slice(i, i + 6)).size).toBe(6)
+      for (let i = 0; i < games.length; i += 9) expect(new Set(games.slice(i, i + 9)).size).toBe(9)
       expect(games.some((game, i) => game === games[i - 1])).toBe(false)
     }
+  })
+
+  it.each(['cat', 'dog'] as const)('reserves climbs and chases for a drag, even after repeated %s encounters', animal => {
+    const choose = rompStories(animal)
+    const games = Array.from({ length: 9 }, () => choose(open, true))
+    const greetings = animal === 'cat' ? ['copycat', 'peekaboo', 'pollen'] : ['audition', 'snapshot', 'twins']
+    for (let i = 0; i < games.length; i += 3) expect(games.slice(i, i + 3).sort()).toEqual(greetings)
+    expect(games.some((game, i) => game === games[i - 1])).toBe(false)
+    expect(choose(open)).toBe('hat')
   })
 
   it('puts the animal down before handing control back, including a cancelled jump', () => {

@@ -1,7 +1,8 @@
 import type { WorkbenchAiMessage as Message } from '../../ai/workbenchAiTypes'
+import { isDialogueNotice } from '../../../../electron/shared/canvasDialogue'
 import { CANVAS_CHAT_ATTACHMENT_TOOL, isCanvasPromptDocument } from '../../../../electron/shared/canvasAttachments'
 import { canvasPromptRevision, revisionSubject } from '../../../../electron/shared/canvasPromptRevision'
-import { referencesProject, turnPurpose } from '../../../../electron/shared/canvasTurnPurpose'
+import { adjustsWriting, referencesProject, turnPurpose } from '../../../../electron/shared/canvasTurnPurpose'
 import { continuesCanvasDocument } from './canvasDocumentContext'
 import { canvasScriptRequest } from '../../../../electron/shared/canvasScriptReference'
 import { priorDraftInstruction } from './independentDraft'
@@ -12,7 +13,6 @@ const revisionWords = /(?:提示词|原词|原稿|prompt).{0,20}(?:改|润色|�
 const followup = /(?:这条|这段|这份|刚才|刚刚|上面|前面|上条|上一条|上一个|我贴|我发|原稿|原文|继续改|接着改|重新改|按要求|按我说的|直接改|改一下|改吧|照做|其他(?:内容)?(?:都)?保持不变)/u
 const sourceLabel = /(?:原稿|原文|原词|原提示词|(?:下面|以下|我发的|我贴的|附上)的?提示词|original prompt)\s*[:：\n]\s*\S/iu
 const englishPassage = /\b[a-zA-Z]+(?:[ ,.!’'—-]+[a-zA-Z]+){9,}\b/u
-
 export function asksForIndependentTask(text: string) {
   return text.trim().slice(0, 360).split(/[，,。！!；;\n]/u).some(part => {
     const clause = part.trim()
@@ -42,7 +42,9 @@ function previousPair(history: readonly Message[], end: number, canvasId: string
   const user = history[end - 2], reply = history[end - 1]
   if (user?.role !== 'user' || user.canvasRequest?.canvasId !== canvasId || user.attachmentAction ||
       user.blockingShotTarget || reply?.role !== 'assistant' || reply.status && reply.status !== 'done' || reply.truncated) return
-  const activities = reply.canvasActivity ?? []
+  const activities = reply.canvasActivity?.filter(a => !isDialogueNotice(a) &&
+    !(user.canvasRequest?.independent && !documentFollowup && a.toolName === CANVAS_CHAT_ATTACHMENT_TOOL &&
+      a.status === 'done' && !a.question && !a.references?.length)) ?? []
   const question = activities.find(a => a.toolName === 'canvas.feedback' && a.status === 'done' &&
     a.question?.promptTarget && a.question.directionCanvasId === canvasId &&
     (!a.question.originCanvasId || a.question.originCanvasId === canvasId) &&
@@ -127,6 +129,17 @@ export function independentTask(input: Input): Task | undefined {
     }
   }
   const previous = fresh ? undefined : previousPair(history, history.length, canvasId)
+  // A follow-up is often an answer, a constraint or a new detail with no verb.
+  // Keep an established text conversation in chat unless the user asks for
+  // an operation or supplies a new source. A failed draft grants no tools.
+  const prior = history.at(-2), response = history.at(-1)
+  const interrupted = response?.role === 'assistant' && (response.truncated || response.status === 'cancelled' || response.status === 'error')
+  if (!fresh && !needsSource && !purpose.creates && !purpose.renders && !canvasDestination.test(text) &&
+      prior?.role === 'user' && prior.canvasRequest?.canvasId === canvasId && prior.canvasRequest.independent &&
+      !prior.attachmentAction && !prior.canvasChoice && !prior.blockingShotTarget && !prior.canvasRequest.operationCanvasId &&
+      (previous && !previous.question || interrupted && !prior.nativeSkill && !prior.attachments?.length) &&
+      text.trim().length <= 300 && !/[\r\n]|脚本|文件|文档|附件|上传|下载|导入|导出|图像|图片|画面|视频|镜头|剧本|素材|资产|动画|音乐|音频|场次|角色卡|连线|任务|进度|工具|模型|技能|开工|运行|执行|保存|排版|清空|删|生成|出图|生图|画一|渲染|发布|写入|填进|加到|放到|建一|创建|新建|查询|状态|完成了|好了吗|检查|工作区|[编代]码|\b(?:skill|file|image|video|script|generate|render|delete|save|create|edit|execute|run|tool|project|workspace)\b/iu.test(text))
+    return { instruction: text }
   if (previous?.question && (looksLikeOriginal(text) || text.length < 500 &&
       (explicit || !canvasDestination.test(text) && (followup.test(text) || /^继续[。！! ]*$/u.test(text))))) {
     const pending = pendingEdit(input)
@@ -137,7 +150,8 @@ export function independentTask(input: Input): Task | undefined {
     if (!last.canvasRequest?.pinnedNodeId && looksLikeOriginal(last.content) && revisionWords.test(text) && !text.includes(last.content))
       return { instruction: last.content + '\n\n' + text }
     if (last.canvasRequest?.independent && !purpose.creates && !purpose.renders && !needsSource &&
-        /^(?:请|帮我|那|就|再)*(?:继续|接着|续写|重写|再来|来一|写一|写成|换成|改成|换一|给我.{0,8}版本|照这个|按刚才|用刚才|把它|把上面|读完)/u.test(text))
+        (adjustsWriting(text) ||
+          /^(?:请|帮我|那|就|再)*(?:继续|接着|续写|重写|再来|来一|写一|写成|换成|改成|换一|给我.{0,8}版本|照这个|按刚才|用刚才|把它|把上面|读完)/u.test(text)))
       return { instruction: text }
     if ((last.canvasRequest?.independent || asksForIndependentTask(last.content)) && !purpose.renders && !purpose.creates && !needsSource &&
         (revisionWords.test(text) || followup.test(text) || looksLikeOriginal(text))) return { instruction: text }

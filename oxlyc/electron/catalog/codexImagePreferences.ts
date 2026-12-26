@@ -1,10 +1,12 @@
 import { sourceText } from '../i18n/uiText'
+import { IMAGE_PORTRAIT_RATIOS } from '../shared/imagePortraitRatios'
+
 type PromptControl = { key: string; label: string; type: 'select'; defaultValue: string; description: string; options: Array<{ value: string; label: string }> }
 
 export const CODEX_IMAGE_PROMPT_NOTICE = '所选规格会自动写入生图提示词；属于期望要求，实际比例和像素尺寸以生成结果为准。'
 export const CODEX_IMAGE_PROMPT_CONTROLS: PromptControl[] = [
   { key: 'codex_prompt_aspect_ratio', label: sourceText('preferredAspectRatio'), type: 'select', defaultValue: '', description: CODEX_IMAGE_PROMPT_NOTICE,
-    options: [{ value: '', label: sourceText('nativeDefault') }, ...['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9'].map(value => ({ value, label: value }))] },
+    options: [{ value: '', label: sourceText('nativeDefault') }, ...['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9', ...IMAGE_PORTRAIT_RATIOS].map(value => ({ value, label: value }))] },
   { key: 'codex_prompt_resolution', label: sourceText('preferredResolution'), type: 'select', defaultValue: '', description: CODEX_IMAGE_PROMPT_NOTICE,
     options: [{ value: '', label: sourceText('nativeDefault') }, ...['1K', '2K', '4K'].map(value => ({ value, label: value }))] },
 ]

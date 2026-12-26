@@ -8,7 +8,7 @@ import { doubaoMediaAccount, getNativeMediaStatus, registerNativeMediaIpc, setNa
 import { nativeParameterValues } from './parameters'
 import { doubaoMediaPreview } from './doubaoModels'
 
-const desktop = vi.hoisted(() => ({ resolveDoubaoLocation: vi.fn(), probeDoubaoMedia: vi.fn() }))
+const desktop = vi.hoisted(() => ({ discoverDoubaoLocation: vi.fn(), probeDoubaoMedia: vi.fn() }))
 vi.mock('../doubaoAgent/runtime', () => desktop)
 vi.mock('electron', () => ({
   app: { getPath: () => process.env.OXLYC_SETTINGS_DIR },
@@ -23,7 +23,7 @@ const session = { account: 'a'.repeat(64), version: '2.39.20', options: { image:
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'doubao-media-settings-'))
   vi.stubEnv('OXLYC_SETTINGS_DIR', root)
-  desktop.resolveDoubaoLocation.mockReset().mockReturnValue({ executablePath: 'fixture.exe', dataDir: root })
+  desktop.discoverDoubaoLocation.mockReset().mockResolvedValue({ executablePath: 'fixture.exe', dataDir: root })
   desktop.probeDoubaoMedia.mockReset().mockResolvedValue(session)
 })
 afterEach(() => {
@@ -57,12 +57,13 @@ it('queues one fresh menu after an older background probe when the account chang
   desktop.probeDoubaoMedia.mockResolvedValue(switched)
   const refresh = getNativeMediaStatus('doubao', true)
   const other = getNativeMediaStatus('doubao', true)
-  expect(desktop.probeDoubaoMedia).toHaveBeenCalledOnce()
+  await vi.waitFor(() => expect(desktop.probeDoubaoMedia).toHaveBeenCalledOnce())
   finish(session)
   expect(doubaoMediaAccount(await background)).toBe(session.account)
   expect(doubaoMediaAccount(await refresh)).toBe(switched.account)
   expect(await other).toBe(await refresh)
   expect(desktop.probeDoubaoMedia).toHaveBeenCalledTimes(2)
+  expect(desktop.discoverDoubaoLocation.mock.calls).toEqual([[false], [true]])
   expect((await refresh).capabilities[1].available).toBe(false)
   expect(readCatalog().models.filter(model => model.kind === 'video' && model.enabled)).toHaveLength(0)
 })
@@ -111,7 +112,7 @@ it('checks the live login, hides disconnected models, preserves preferences, and
   expect(readCatalog().models.find(m => m.kind === 'image')?.enabled).toBe(true)
   desktop.probeDoubaoMedia.mockResolvedValue({ ...session, account: '' })
   await expect(setNativeMediaEnabled('doubao', 'video', true)).rejects.toThrow('请登录')
-  desktop.resolveDoubaoLocation.mockReturnValue(null)
+  desktop.discoverDoubaoLocation.mockResolvedValue(null)
   await expect(setNativeMediaEnabled('doubao', 'video', true)).rejects.toThrow('安装')
   const disabled = await setNativeMediaEnabled('doubao', 'image', false)
   expect(disabled.capabilities.every(cap => !cap.enabled)).toBe(true)

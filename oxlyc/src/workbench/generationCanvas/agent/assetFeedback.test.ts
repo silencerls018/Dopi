@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
-import { assetFeedbackMode } from '../../../../electron/shared/canvasAssetFeedback'
+import { assetFeedbackGuidance, assetFeedbackMode, feedbackTurnInstruction, isCardImageGeneration } from '../../../../electron/shared/canvasAssetFeedback'
+import { canvasPromptRevision } from '../../../../electron/shared/canvasPromptRevision'
 import { importDramaMasterTable } from '../../dramaAssets/model'
 import type { LibraryDocument } from '../../dramaAssets/librarySession'
 import { canvasAssetFeedback } from './assetFeedback'
@@ -22,7 +23,16 @@ it('keeps saving a breakdown separate from writing a selected card prompt', () =
 })
 
 it('distinguishes a subjective reaction, source analysis and an explicit render', () => {
-  expect(assetFeedbackMode('妮刻娅太丑了，而且我要得是真人电影', true)).toBe('directions')
+  const impression = '妮刻娅太丑了，而且我要得是真人电影'
+  expect(canvasAssetFeedback(impression, [node], [], 'canvas')).toMatchObject({
+    mode: 'readOnly', target: { id: node.id }, requests: [impression],
+  })
+  const rewrite = '只改提示词，先别出图'
+  expect(canvasAssetFeedback(rewrite, [node], [], 'canvas', undefined, [
+    { role: 'user', id: 'first', content: impression },
+  ])?.requests).toEqual([impression, rewrite])
+  expect(assetFeedbackGuidance).not.toContain('oxlyc_ask_user')
+  expect(feedbackTurnInstruction('directions')).not.toContain('oxlyc_ask_user')
   expect(assetFeedbackMode('我这个提示词是什么风格、什么时代？', true)).toBe('inspect')
   expect(assetFeedbackMode('只改提示词，先别出图', true)).toBe('prompt')
   expect(assetFeedbackMode('太丑了，直接重新生成一张', true)).toBeUndefined()
@@ -33,6 +43,51 @@ it('distinguishes a subjective reaction, source analysis and an explicit render'
   const question = { id: 'q', prompt: '哪种气质？', options: [], directionCanvasId: 'canvas', directionNodeId: 'v3' }
   expect(canvasAssetFeedback('眼神更灵动', [node, other], ['v2'], 'canvas', question)?.target?.id).toBe('v3')
   expect(canvasAssetFeedback('眼神更灵动', [node, other], ['v2'], 'other', question)).toBeUndefined()
+})
+
+it.each(['这个按钮太丑了', '这个聊天框不好看', '我对你的回答不满意', '这句对白不自然',
+  '我不想让你给我审美方向', '台词是“这张图太丑了”，先聊聊', '我只想让你给几个选择'])(
+  'leaves ordinary feedback to the model with an image on the canvas: %s', text => {
+    expect(assetFeedbackMode(text, true)).toBeUndefined()
+    for (const selected of [[], [node.id]]) {
+      expect(canvasAssetFeedback(text, [node], selected, 'canvas')).toBeUndefined()
+    }
+  })
+
+it('keeps actual image opinions read-only, respects an explicit image and preserves legacy answers', () => {
+  const other = { ...node, id: 'v2', title: '妮刻娅-2' }
+  expect(canvasAssetFeedback('这张图太假了', [node, other], [other.id], 'canvas', undefined, [], undefined, node.id))
+    .toMatchObject({ mode: 'readOnly', target: { id: node.id } })
+  expect(canvasAssetFeedback('妮刻娅太丑了，重新生成一张', [node], [], 'canvas')).toBeUndefined()
+  const question = { id: 'legacy', prompt: '选哪一种？', directionCanvasId: 'canvas', directionNodeId: node.id,
+    options: [{ id: 'old', label: '保留原服装', value: '保留原服装和光线。' }] }
+  const reply = '关于“选哪一种？”：保留原服装和光线。'
+  expect(canvasAssetFeedback(reply, [node, other], [other.id], 'canvas', question))
+    .toMatchObject({ mode: 'prompt', target: { id: node.id }, requests: [reply] })
+})
+
+it.each(['“优化提示词”这个按钮是干嘛的？', '每次我说“改提示词”你都弹按钮', '上次你修改提示词的时候出错了',
+  '我说的是“修改资产库角色提示词”这句话', '每次我说改节点提示词你都弹窗', '优化提示词这个功能是干嘛的？',
+  '该怎么修改节点提示词？', '只是举个例子：「更新这个节点的提示词」',
+  '我明明没让你修改这个节点的提示词', '我刚才没有让你修改资产卡的提示词'])(
+  'keeps mentions of editing commands out of the edit flow: %s', text => {
+    expect(canvasPromptRevision(text)).toBeUndefined()
+    expect(canvasAssetFeedback(text, [{ ...node, prompt: '已保存的原词' }], [node.id], 'canvas')).toBeUndefined()
+  })
+
+it('cannot authorize generation from an example in a card conversation', () => {
+  const text = '资产库的邀请函用了这张图做底图，台词是“用豆包给我重新生成一张”'
+  expect(isCardImageGeneration(text)).toBe(false)
+  expect(assetFeedbackMode(text, true)).not.toBe('cardGenerate')
+})
+
+it('keeps affirmative instructions around quoted titles and replacement material', () => {
+  expect(canvasPromptRevision('修改「妮刻娅-3」这个节点的提示词，把“远景”改为“特写”'))
+    .toEqual({ source: 'canvas', write: true })
+  expect(canvasPromptRevision('上次你修改提示词的时候出错了，这次请修改选中节点提示词并写回。'))
+    .toEqual({ source: 'canvas', write: true })
+  const text = '请把「妮刻娅-3」的原提示词改写一下，把“海边”换成“松林”，先贴给我'
+  expect(canvasAssetFeedback(text, [node], [], 'canvas')).toMatchObject({ mode: 'prompt', requests: [text] })
 })
 
 it('keeps project asset workflows available with a visual node selected', () => {

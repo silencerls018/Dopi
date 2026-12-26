@@ -1,0 +1,282 @@
+.drama-dossier {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  container: dossier / size;
+  flex: 1;
+  min-width: 0;
+  min-height: min(190px, 42vh);
+  background: var(--oxlyc-bg);
+  color: var(--oxlyc-ink);
+}
+.dd-empty {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  min-height: 120px;
+}
+.dd-side, .drama-dossier-detail {
+  grid-row: 1 / -1;
+  min-height: 0;
+  min-width: 0;
+  overscroll-behavior: contain;
+}
+.dd-side {
+  display: flex;
+  flex-direction: column;
+  width: clamp(238px, 20cqi, 300px);
+  gap: 12px;
+  padding: 16px 14px 10px;
+  background: var(--oxlyc-paper);
+  border-inline-end: 1px solid var(--oxlyc-line);
+  overflow-y: auto;
+}
+.dd-types {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.drama-dossier .dd-types button {
+  min-height: 36px;
+  padding-inline: 2px;
+  color: var(--oxlyc-ink-70);
+  background: transparent;
+  border-color: transparent;
+}
+.dd-types button small { color: inherit; font-weight: 400; }
+.dd-side .dd-search { flex: none; min-width: 0; }
+.drama-dossier .dd-side .dd-search input[type='search'] {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  outline: none;
+}
+.drama-dossier .dd-side select {
+  min-width: 0;
+  min-height: 34px;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.dd-compact { display: none; }
+.dd-rail {
+  flex: 1;
+  min-height: 80px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-block: 1px solid var(--oxlyc-line);
+  padding: 8px 0;
+}
+.drama-dossier button.dd-row {
+  width: 100%;
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  padding: 9px;
+  border-color: transparent;
+  background: transparent;
+  text-align: start;
+  border-radius: var(--oxlyc-radius);
+}
+.dd-rail .dd-row + .dd-row { margin-top: 4px; }
+.dd-rail button.dd-row:focus-visible { outline-offset: -2px; }
+.dd-thumb {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 50px;
+  border-radius: 5px;
+  background: var(--oxlyc-ink-05);
+  color: var(--oxlyc-ink-60);
+  overflow: hidden;
+}
+.dd-thumb img { min-width: 0; min-height: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 20%; }
+.dd-row > span:nth-child(2) { min-width: 0; }
+.dd-row strong, .dd-row small {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.dd-row strong { font-weight: 600; }
+.dd-row strong + small { margin-top: 3px; font-weight: 400; }
+.dd-row .dd-count {
+  margin-inline-start: auto;
+  flex: none;
+  background: var(--oxlyc-bg);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.dd-total { color: var(--oxlyc-ink-60); padding-inline: 4px; font-size: .92em; }
+.dd-no-match { flex: 1; display: grid; justify-items: center; align-content: center; gap: 8px; }
+.drama-dossier .dd-create {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 35px;
+  color: var(--oxlyc-accent);
+  border-color: var(--drama-keyline);
+  background: var(--oxlyc-accent-soft);
+}
+.drama-dossier .dd-create:enabled:hover { border-color: var(--oxlyc-accent); }
+
+.drama-dossier-detail {
+  --dd-pad: 28px;
+  container: dossier-detail / inline-size;
+  padding-inline: var(--dd-pad);
+  padding-bottom: 20px;
+  overflow-y: auto;
+}
+.drama-dossier-content { width: 100%; min-width: 0; }
+.dd-header {
+  margin-inline: calc(-1 * var(--dd-pad));
+  padding: 14px var(--dd-pad);
+  border-bottom: 1px solid var(--oxlyc-line);
+  background:
+    radial-gradient(ellipse 55% 170% at 100% 0%, var(--oxlyc-accent-soft), transparent),
+    var(--drama-frost);
+  overflow-wrap: anywhere;
+}
+.dd-header > div, .dd-choices, .dd-variants, .dd-link-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.dd-header > div { gap: 6px 12px; color: var(--oxlyc-ink-60); }
+.dd-header h2 {
+  margin: 0;
+  color: var(--oxlyc-ink);
+  font-size: clamp(20px, 3cqi, 28px);
+  line-height: 1.3;
+  font-weight: 700;
+}
+.dd-faction {
+  padding: 3px 8px;
+  color: var(--oxlyc-accent);
+  background: var(--oxlyc-accent-soft);
+  border-radius: 5px;
+  font-size: .94em;
+}
+.dd-header p { margin: 6px 0 0; line-height: 1.55; white-space: pre-line; }
+.dd-features { color: var(--oxlyc-ink-70); }
+.dd-features span { margin-inline-end: 10px; color: var(--oxlyc-media-warning); }
+.drama-dossier .dd-header button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--oxlyc-ink-70);
+  min-height: 32px;
+}
+.dd-header .dd-manage { margin-inline-start: auto; }
+.drama-dossier button.dd-back { padding: 6px; }
+.dd-variants { padding-block: 14px; gap: 10px 19px; }
+.dd-ages { width: 100%; }
+.dd-choices { max-width: 100%; min-width: 0; gap: 7px; }
+.dd-choice-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-end: 5px;
+  min-width: 4.25em;
+  color: var(--oxlyc-ink-60);
+}
+.drama-dossier .dd-choices button {
+  display: inline-flex;
+  gap: 8px;
+  min-height: 35px;
+  padding: 4px 9px;
+  align-items: center;
+  max-width: 100%;
+  color: var(--oxlyc-ink-70);
+}
+.dd-choice span:last-child {
+  max-width: 20em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drama-dossier .dd-choice:has(.dd-thumb) { padding-inline-start: 5px; }
+.dd-choice .dd-thumb { width: 21px; height: 25px; border-radius: 3px; }
+.dd-ages .dd-choice .dd-thumb { width: 27px; height: 34px; }
+.drama-dossier .dd-choices .dd-add { border-style: dashed; padding-inline: 8px; }
+.drama-dossier :is(.dd-choices, .dd-types, .dd-rail, .dd-continuity) button[aria-pressed='true'] {
+  background: var(--oxlyc-accent-soft);
+  border-color: color-mix(in srgb, var(--oxlyc-accent) 47%, var(--oxlyc-line));
+  color: var(--oxlyc-accent);
+  font-weight: 600;
+}
+.drama-dossier :is(.dd-choices, .dd-types, .dd-rail, .dd-links, .dd-header) button:enabled:hover {
+  border-color: var(--drama-keyline);
+  background: var(--oxlyc-accent-soft);
+}
+.dd-links {
+  border-top: 1px solid var(--oxlyc-line);
+  margin-top: 16px;
+  padding-top: 12px;
+  display: grid;
+  gap: 10px;
+}
+.dd-link-line { min-width: 0; }
+.dd-link-line strong { min-width: 6em; }
+.dd-link-line > select { max-width: min(100%, 20em); text-overflow: ellipsis; }
+.dd-link-line > button, .dd-link-line > span {
+  text-align: start;
+  max-width: min(100%, 26em);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dd-link-line > :is(button, span) span { color: var(--oxlyc-accent); margin-inline-start: 8px; }
+.dd-continuity { min-width: 0; }
+.dd-continuity summary { cursor: pointer; color: var(--oxlyc-ink-70); }
+.dd-continuity > div {
+  display: grid;
+  grid-template-columns: minmax(72px, 25%) minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 8px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.dd-continuity > div > span:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+.drama-dossier .dd-continuity button {
+  max-width: 100%;
+  text-align: start;
+  padding: 2px 7px;
+  font-size: .94em;
+  overflow-wrap: anywhere;
+}
+@container dossier (width <= 1270px) {
+  .drama-dossier-detail { --dd-pad: 20px; }
+}
+@container dossier (width <= 930px) or (height <= 350px) {
+  .dd-side {
+    grid-column: 1/-1;
+    grid-row: 1;
+    display: flex;
+    flex-direction: row;
+    width: 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 8px 14px;
+    gap: 6px;
+    border: 0;
+    border-bottom: 1px solid var(--oxlyc-line);
+    max-height: 46cqh;
+  }
+  .dd-types { flex: 1 1 210px; }
+  .dd-side .dd-search, .dd-side select { flex: 1 1 126px; width: 0; }
+  .dd-compact { display: block; }
+  .dd-rail, .dd-total { display: none; }
+  .dd-no-match { display: flex; align-items: center; flex: 1 1 195px; }
+  .drama-dossier-detail { grid-column: 1 / -1; grid-row: 2; --dd-pad: 16px; }
+}

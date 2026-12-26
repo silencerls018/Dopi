@@ -54,7 +54,7 @@ function clearLoginLabel() {
   clearTimeout(loginLabel?.timer);
   loginLabel = undefined;
 }
-function resetAccountInventory() {
+export function resetAccountInventory() {
   accountRevision++;
   inventory = undefined;
   clearLoginLabel();

@@ -8,12 +8,12 @@ import { needsFinalDramaReply } from '../../shared/dramaSkill';
 import { AcpReplyText } from './acpReplyText';
 import { createCanvasMcpClient } from './mcpClient';
 import type { NativeCanvasTurnInput } from './runtime';
-import { nativeCanvasSessionStore } from './sessionStore';
+import { nativeCanvasSessionStore, resolveAcpSessionId } from './sessionStore';
 import { nativePromptSkills, prepareNativeCanvasSkills } from './skillWorkspace';
 import { createWorkBuddyMcpRelay } from './workbuddyMcpRelay';
 import { canvasTurnInstructions } from './taskGuidance';
 import { TraeCanvasRpc, assertTraeCapabilities, traeAbortable, traeConfig, traeObject, traeOptions,
-  initializeTrae, readTraeMetadata, resolveTraeCanvasEntry, traeIsolationArgs, TRAE_INSTALL_MESSAGE, type TraeFrame, type TraeJson } from './traeAcp';
+  initializeTrae, readTraeMetadata, discoverTraeCanvasEntry, type resolveTraeCanvasEntry, traeIsolationArgs, TRAE_INSTALL_MESSAGE, type TraeFrame, type TraeJson } from './traeAcp';
 import { traeCanvasModels } from './traeModelInventory';
 import { acpSkillAttachments, providerCanvasTools } from './providerCanvasTools';
 import { restrictNativeTools } from './canvasToolPolicy';
@@ -26,7 +26,8 @@ type Dependencies = { resolveEntry?: typeof resolveTraeCanvasEntry; readMetadata
 export async function runTraeCanvasTurn(input: NativeCanvasTurnInput, dependencies: Dependencies = {}): Promise<NativeCanvasResult> {
   if (input.signal.aborted) throw new Error('已停止');
   if (!input.message.trim()) throw new Error('请输入消息');
-  const entry = (dependencies.resolveEntry || resolveTraeCanvasEntry)();
+  const entry = dependencies.resolveEntry ? dependencies.resolveEntry() : await discoverTraeCanvasEntry();
+  input.signal.throwIfAborted();
   if (!entry) throw new Error(TRAE_INSTALL_MESSAGE);
   const identity = { ...input, agent: 'trae' as const };
   const releaseTurn = input.execution?.beginTurn() || (dependencies.beginTurn || beginCanvasAssistantTurn)(identity,
@@ -140,11 +141,7 @@ export async function runTraeCanvasTurn(input: NativeCanvasTurnInput, dependenci
     }), controller.signal);
     // ACP owns MCP initialization. Some versions discover tools lazily after session/prompt;
     // waiting for tools/list here would deadlock those versions. Every actual call still passes the scoped relay.
-    if (saved && typeof session.sessionId === 'string' && session.sessionId !== saved.nativeThreadId) {
-      throw new Error('TRAE 返回了不同的恢复会话标识，本轮未发送；原记录已保留');
-    }
-    sessionId = saved?.nativeThreadId || (typeof session.sessionId === 'string' ? session.sessionId : '');
-    if (!sessionId) throw new Error('TRAE 未返回原生会话标识');
+    sessionId = resolveAcpSessionId(saved, session.sessionId, 'TRAE 返回了不同的恢复会话标识，本轮未发送，原记录已保留。');
     const setConfig = async (config: TraeJson, value: string, label: string) => {
       if (!traeOptions(config).some(option => option.value === value)) throw new Error(`TRAE 未提供所选${label}，请刷新模型列表`);
       const response = await traeAbortable(connection.request('session/set_config_option', { sessionId, configId: config.id, value }), controller.signal);

@@ -232,12 +232,22 @@
 .drama-inspector .inspector-prompt-editor { padding: 0; border: 0; }
 .inspector-detail summary { color: var(--oxlyc-ink-80); font-size: 13px; font-weight: 550; }
 .inspector-detail details[open] > summary { margin-bottom: 8px; }
-.drama-inspector .inspector-prompt-editor textarea { display: block; padding: 10px 12px; resize: vertical; line-height: 1.7; }
+.drama-inspector .inspector-prompt-editor textarea {
+  display: block;
+  padding: 12px 16px;
+  resize: vertical;
+  min-height: min(32dvh, 16em);
+  max-height: 52dvh;
+  field-sizing: content;
+  line-height: 1.7;
+  overscroll-behavior: contain;
+}
 .inspector-prompt-editor small { display: block; margin-top: 6px; color: var(--oxlyc-ink-60); }
 .inspector-prompt-languages > [role='group'] { display: flex; gap: 4px; flex-wrap: wrap; }
 .drama-inspector .inspector-prompt-languages button { font-size: 13px; }
 .drama-inspector :is(.inspector-prompt-preview, .inspector-prompt-languages) > p {
-  max-height: min(12em, 42dvh);
+  max-height: min(26em, 52dvh);
+  overscroll-behavior: contain;
   overflow: auto;
   margin: 8px 0 0;
   padding: 10px 12px;

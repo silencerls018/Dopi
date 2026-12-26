@@ -5,10 +5,11 @@ import { contentSecurityPolicyForUrl } from '../contentSecurityPolicy';
 /** Serve the unchanged official renderer on a loopback origin supported by
  * Hermes' Skills Hub. Only bundled renderer assets are exposed, never APIs or
  * project files. The existing local-protocol reader retains path validation. */
-export async function startHermesRendererServer(read: (request: Request) => Promise<Response>): Promise<{
+export async function startHermesRendererServer(read: (request: Request) => Promise<Response>, key = randomBytes(24).toString('hex')): Promise<{
   url: string; close: () => void;
 }> {
-  const prefix = `/${randomBytes(24).toString('hex')}/`;
+  if (!/^[0-9a-f]{48}$/.test(key)) throw new Error('Invalid Hermes renderer key');
+  const prefix = `/${key}/`;
   let origin = '';
   const server = http.createServer((request, response) => {
     void (async () => {
@@ -39,5 +40,55 @@ export async function startHermesRendererServer(read: (request: Request) => Prom
   if (!address || typeof address === 'string') { server.close(); throw new Error('Hermes renderer address unavailable'); }
   origin = `http://127.0.0.1:${address.port}`;
   server.unref();
-  return { url: `${origin}${prefix}index.html`, close: () => { server.closeAllConnections(); server.close(); } };
+  return { url: `${origin}${prefix}index.html`, close: () => { server.close(); server.closeAllConnections(); } };
+}
+
+/**
+ * The workbench receives its CSP before a user opens Hermes. Pin the private
+ * path in that policy and verify the exact live port at request time. No
+ * listener, bundled files or media origin are needed to open Dopi itself.
+ */
+export function createHermesRenderer(
+  read: Parameters<typeof startHermesRendererServer>[0],
+  setOrigin: (url: string) => void,
+  start = startHermesRendererServer,
+) {
+  const key = randomBytes(24).toString('hex');
+  const entry = `/${key}/index.html`;
+  let current: Awaited<ReturnType<typeof startHermesRendererServer>> | undefined;
+  let opening: Promise<string> | undefined;
+  let stopped = false;
+
+  async function open() {
+    const server = await start(read, key);
+    try {
+      if (stopped) throw new Error('Hermes renderer closed');
+      setOrigin(server.url);
+      current = server;
+      return server.url;
+    } catch (error) {
+      server.close();
+      throw error;
+    }
+  }
+
+  return {
+    frameSource: `http://127.0.0.1:*${entry}`,
+    allowLoopbackFrame(url: string) {
+      return !!current && url.split(/[?#]/, 1)[0] === current.url;
+    },
+    async url() {
+      if (stopped) throw new Error('Hermes renderer closed');
+      if (current) return current.url;
+      return opening ??= open().finally(() => { opening = undefined; });
+    },
+    close() {
+      stopped = true;
+      if (!current) return;
+      const server = current;
+      current = undefined;
+      setOrigin('');
+      server.close();
+    },
+  };
 }

@@ -1,4 +1,7 @@
 import type { DramaAsset } from './model'
+import { builtinPortraitText } from './promptLanguage'
+import { isUserPromptTemplate } from './importedPromptProfile'
+import { isVisualWriter } from './visualProfile'
 
 // Explicit edit_kind is the source of truth on new master tables. For old tables only
 // infer a wardrobe edit from the actual change instructions, never from the character's name.
@@ -37,6 +40,16 @@ export function isWardrobeEdit(asset: DramaAsset): boolean {
   return dep.editKind === 'wardrobe' || wardrobeOnlyInstruction(dep.editPrompt)
 }
 
+export const wardrobePrefix = '保留图1人物的长相、发型、体型和构图，仅调整衣装。'
+
+/** Add the reference constraint to a generated instruction, never to a user's authored body. */
+export function withWardrobeIdentity(text: string) {
+  if (!text.trim() || /(?:沿用|保持|保留|维持).{0,10}图\s*1.{0,15}(?:角色|人物|长相|身份|五官)|(?:keep|preserve).{0,64}image\s*1/iu.test(text)) return text
+  const prefix = /\p{Script=Han}/u.test(text) ? wardrobePrefix
+    : 'Keep the face, hairstyle, build and composition from image 1. Change only the clothing. '
+  return prefix + text
+}
+
 function clothingFromSheet(text: string): string {
   // In the original three-view template, clothing lives in the full-body block;
   // semicolons separate attributes and commas often continue descriptions of the fabric.
@@ -47,6 +60,7 @@ function clothingFromSheet(text: string): string {
 }
 
 function compactInstruction(edit: string): string {
+  if (edit.startsWith(wardrobePrefix)) edit = edit.slice(wardrobePrefix.length)
   const template = sheet.exec(edit)
   if (template) {
     const prefix = compactInstruction(edit.slice(0, template.index).replace(/[：:；;\s]+$/, ''))
@@ -62,12 +76,24 @@ function compactInstruction(edit: string): string {
 /** Read the reference-image instruction without changing the user's existing project or hand-edited card. */
 export function wardrobeEditPrompt(asset: DramaAsset): string | undefined {
   if (!isWardrobeEdit(asset)) return
+  if (isUserPromptTemplate(asset.writingProfile ?? asset.importedWritingProfile) && asset.dependencies[0].editPrompt.trim())
+    return asset.dependencies[0].editPrompt
   if (asset.prompt !== asset.sourcePrompt && asset.prompt.trim()) return asset.prompt.trim()
   if (asset.writingProfile?.mode === 'external' && asset.prompt && asset.prompt === asset.dependencies[0].editPrompt) return asset.prompt
   const edit = compactInstruction(asset.dependencies[0].editPrompt)
   if (edit) return referenceChange(edit)
   const fromCard = compactInstruction(asset.sourcePrompt)
   return asset.dependencies[0].editKind === 'wardrobe' || garment.test(fromCard) ? fromCard : ''
+}
+
+/** A user template can keep a full card description alongside a terse wardrobe instruction. */
+export function wardrobeCardInstruction(asset: DramaAsset): string | undefined {
+  if (isUserPromptTemplate(asset.writingProfile ?? asset.importedWritingProfile) && asset.prompt.trim()) return undefined
+  return wardrobeEditPrompt(asset)
+}
+
+export function assetCardPrompt(asset: DramaAsset): string {
+  return wardrobeCardInstruction(asset) ?? asset.prompt
 }
 
 /** Remove an old turnaround template appended after a real edit while retaining changed hair, age or makeup. */
@@ -85,13 +111,17 @@ export function referenceChange(text: string) {
 /** Exact positive text used when a generation runs directly from the saved asset. */
 export function dramaAssetImagePrompt(asset: DramaAsset): string {
   if (asset.category === 'character' && asset.dependencies.length === 1) {
-    if (asset.writingProfile?.mode === 'external' && asset.prompt && asset.prompt === asset.dependencies[0].editPrompt) return asset.prompt
+    if (!isVisualWriter(asset.writingProfile) && asset.prompt && asset.prompt === asset.dependencies[0].editPrompt) return asset.prompt
     const wardrobe = wardrobeEditPrompt(asset)
-    if (wardrobe !== undefined) return wardrobe
+    if (wardrobe !== undefined) {
+      const authored = !isVisualWriter(asset.writingProfile ?? asset.importedWritingProfile) || asset.prompt !== asset.sourcePrompt
+      return authored ? wardrobe : withWardrobeIdentity(wardrobe)
+    }
     if (!asset.dependencies[0].editPrompt.trim()) return asset.prompt.trim()
     return asset.prompt !== asset.sourcePrompt && asset.prompt.trim() && asset.sourcePrompt
       ? asset.prompt.trim() : referenceChange(asset.dependencies[0].editPrompt)
   }
   const edits = asset.dependencies.map(link => link.editPrompt?.trim()).filter(Boolean)
-  return [...new Set([asset.prompt.trim(), ...edits])].filter(Boolean).join('\n\n')
+  const prompt = asset.prompt === asset.sourcePrompt ? builtinPortraitText(asset, asset.prompt) : asset.prompt
+  return [...new Set([prompt.trim(), ...edits])].filter(Boolean).join('\n\n')
 }

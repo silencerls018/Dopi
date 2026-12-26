@@ -1,5 +1,6 @@
 import React from 'react'
 import type { NativeCanvasModels } from '../../../../electron/shared/nativeCanvas'
+import { isCanvasPathDialogOpen, onCanvasClientPath } from '../../settings/canvasClientPathEvents'
 
 type AccountState = { scope: string; queueId?: string; account?: string; checking: boolean; message?: string; retry?: boolean }
 const idle: AccountState = { scope: '', checking: false }
@@ -101,7 +102,8 @@ export function useDoubaoCanvasAccountSwitch(options: {
     if (!options.enabled) return
     away.current = document.visibilityState === 'hidden' || !document.hasFocus()
     const leave = () => {
-      if (away.current) return
+      // The native file chooser temporarily takes focus from this window.
+      if (away.current || isCanvasPathDialogOpen()) return
       away.current = true
       invalidate()
       publish({ scope: options.scope, checking: true })
@@ -113,12 +115,18 @@ export function useDoubaoCanvasAccountSwitch(options: {
       refresh()
     }
     const visibility = () => { if (document.visibilityState === 'hidden') leave(); else enter() }
+    const unsubscribe = onCanvasClientPath((client, _path, changed) => {
+      if (client !== 'doubao' || !changed) return
+      invalidate()
+      publish({ scope: options.scope, checking: false })
+    })
     window.addEventListener('blur', leave)
     window.addEventListener('focus', enter)
     document.addEventListener('visibilitychange', visibility)
     if (away.current) publish({ scope: options.scope, checking: true })
     refresh()
     return () => {
+      unsubscribe()
       invalidate()
       window.removeEventListener('blur', leave)
       window.removeEventListener('focus', enter)

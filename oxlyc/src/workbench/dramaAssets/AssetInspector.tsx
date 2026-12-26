@@ -3,8 +3,8 @@ import { IconBox, IconBuildingSkyscraper, IconPhoto, IconPhotoPlus, IconPlus, Ic
 import { ManualAssetPanel } from './ManualAssetPanel'
 import { LibraryAssetDelete } from './LibraryAssetDelete'
 import { DramaAssetGallery } from './DramaAssetGallery'
-import { addDramaCandidate, cleanDramaErrorText, dramaGenerationErrorText, recoverDramaGeneration, selectDramaImage, type DramaGenerationRecord } from './generation'
-import { dramaCardImage, dramaReservedAssetNames, dramaTurnaroundBase, namedDramaImages } from '../../../electron/shared/drama/imageVersions'
+import { cleanDramaErrorText, dramaGenerationErrorText, recoverDramaGeneration, selectDramaImage, type DramaGenerationRecord } from './generation'
+import { dramaCardImage, dramaReservedAssetNames, dramaTurnaroundBase, galleryImageOrder, namedDramaImages } from '../../../electron/shared/drama/imageVersions'
 import { categoryNames, useActiveDramaGenerationAssets, type LibraryDocument, type LibrarySession } from './librarySession'
 import { dramaAssetPromptVersions, type DramaAsset } from './model'
 import { dramaPromptReadingVersions, inspectDramaPromptText } from '../../../electron/shared/drama/promptLanguage'
@@ -12,8 +12,9 @@ import { getDramaStatePromptText } from '../../../electron/shared/drama/statePro
 import { imagePromptBody } from './imagePromptBody'
 import { AssetPromptLanguages } from './AssetPromptLanguages'
 import type { SceneVariantGroup } from './sceneVariants'
-import { wardrobeEditPrompt } from '../../../electron/shared/drama/wardrobeEdit'
-import { bindDramaImage, importDramaImage, type DramaImageRef } from './persistence'
+import { assetCardPrompt, wardrobeCardInstruction } from '../../../electron/shared/drama/wardrobeEdit'
+import { bindDramaImage, type DramaImageRef } from './persistence'
+import { appendCandidates, importPictures, type Picture } from './candidateUploads'
 import { characterContinuity } from './characterContinuity'
 import { DramaPreviewImage } from './DramaPreviewImage'
 import { DramaImageChoice, type DramaImageCanvasTarget } from './DramaImageChoice'
@@ -26,9 +27,14 @@ import { CharacterLookbook } from './CharacterLookbook'
 import type { CharacterGroup } from './characterLooks'
 import { dramaWritingSource, stateGenerationPrompt, type StoredImagePrompt, type VersionPrompt } from './generationWriting'
 import { currentImagePrompt } from './imageRegeneration'
-import { sourceWritingProfile } from './promptRewrite'
+import { cardWritingProfile } from './savedGenerationPromptDraft'
+import { PendingCardPrompt } from './PendingWritingNotice'
+import { AssetPromptReader } from './AssetPromptReader'
+import { PromptTextActions } from './PromptTextActions'
 import './AssetInspector.css'
 import './assetVariantActions.css'
+import { studioKey } from '../../../electron/shared/drama/studioPrompt'
+import { existing } from './assetPromptSources'
 
 type Props = { session: LibrarySession; doc: LibraryDocument; asset: DramaAsset; canvasTarget?: DramaImageCanvasTarget; onLook: (id: string) => void; onScene: (id: string) => void; onGenerate: (id: string, text?: StoredImagePrompt) => void; onTurnaround: (id: string, source: DramaImageRef, text?: VersionPrompt) => void; close: () => void }
 const kinds = { character: '人物', scene: '场景', prop: '道具' }
@@ -136,15 +142,18 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
 }) {
   const [picker, setPicker] = React.useState<{ trigger: HTMLButtonElement; reference?: string } | null>(null)
   const [error, setError] = React.useState('')
+  const [progress, setProgress] = React.useState('')
+  const [uploadNotice, setUploadNotice] = React.useState('')
   const [busy, setBusy] = React.useState(false)
   const [editingPrompt, setEditingPrompt] = React.useState(Boolean(draft.prompt))
+  const [reading, setReading] = React.useState(false)
   const locked = React.useRef(false)
   const run = async (action: () => Promise<void>) => {
     if (locked.current) return
     locked.current = true
-    setBusy(true); setError('')
+    setBusy(true); setError(''); setUploadNotice('')
     try { await action() } catch (ex) { setError(cleanDramaErrorText(ex instanceof Error ? ex.message : String(ex))) }
-    finally { locked.current = false; setBusy(false) }
+    finally { locked.current = false; setBusy(false); setProgress('') }
   }
   const record = doc.generation[asset.id]
   const selected = record?.selected
@@ -168,7 +177,7 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
     }
     canvasTarget.reveal(nodeId, canvasId)
   }
-  const wardrobe = wardrobeEditPrompt(asset)
+  const wardrobe = wardrobeCardInstruction(asset)
   const dirty = Object.keys(draft).length > 0
   const setField = (field: Editable, value: string) => setDraft(previous => {
     const next = { ...previous }
@@ -186,14 +195,21 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
         if (!change) continue
         const value = change.value.trim()
         if (!value && field !== 'productionNote') throw new Error(field === 'name' ? '请填写资产名称' : '请填写生成提示词')
-        const currentValue = field === 'prompt' ? wardrobeEditPrompt(live) ?? live.prompt : live[field] ?? ''
+        const currentValue = field === 'prompt' ? assetCardPrompt(live) : live[field] ?? ''
         if (change.base !== currentValue && currentValue !== value) throw new Error('此字段已有新版本。放弃当前草稿可载入已保存的版本。')
         patch[field] = value
       }
       const renamed = patch.name && patch.name !== live.name
         ? { referenceAliases: [...new Set([...(live.referenceAliases || []), live.name])].filter(n => n !== patch.name) } : {}
       const updated = { ...live, ...patch, ...renamed }
-      if (patch.prompt && live.dependencies.length === 1 &&
+      if (patch.prompt && live.studio) {
+        const state = live.statePrompts?.[0]?.label ?? ''
+        const texts = { ...live.studio.texts }
+        delete texts[studioKey(state, existing.value)]
+        updated.studio = { texts, choices: { ...live.studio.choices, [JSON.stringify(state)]: existing.value } }
+      }
+      if (patch.prompt && live.dependencies.length === 1 && (live.prompt === live.dependencies[0].editPrompt ||
+        !live.dependencies[0].editPrompt || wardrobeCardInstruction(live) !== undefined) &&
         (live.category === 'character' || current.library.supplements?.some(row => row.assetId === live.id && row.lookOfId))) {
         updated.dependencies = live.dependencies.map(dep => ({ ...dep, editPrompt: patch.prompt! }))
       }
@@ -206,20 +222,32 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
     session.update(latest => {
       const { doc: current, live } = requireLiveAsset(latest, asset.id)
       const old = current.generation[asset.id] ?? { status: 'idle', history: [] }
-      return { ...current, generation: { ...current.generation, [asset.id]: change(old, live) } }
+      const next = change(old, live)
+      return next === old ? current : { ...current, generation: { ...current.generation, [asset.id]: next } }
     })
-  const addImage = (source: File | { name: string; url: string }) => run(async () => {
-    const ref = 'url' in source ? await bindDramaImage(session.projectId, source.url, source.name) : await importDramaImage(session.projectId, source)
+  const addImages = (pictures: Picture[]) => run(async () => {
     const external = picker?.reference
+    if (external !== undefined && pictures.length !== 1) throw new Error('此处只能绑定一张参考图，请重新选择。')
+    const { images, error: failed } = await importPictures(session.projectId, pictures, setProgress)
+    if (!images.length) throw new Error(failed)
+    let added = 0
     await updateRecord((old, live) => {
       if (old.status === 'running' || old.status === 'recoverable') throw new Error('请先完成或找回当前生成任务')
       if (external !== undefined) {
         if (!live.dependencies.some(dep => !dep.sourceId && dep.sourceName === external)) throw new Error('资产参考要求已变更，请重选。')
-        return { ...old, externalReferences: { ...old.externalReferences, [external]: ref } }
+        return { ...old, externalReferences: { ...old.externalReferences, [external]: images[0] } }
       }
-      const history = addDramaCandidate(old.history ?? [], ref)
-      return { ...old, history, status: old.status === 'idle' ? 'review' : old.status }
+      const next = appendCandidates(old, images)
+      added = next.history.length - (old.history?.length ?? 0)
+      return next
     })
+    const duplicates = images.length - added
+    const notice = '已添加 ' + added + ' 张候选图' + (duplicates ? '，跳过 ' + duplicates + ' 张重复图片' : '')
+    if (failed) {
+      setError(cleanDramaErrorText(notice + '。' + failed))
+      return
+    }
+    if (external === undefined && (pictures.length > 1 || duplicates)) setUploadNotice(notice)
     setPicker(null)
   })
   const select = (image: DramaImageRef) => run(async () => {
@@ -245,10 +273,9 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
   const activeTask = processing || record?.status === 'running' || record?.status === 'recoverable'
   const canRecover = !processing && (record?.status === 'running' || record?.status === 'recoverable') && !!(record.query || record.pendingUrl)
   const picked = dramaCardImage(record).image?.url
-  const writing = sourceWritingProfile(doc.skillSource?.raw, asset)
+  const writing = cardWritingProfile(doc, asset)
   const versions = namedDramaImages(asset.name, record, dramaReservedAssetNames(doc.library.assets))
-  // Keep assigned version names while bringing the latest alternatives next to the current image.
-  const galleryVersions = [...versions.filter(v => v.current), ...versions.filter(v => !v.current).reverse()]
+  const galleryVersions = galleryImageOrder(versions)
   const character = asset.category === 'character'
   const continuity = React.useMemo(() => character ? characterContinuity(asset, doc.library.assets) : [], [asset, character, doc.library.assets])
   const base = character ? dramaTurnaroundBase(record) : undefined
@@ -261,13 +288,16 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
   const fallbackPrompt = wardrobe ?? asset.prompt
   const promptVersions = draft.prompt ? inspectDramaPromptText(draft.prompt.value) : dramaAssetPromptVersions(asset)
   const promptText = draft.prompt?.value ?? fallbackPrompt
-  const title = wardrobe !== undefined ? '换装指令' : character && asset.dependencies.length ? '造型变化指令' : '生成提示词'
+  const title = wardrobe !== undefined ? '换装指令' : character && asset.dependencies.length &&
+    asset.prompt === asset.dependencies[0].editPrompt ? '造型变化指令' : '生成提示词'
   return <div className="inspector-detail">
     {character && <button type="button" className="inspector-back-to-looks" onClick={event => {
       const layout = event.currentTarget.closest<HTMLElement>('.inspector-layout')
       layout?.querySelector<HTMLElement>('.drama-look-select[aria-pressed="true"]')?.focus({ preventScroll: true })
       layout?.scrollTo({ top: 0 })
     }}>返回全剧造型</button>}
+    <PendingCardPrompt assetId={asset.id} />
+    {reading && <AssetPromptReader doc={doc} asset={asset} close={() => setReading(false)} />}
     <section className="inspector-gallery" aria-label="图片与候选">
       <div className="inspector-gallery-bar">
         <div className="inspector-gallery-title">
@@ -275,6 +305,8 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
           <small className="inspector-image-status" data-status={record?.status ?? 'idle'}>{versions.length ? `已存 ${versions.length} 张 · ` : ''}{generationState}</small>
         </div>
         <div className="inspector-actions">
+          {(asset.prompt.trim() || doc.preparedImageWriting?.[asset.id] || Object.keys(doc.preparedImageWritingBySkill?.[asset.id] ?? {}).length > 0) &&
+            <button type="button" disabled={busy} onClick={() => setReading(true)}>查看提示词</button>}
           {location && canvasTarget && !asset.archived && <button type="button" data-locate-drama-asset={asset.id}
             disabled={busy || dirty} onClick={locate}>定位到{categoryNames[asset.category]}</button>}
           <button disabled={busy || activeTask || asset.archived} onClick={event => { setError(''); setPicker({ trigger: event.currentTarget }) }}>
@@ -293,8 +325,9 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
       </div>
       {!versions.length && !activeTask && !asset.archived && !record?.error && <div className="inspector-gallery-empty">
         <IconPhoto size={26} stroke={1.5} aria-hidden="true" />
-        <div><strong>暂无候选图</strong><p>可从当前画布或项目素材中选择图片，也可上传本地文件。</p></div>
+        <div><strong>暂无候选图</strong><p>可从当前画布或项目素材中选择图片，也可一次上传多张本地图片。</p></div>
       </div>}
+      {uploadNotice && <small role="status">{uploadNotice}</small>}
       {!processing && (record?.error || canRecover) && <p className="inspector-task-error" data-recoverable={canRecover} role="status">{dramaGenerationErrorText(record)}</p>}
       {versions.length > 0 && <div className="inspector-history" role="region" aria-label="图片版本" tabIndex={-1}>
         {galleryVersions.map(choice => <DramaImageChoice key={choice.image.mediaKey}
@@ -322,8 +355,8 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
       {picker && <DramaAssetGallery projectId={session.projectId} assetName={asset.name} reference={picker.reference} trigger={picker.trigger}
         used={new Set(picker.reference === undefined ? versions.map(choice => choice.image.url)
           : [record?.externalReferences?.[picker.reference]?.url].filter((url): url is string => !!url))}
-        busy={busy} error={error} onClose={() => setPicker(null)}
-        onPick={item => { void addImage({ url: item.renderUrl, name: item.name }) }} onUpload={file => { void addImage(file) }} />}
+        busy={busy} error={error} progress={progress} onClose={() => { setPicker(null); setError('') }}
+        onChoose={addImages} />}
     </section>
     {character && <section className="inspector-continuity" aria-label="角色状态">
       <h3>状态</h3>
@@ -345,7 +378,12 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
       </div>
       <AssetPromptLanguages versions={promptVersions} editing={editingPrompt} edit={() => setEditingPrompt(true)} />
       {!editingPrompt && promptText && dramaPromptReadingVersions(promptVersions).kind === 'single' &&
-        <div className="inspector-prompt-preview"><h3>{title}</h3><p>{promptText}</p></div>}
+        <div className="inspector-prompt-preview">
+          <div className="drama-writing-field-heading"><h3>{title}</h3>
+            {writing && <small>{writing.mode === 'builtin' ? '总表内置规范' : writing.source}{asset.prompt !== asset.sourcePrompt && ' · 已手动编辑'}</small>}
+            <PromptTextActions label={title} text={promptText} />
+          </div><p>{promptText}</p>
+        </div>}
       {editingPrompt && <div className="inspector-prompt-editor">
         <textarea aria-label={title} disabled={busy || asset.archived} rows={5} value={promptText} onChange={e => setField('prompt', e.target.value)} />
         {writing && <small title={writing.fingerprint}>
@@ -387,7 +425,7 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
               setError('')
               setPicker({ trigger: event.currentTarget, reference: dep.sourceName })
             }}>{ref ? '更换参考图' : '绑定参考图'}</button>}</div>
-          {wardrobe === undefined && dep.editPrompt && <p>{dep.editPrompt}</p>}
+          {wardrobe === undefined && dep.editPrompt && dep.editPrompt !== fallbackPrompt && <p>参考图编辑词 · {dep.editPrompt}</p>}
         </div>
       })}
     </details>}
@@ -399,6 +437,6 @@ function Inspector({ session, doc, asset, canvasTarget, onScene, onGenerate, onT
       </div>)}
       {asset.states.map((state, i) => <p key={i}>{state.label} · {state.scenes.join('、')}</p>)}
     </details>}
-    {error && <p className="inspector-error" role="alert">{error}</p>}
+    {!picker && error && <p className="inspector-error" role="alert">{error}</p>}
   </div>
 }

@@ -110,6 +110,17 @@ it('keeps the chosen sending language visible when reading a different version',
   expect(html).toContain('本次使用中文版')
 })
 
+it('reopens the active draft language in a generation plan even when the project default is different', () => {
+  const source = { kind: 'skill' as const, id: 'local:photo' }
+  const row = readSavedGenerationPrompt(doc, card, source, 'zh')
+  const drafts = updateSavedGenerationPromptDraft({}, row, { prompt: '湿润的风衣。' })
+  const html = renderToStaticMarkup(<PromptEditor assets={[card]} doc={{ ...doc, imagePromptLanguage: 'en' }}
+    source={source} drafts={drafts} onDraftsChange={() => {}} submissions={new Map()} />)
+  expect(html).toContain('本次发送 · 中文')
+  expect(html).toContain('>湿润的风衣。</textarea>')
+  expect(html).toContain('英文原文')
+})
+
 it('uses one editor for a resolved Skill submission and keeps later edits in it', () => {
   const source = { kind: 'skill' as const, id: 'local:photo' }
   const row = readSavedGenerationPrompt(doc, card, source, 'en')

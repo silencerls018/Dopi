@@ -22,13 +22,33 @@ function conversationsPath(projectId: string): string | null {
   return root ? path.join(root, ".oxlyc", "conversations.json") : null;
 }
 
+// Only a missing file means a new conversation. Do not let an older app
+// normalize a newer or damaged history to an empty legacy conversation.
+function readConversationFile(filePath: string): unknown {
+  let text: string;
+  try {
+    text = fs.readFileSync(filePath, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  const raw = JSON.parse(text) as Record<string, unknown> | null;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    if (raw.v === 3 && raw.roles && typeof raw.roles === "object" && !Array.isArray(raw.roles)) return raw;
+    if (raw.v === 2 && (raw.creation || raw.generation)) return raw;
+    if ((raw.v === 1 || raw.v === undefined) &&
+        (Array.isArray(raw.creationMessages) || Array.isArray(raw.generationMessages))) return raw;
+  }
+  throw new Error("项目会话文件格式无法识别，已保留原文件");
+}
+
 export function registerConversationsIpc(): void {
   ipcMain.handle("oxlyc:conversations:read", async (_event, payload: { projectId?: string }) => {
     try {
       const filePath = conversationsPath(String(payload?.projectId || ""));
-      if (!filePath || !fs.existsSync(filePath)) return { ok: true, conversations: null, resetAt: projectTaskResetAt(String(payload.projectId || '')) };
-      const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
-      return { ok: true, conversations: normalizeToV3(raw, Date.now()), resetAt: projectTaskResetAt(String(payload.projectId || '')) };
+      if (!filePath) return { ok: false, error: "project not found" };
+      const raw = readConversationFile(filePath);
+      return { ok: true, conversations: raw === undefined ? null : normalizeToV3(raw, Date.now()), resetAt: projectTaskResetAt(String(payload.projectId || '')) };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
@@ -52,8 +72,8 @@ export function registerConversationsIpc(): void {
           committedProposal: sanitizeCommittedProposal(payload?.committedProposal),
         };
         if (Object.keys(value.roles).length === 0) value.roles.director = emptyRoleConversations();
-        if (payload.preserveLegacyCanvas && fs.existsSync(filePath)) {
-          const previous = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        const previous = readConversationFile(filePath);
+        if (payload.preserveLegacyCanvas && previous !== undefined) {
           const backup = path.join(path.dirname(filePath), 'conversations.before-canvas-assistant.json');
           if (!fs.existsSync(backup)) fs.copyFileSync(filePath, backup, fs.constants.COPYFILE_EXCL);
           value = preserveLegacyCanvasChats(previous, value);

@@ -29,8 +29,11 @@ import {
   type AnalysisTask,
 } from "./analysisStore";
 
-import { characterInventoryRule, fullCharacterBreakdownRule, propBreakdownRule } from '../shared/drama/productionRules'
+import { authoredCharacterBreakdownRule, characterInventoryRule, fullCharacterBreakdownRule, propBreakdownRule, wardrobeBreakdownRule } from '../shared/drama/productionRules'
 import { characterRelationGuide } from '../shared/drama/characterRelations'
+import { visualBreakdownGuide } from '../shared/drama/visualAnalysis'
+import { paletteGuide } from '../shared/drama/palette/recommend'
+import { isVisualWriter, visualSubjectRule } from '../shared/drama/visualProfile'
 
 const submitGuide =
   "使用 start 或 next 返回的当前段。已返回的 Skill 正文及同一任务中读过的规则可直接沿用，缺少的材料按 materialPaths 读取。用 submit(taskId,unitId,payload) 交本段 JSON。每段包含 meta、roles、scene_index、rows、assets（三类）和 source_check。每场每个片段的摘句从本段原文直接复制，保留原标点。按原文场号，跨集重号使用唯一的集场号及 source_heading。沿用先前的角色 key 和资产标准名。"
@@ -67,7 +70,7 @@ async function startTask(root: string, projectId: string, args: Record<string, u
   if (options?.choiceRequired && mode !== "analysis")
     return { ...options.choiceRequired, guide: options.choiceRequired.guide + " 也可选「仅拆清单」，用 mode=analysis 继续。" };
   const writingDeferred = listOnly || !!options?.choiceRequired;
-  const promptSkillId = writingDeferred ? "" : resolveWritingId(((args.promptSkill as string | undefined) ?? options?.preferred?.id ?? "").trim());
+  const promptSkillId = writingDeferred || manual ? "" : resolveWritingId(((args.promptSkill as string | undefined) ?? options?.preferred?.id ?? "").trim());
   const current = readDramaDocument(root, projectId).document;
   const source = current?.skillSource as DramaSkillSource | undefined;
   const skillId = source?.skillId || bundledDramaSkillId;
@@ -101,7 +104,7 @@ async function startTask(root: string, projectId: string, args: Record<string, u
     promptSkillId,
   ];
   const taskId = digest([...taskKey, ...(writingDeferred ? ["writing-deferred"] : []), ...sourceKey]);
-  if (args.rememberPromptSkill === true) {
+  if (args.rememberPromptSkill === true && !manual) {
     setProjectPromptSkill(root, projectId, promptSkillId);
   }
   // Before list-only delivery, a job with the built-in writer had no deferred marker.
@@ -182,12 +185,13 @@ function workUnit(task: AnalysisTask) {
   return {
     ...result,
     nextUnit,
-    guide: [submitGuide, propBreakdownRule, task.mode === 'full' ? fullCharacterBreakdownRule :
+    guide: [submitGuide, visualBreakdownGuide, paletteGuide(task.raw), propBreakdownRule, task.mode === 'full' ?
+      (isVisualWriter(task.profile) ? fullCharacterBreakdownRule + visualSubjectRule : authoredCharacterBreakdownRule) :
       '核对 confirmedAssets 的 subject 和 name。同一人物沿用 roleKey 作为 role_key，大小写保持一致。新造型只改资产名，场号、服装描述放入使用记录。'].join('\n'),
     modeInstruction:
       task.mode === "analysis"
         ? "本次只分析关系及资产。三类资产行的第三列写空串，稍后统一写词。" + characterInventoryRule
-        : "人物定妆的取景、视角、风格与提示词格式由本次写词规则决定，按该规则和剧本写入人物资产行第三列。场景和道具按相应类别写词。同一资产词有中英文两版时，保留两版完整正文，在各版开头分别标明「中文：」和「English:」，供资产库切换查看。已有同一人物底图且只换衣装时，在 look_edits 登记 source_asset 和 edit_kind=wardrobe。目标人物资产行第三列及该条目的编辑词只写换上的衣物、鞋帽与配饰。有妆发、伤情等变化时另写实际编辑要求。",
+        : "人物定妆的取景、视角、风格与提示词格式由本次写词规则决定，按该规则和剧本写入人物资产行第三列。场景和道具按相应类别写词。同一资产词有中英文两版时，保留两版完整正文，在各版开头分别标明「中文：」和「English:」，供资产库切换查看。" + wardrobeBreakdownRule(task.profile),
     ...context,
     materialGuide: "用同一 taskId 的 material 按需读取缺少的资料。仅当 complete=false 时，按原 path 和返回的 nextOffset 续读。complete=true 时该文件已读完，继续下一步。"
       + (paths.length ? "有 textMaterial 时须读完本段原文，按本段涉及的人物、资产与连戏核对项目资料，再用原 unitId 一次提交。" : ""),

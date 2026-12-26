@@ -1,4 +1,4 @@
-/* global interactionTest, foliageTest, document, getComputedStyle */
+/* global interactionTest, foliageTest, document, getComputedStyle, WebGL2RenderingContext */
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { withProductionFixture } from './productionFixture.mjs'
@@ -11,6 +11,14 @@ await withProductionFixture('tests/ux/canvas-foliage.fixture.tsx', 'canvas-light
     const key = 'oxlyc.canvas-appearance.v1'
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ style: 'dots', color: 'mistBlue', starfield: false }))
     localStorage.setItem('oxlyc:canvas:composer-pinned', 'false')
+    // Read the actual road shader's boost, including its offscreen render passes.
+    const api = WebGL2RenderingContext.prototype
+    const original = api.getUniformLocation
+    api.getUniformLocation = function (program, name) {
+      const loc = original.call(this, program, name)
+      if (loc && name === 'uStretch') this.canvas.roadBoost = () => this.getUniform(program, loc)
+      return loc
+    }
   })
   const menu = page.locator('[data-canvas-appearance]')
   const scene = page.locator('.generation-canvas-v2__stage [data-light-scene]')
@@ -41,10 +49,11 @@ await withProductionFixture('tests/ux/canvas-foliage.fixture.tsx', 'canvas-light
     const gl = document.querySelector('[data-light-scene="aurora"] canvas')?.getContext('webgl2')
     if (!gl) return false
     const program = gl.getParameter(gl.CURRENT_PROGRAM)
-    const pos = gl.getUniform(program, gl.getUniformLocation(program, 'mouse'))
-    const weight = gl.getUniform(program, gl.getUniformLocation(program, 'follow'))
-    return value ? weight > .8 && pos[0] > .72 && pos[1] > .63 : weight < .01 && Math.abs(pos[0] - .5) < .01
-  }, active, { timeout: 6000 })
+    if (!program) return false
+    const pos = gl.getUniform(program, gl.getUniformLocation(program, 'uPointer'))
+    if (!pos) return false
+    return value ? pos[2] > .32 && pos[0] > .35 : pos[2] < .08
+  }, active, { timeout: 9000 })
 
   await page.goto(base)
   await page.bringToFront()
@@ -57,12 +66,37 @@ await withProductionFixture('tests/ux/canvas-foliage.fixture.tsx', 'canvas-light
   for (const mode of scenes) {
     await choose(mode)
     assert.equal(await slider.inputValue(), '45')
-    assert.equal(await follow.isChecked(), true)
+    assert.equal(await follow.isChecked(), false)
+    assert.equal(await scene.locator('canvas').evaluate(el => el.getContext('webgl2')?.getError()), 0)
     assert.equal(await scene.evaluate(el => getComputedStyle(el).pointerEvents), 'none')
     await scene.locator('img').evaluate(img => img.decode())
     assert.ok(await menu.evaluate(el => el.scrollWidth <= el.clientWidth))
   }
+  await choose('hyperspeed')
+  await close()
+  const road = scene.locator('.hyperspeed canvas')
+  await page.mouse.move(1170, 670)
+  await page.mouse.down()
+  await page.waitForTimeout(480)
+  assert.equal(await road.evaluate(el => el.roadBoost()), 0)
+  await page.mouse.up()
+  await open()
+  await follow.click()
+  await close()
+  await page.mouse.move(1180, 650)
+  await page.mouse.down()
+  await page.mouse.move(1120, 710, { steps: 5 })
+  await page.waitForTimeout(360)
+  await page.mouse.up()
+  assert.equal(await road.evaluate(el => el.roadBoost()), 0, 'Marquee must not boost the road')
+  await page.mouse.move(1170, 670)
+  await page.mouse.down()
+  await page.waitForFunction(() => document.querySelector('.hyperspeed canvas').roadBoost() > .06, null, { timeout: 4500 })
+  await page.mouse.up()
+  await open()
   await choose('aurora')
+  await menu.getByText('鼠标互动', { exact: true }).click()
+  assert.equal(await follow.isChecked(), true)
   await slider.fill('67')
   assert.equal(await scene.evaluate(el => el.style.opacity), '0.67')
   await menu.screenshot({ path: path.join(output, 'controls.png') })
@@ -74,10 +108,11 @@ await withProductionFixture('tests/ux/canvas-foliage.fixture.tsx', 'canvas-light
   await verifyFollow(false)
   assert.deepEqual(await graph(), before)
   await open()
-  await menu.getByText('跟随鼠标', { exact: true }).click()
+  await menu.getByText('鼠标互动', { exact: true }).click()
   assert.equal(await follow.isChecked(), false)
   await choose('dotGrid')
   await slider.fill('21')
+  await follow.click()
   assert.equal(await follow.isChecked(), true)
   await choose('aurora')
   assert.equal(await slider.inputValue(), '67')
@@ -93,9 +128,10 @@ await withProductionFixture('tests/ux/canvas-foliage.fixture.tsx', 'canvas-light
   await open()
   await menu.locator('[data-light-reset]').click()
   assert.equal(await slider.inputValue(), '45')
-  assert.equal(await follow.isChecked(), true)
+  assert.equal(await follow.isChecked(), false)
   await choose('dotGrid')
   assert.equal(await slider.inputValue(), '21')
+  assert.equal(await follow.isChecked(), true)
   await slider.fill('0')
   await scene.locator('canvas').waitFor({ state: 'detached' })
   await menu.getByText(/向右拖动滑杆/).waitFor()

@@ -17,6 +17,19 @@ describe('computeMediaMetaPatch 媒体回填', () => {
     expect(patch?.meta.previewHeight).toBe(280)
   })
 
+  it('measures a new landscape character image once and leaves measured older projects alone', () => {
+    const input = {
+      resultType: 'image', presentation: { kind: 'image' as const, categoryId: 'cast' },
+      meta: { ratio: '9:16' }, currentSize: { width: 340, height: 280 }, width: 1920, height: 1080,
+    }
+    const patch = computeMediaMetaPatch(input)!
+    expect(patch.size).toEqual({ width: 288, height: 162 })
+    expect(patch.meta).toMatchObject({ ratio: '9:16', imageWidth: 1920, imageHeight: 1080, previewHeight: 162 })
+    expect(computeMediaMetaPatch({ ...input, meta: patch.meta, currentSize: patch.size })).toBeNull()
+    expect(computeMediaMetaPatch({ ...input, meta: { ...patch.meta, previewHeight: 112.5 } })).toBeNull()
+    expect(computeMediaMetaPatch({ ...input, meta: { userResized: true } })?.size).toBeUndefined()
+  })
+
   it('uses the same portrait frame for video while preserving real video metadata and manual edits', () => {
     const input = {
       resultType: 'video', meta: {}, currentSize: { width: 420, height: 340 },

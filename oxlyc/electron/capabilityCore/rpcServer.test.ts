@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -80,6 +81,7 @@ async function rpc(method: string, params: Record<string, unknown> = {}, auth = 
 beforeEach(async () => {
   mockedDocumentsRoot = makeTempDir('oxlyc-rpc-documents-')
   mockedUserDataRoot = makeTempDir('oxlyc-rpc-user-data-')
+  vi.stubEnv('OXLYC_CAPABILITY_DIR', path.join(mockedUserDataRoot, 'caps'))
   delete process.env.OXLYC_PROJECTS_DIR
   openProjectId = ''
   rendererUp = false
@@ -105,10 +107,38 @@ afterEach(async () => {
   if (server) await server.close()
   server = null
   delete process.env.OXLYC_PROJECTS_DIR
+  vi.unstubAllEnvs()
   for (const root of tempRoots.splice(0)) fs.rmSync(root, { recursive: true, force: true })
 })
 
 describe('capabilityCore/rpcServer', () => {
+  it('rejects browser-origin RPC, invalid params and oversized bodies', async () => {
+    expect((await rpc('ping', {}, token, { origin: 'https://app.example' })).status).toBe(403)
+    expect((await rpc('ping', [] as unknown as Record<string, unknown>)).status).toBe(400)
+    expect((await rpc('ping', { payload: 'x'.repeat(8 * 1024 * 1024) })).status).toBe(413)
+  })
+
+  it('preserves split UTF-8 bytes through desktop forwarding', async () => {
+    const name = '中文镜头🙂'
+    const bytes = Buffer.from(JSON.stringify({ method: 'project.create', params: { name } }))
+    const split = bytes.indexOf(Buffer.from(name)) + 1
+    const result = await new Promise<{ result: { name: string } }>((resolve, reject) => {
+      const req = http.request({
+        host: '127.0.0.1', port: server!.port, path: '/rpc', method: 'POST',
+        headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      }, response => {
+        let text = ''
+        response.setEncoding('utf8')
+        response.on('data', data => { text += data })
+        response.on('end', () => resolve(JSON.parse(text)))
+      })
+      req.on('error', reject)
+      req.write(bytes.subarray(0, split))
+      req.end(bytes.subarray(split))
+    })
+    expect(result.result.name).toBe(name)
+  })
+
   it('无 token / 错 token → 401', async () => {
     const noAuth = await rpc('ping', {}, '')
     expect(noAuth.status).toBe(401)

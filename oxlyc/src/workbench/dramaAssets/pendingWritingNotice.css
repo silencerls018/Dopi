@@ -1,0 +1,19 @@
+.drama-workspace .pending-writing-notice {
+  padding-block: 8px;
+  background: var(--oxlyc-accent-soft);
+}
+.pending-writing-notice :is(svg, strong) { color: var(--oxlyc-accent); }
+.pending-writing-notice span { color: var(--oxlyc-ink-80); overflow-wrap: anywhere; }
+.drama-workspace .pending-writing-notice button { margin-inline-start: auto; font-weight: 550; }
+.drama-workspace .pending-card-prompt {
+  padding: 10px 12px;
+  margin-block: 0 12px;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 10px;
+  background: var(--oxlyc-accent-soft);
+  overflow-wrap: anywhere;
+}
+.pending-card-prompt summary { cursor: pointer; font-weight: 550; color: var(--oxlyc-accent); }
+.pending-card-prompt .drama-writing-field-heading { margin-block-start: 12px; }
+.pending-card-prompt p { line-height: 1.7; user-select: text; white-space: pre-wrap; }
+.pending-card-prompt > small { display: block; margin-top: 8px; color: var(--oxlyc-ink-70); }

@@ -1,4 +1,4 @@
-const edgeModes = ['reference', 'first_frame', 'last_frame', 'style_ref', 'character_ref', 'composition_ref'] as const
+export const edgeModes = ['reference', 'first_frame', 'last_frame', 'style_ref', 'character_ref', 'composition_ref'] as const
 
 export function isCanvasEdgeMode(value: unknown): value is typeof edgeModes[number] {
   return edgeModes.some(mode => mode === value)

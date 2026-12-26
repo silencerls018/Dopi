@@ -30,7 +30,7 @@ vi.mock('./processStop', async importOriginal => {
 type Send = (frame: WorkBuddyFrame) => void;
 function fixture(onPrompt: (frame: WorkBuddyFrame, send: Send, requests: WorkBuddyFrame[]) => void,
   onReply?: (frame: WorkBuddyFrame, send: Send) => void, beforeSession?: () => void,
-  context?: { tiers: number[]; ignoreSet?: boolean }) {
+  context?: { tiers: number[]; ignoreSet?: boolean }, loadedSessionId?: string) {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
     exitCode: null, signalCode: null, kill: vi.fn(() => { child.emit('close', 0); return true; }) }) as unknown as RpcChild;
   const requests: WorkBuddyFrame[] = [], send: Send = frame => { child.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n'); };
@@ -44,7 +44,7 @@ function fixture(onPrompt: (frame: WorkBuddyFrame, send: Send, requests: WorkBud
           loadSession: true, mcpCapabilities: { http: true }, promptCapabilities: { embeddedContext: true } } } });
         else if (frame.method === 'session/new' || frame.method === 'session/load') {
           beforeSession?.();
-          send({ id: frame.id, result: { ...(frame.method === 'session/new' ? { sessionId: 'native:workbuddy-1' } : {}), models: { currentModelId: 'default-model' },
+          send({ id: frame.id, result: { sessionId: frame.method === 'session/new' ? 'native:workbuddy-1' : loadedSessionId, models: { currentModelId: 'default-model' },
             configOptions: [{ id: 'thought_level', currentValue: 'enabled', options: [{ value: 'low' }, { value: 'high' }, { value: 'enabled' }] },
               ...(context ? [{ id: 'context_window', currentValue: '300000', options: context.tiers.map(value => ({ value: String(value) })) }] : [])] } });
         } else if (frame.method === 'session/set_model') send({ id: frame.id, result: {} });
@@ -116,6 +116,34 @@ afterEach(() => {
 });
 
 describe('native WorkBuddy canvas ACP', () => {
+  it('does not open a turn if cancelled during client discovery', async () => {
+    const data = input(), f = fixture(complete), controller = new AbortController(), beginTurn = vi.fn(() => vi.fn());
+    await expect(runWorkBuddyCanvasTurn({ ...data, signal: controller.signal }, deps(f, {
+      beginTurn, resolveEntry: () => { controller.abort(); return { hostExe: 'fixture', installDir: 'fixture' }; },
+    }))).rejects.toThrow();
+    expect(beginTurn).not.toHaveBeenCalled();
+    expect(f.requests).toHaveLength(0);
+  });
+  it('stops before prompting if the restored session belongs to a different conversation', async () => {
+    const data = input(), store = nativeCanvasSessionStore(data);
+    store.write('native:workbuddy-1', 'before');
+    const original = store.read();
+    const f = fixture(complete, undefined, undefined, undefined, 'foreign');
+    await expect(runWorkBuddyCanvasTurn(data, deps(f))).rejects.toThrow('不同会话');
+    expect(f.requests.some(frame => frame.method === 'session/new' || frame.method === 'session/prompt')).toBe(false);
+    expect(store.read()).toEqual(original);
+  });
+  it('discards replayed text while preserving live chunks carrying an explicit false history flag', async () => {
+    const data = input();
+    const f = fixture((frame, send) => {
+      send(update('OLD', { 'codebuddy.ai/historyReplay': true }));
+      send(update('旧稿', { 'codebuddy.ai': { mode: 'history', historyReplay: false } }));
+      send(update('新', { 'codebuddy.ai/historyReplay': false }));
+      send(update('稿', { 'codebuddy.ai': { historyReplay: false } }));
+      complete(frame, send);
+    });
+    await expect(runWorkBuddyCanvasTurn(data, deps(f))).resolves.toMatchObject({ text: '新稿' });
+  });
   it('resumes the same conversation for independent writing without a canvas server, then restores it', async () => {
     const original = input();
     const message = '把这个提示词改成：前景裙摆遮挡，其他内容保持不变。A breathtaking masterpiece';

@@ -4,9 +4,10 @@ import { getDesktopActiveProjectId } from '../../../desktop/activeProject'
 import { isDramaDraftThread } from '../../../../electron/shared/dramaSkill'
 import { isBoundWritingSkillId } from '../../../../electron/shared/boundWritingSkillId'
 import { CANVAS_ASSISTANT_ID } from '../../../../electron/shared/canvasAssistant'
+import { dialogueLabel, type CanvasDialoguePair } from '../../../../electron/shared/canvasDialogue'
 import type { CanvasChatActivity } from '../../../../electron/shared/canvasChat'
 import { focusGuide, selectedCanvasNodes, type CanvasFocus } from '../../../../electron/shared/canvasFocus'
-import { largeSelection, selectionGuide } from '../../../../electron/shared/canvasTurnSelection'
+import { largeSelection, selectionGuide, verifiedSelection } from '../../../../electron/shared/canvasTurnSelection'
 import { canvasTaskHint } from '../../../../electron/shared/canvasTaskHint'
 import { scriptReferenceContext, type CanvasScriptReference } from '../../../../electron/shared/canvasScriptReference'
 import type { AgentAttachmentPayload, AgentsChatResponseDto } from '../../../api/desktopClient'
@@ -34,6 +35,7 @@ type SendGenerationCanvasAgentMessageInput = {
   assetFeedbackCardId?: string
   promptEdit?: import('../../../../electron/shared/canvasPromptEdit').CanvasPromptEdit
   assetReference?: string
+  previousDialogue?: CanvasDialoguePair[]
   message: string
   snapshot: GenerationCanvasSnapshot
   selectedNodes: GenerationCanvasNode[]
@@ -143,8 +145,10 @@ export async function sendGenerationCanvasAgentMessage(
     throw new Error('改词目标和本轮选中的节点不一致，请重新指定节点。')
   }
   const focus = !independent && directory && !input.sceneReference && !input.assetFeedbackCardId && input.assetFeedback !== 'history' ? input.canvasFocus : undefined
-  const ids = selection.map(node => node.id)
-  const paged = directory && input.mode !== 'chat' && largeSelection(ids)
+  // Paging only changes the prompt. Host tools always need the exact send-time selection.
+  const ids = verifiedSelection(selection.map(node => node.id))
+  const bindSelection = directory && input.mode !== 'chat' && ids.length > 0
+  const paged = bindSelection && largeSelection(ids)
   const canvasData = independent ? undefined : directory
     ? { ...(paged ? { selectionCount: ids.length } : { selectedNodeIds: ids }), canvasFocus: focus, ...(input.mode === 'chat' && selection.length
       ? { selectedNodes: formatCanvasForAgent({ nodes: selection, edges: [] }, selection) } : {}) }
@@ -169,8 +173,13 @@ export async function sendGenerationCanvasAgentMessage(
 
   const response = await runWorkbenchAgent({
     prompt,
+    // A chat-only turn and a tool-assisted turn may run in different sessions.
+    // Use the existing page-material channel so history never enters the command.
+    ...(independent && directory && input.previousDialogue?.length && {
+      crewInput: { scope: 'page' as const, label: dialogueLabel, text: JSON.stringify(input.previousDialogue) },
+    }),
     canvasTurnContext,
-    ...(paged && { canvasSelectionIds: ids }),
+    ...(bindSelection && { canvasSelectionIds: ids }),
     ...(input.roleId === CANVAS_ASSISTANT_ID && !input.buildPrompt && input.mode !== 'chat'
       ? { canvasToolMode: input.mode || 'agent' } : {}),
     ...(input.buildPrompt ? {} : { systemPrompt: staticSystemPrompt }),

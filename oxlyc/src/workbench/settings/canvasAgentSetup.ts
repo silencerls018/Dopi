@@ -1,4 +1,4 @@
-import type { NativeCanvasAgent, NativeCanvasBridge } from '../../../electron/shared/nativeCanvas'
+import { supportsWindowsClientPath, type NativeCanvasAgent, type NativeCanvasBridge } from '../../../electron/shared/nativeCanvas'
 import type { NativeNetworkProvider } from '../../../electron/ai/nativeAccountNetworkTypes'
 import type { NativeMediaProvider } from '../../desktop/nativeMediaBridgeTypes'
 import { isCanvasSetupClient, supportsZCodeInstall, TRAE_CN_DESKTOP_RELEASE, type CanvasSetupClient } from '../../../electron/shared/canvasClientSetup'
@@ -29,6 +29,11 @@ export const canvasAgentSetup: Record<NativeCanvasAgent, CanvasAgentSetup> = {
 export type CanvasAgentConnectionState = 'unchecked' | 'notInstalled' | 'installed' | 'needLogin' | 'modelsPending' | 'noModels' | 'ready' | 'error'
 export function canInstallCanvasClient(agent: NativeCanvasAgent): agent is CanvasSetupClient {
   return isCanvasSetupClient(agent) && (agent !== 'zcode' || supportsZCodeInstall(getDesktopBridge()?.platform))
+}
+
+export function canChooseClientPath(client: NativeCanvasAgent) {
+  const bridge = getDesktopBridge()
+  return bridge?.platform === 'win32' && !!bridge.nativeCanvas?.clientPath && supportsWindowsClientPath(client)
 }
 
 export function canvasAgentDownloadUrl(agent: NativeCanvasAgent) {

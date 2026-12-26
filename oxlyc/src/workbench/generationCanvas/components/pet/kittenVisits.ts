@@ -2,19 +2,23 @@ import type { KittenMotion } from './kittenMotion'
 import type { kittenPerches } from './kittenPerches'
 import type { PetPoint } from './petPaths'
 import { distance } from './petStage'
-import type { PuppyEvents, KittenGame, KittenVisit } from './puppyBond'
+import type { PuppyEvents, KittenVisit } from './puppyBond'
+import { kittenGames } from './puppyKitten'
+import { createShuffleBag } from './petShuffle'
 import type { PlasmaPose } from './usePetPlasma'
 
 type Field = ReturnType<typeof kittenPerches>
 type Wait = (ms: number) => Promise<void>
-const games: KittenGame[] = ['nose', 'pounce', 'nap']
 const visits = ['cuddle', 'tickle', 'flowers'] as const
 
 export function kittenVisits(host: HTMLElement, actor: HTMLButtonElement, m: KittenMotion,
   puppy: { current?: PuppyEvents }, cancel: () => void) {
   let visit: KittenVisit | undefined
   let playing = false
-  let game = 0, turn = 0
+  let turn = 0, first = true
+  const draw = createShuffleBag(kittenGames, () => first ? 0 : Math.random())
+  let next = draw()
+  first = false
   const observed = new MutationObserver(() => {
     if (playing && !actor.dataset.kittenReady) cancel()
   })
@@ -50,33 +54,18 @@ export function kittenVisits(host: HTMLElement, actor: HTMLButtonElement, m: Kit
     const west = dog.closest('.garden-puppy')?.getAttribute('data-west') === 'true'
     for (const left of [west, !west]) {
       if (!side(field, feet, left, 81)) continue
-      const kind = games[game % games.length]
+      const kind = next
       visit = puppy.current.meetKitten(kind, left, cancel)
       if (!visit) continue
-      const target = { x: visit.feet.x + (left ? -58 : 58), y: visit.feet.y - 3 }
-      game++
+      // Leave room between the two faces for the ball or butterfly.
+      const gap = kind === 'yarn' || kind === 'butterfly' ? 79 : 58
+      const target = { x: visit.feet.x + (left ? -gap : gap), y: visit.feet.y - 3 }
       return async (wait: Wait) => {
         m.cat.dataset.game = kind
         await wait(m.leap(target))
-        m.pose('rest', 'land', left)
-        visit?.arrive()
-        if (kind === 'nose') {
-          m.pose('rest', 'peek')
-          await wait(1250)
-          m.pose('cuddle', 'purr')
-          await wait(2900)
-        } else if (kind === 'pounce') {
-          m.pose('startled', 'swat')
-          await wait(1100)
-          m.pose('startled', 'startle')
-          await wait(860)
-          m.pose('rest', 'knead')
-          await wait(2400)
-        } else {
-          await wait(1550)
-          m.pose('cuddle', 'sleep')
-          await wait(6000)
-        }
+        const ms = visit?.arrive((pose, trick) => m.pose(pose, trick, left)) ?? 0
+        if (ms) next = draw()
+        await wait(ms)
         release()
       }
     }

@@ -26,6 +26,7 @@ function confirmedLogout(ipc: Pick<IpcRenderer, 'invoke'>): NonNullable<NativeCa
 
 export function createNativeCanvasBridge(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListener'>): NativeCanvasBridge {
   return {
+    directApi: true,
     reserveTurn: scope => ipc.invoke('oxlyc:native-canvas:reserve-turn', scope),
     usage: () => ipc.invoke('oxlyc:native-canvas:usage'),
     textCompatibility: () => ipc.invoke('oxlyc:native-canvas:text-compatibility'),
@@ -41,6 +42,7 @@ export function createNativeCanvasBridge(ipc: Pick<IpcRenderer, 'invoke' | 'on' 
     verifyDoubaoChatAccount: (projectId, canvasId, threadId, accountKey) =>
       ipc.invoke('oxlyc:native-canvas:verify-doubao-chat-account', projectId, canvasId, threadId, accountKey),
     clientSetup: () => ipc.invoke('oxlyc:native-canvas:client-setup'),
+    clientPath: (agent, action) => ipc.invoke('oxlyc:native-canvas:client-path', agent, action),
     refreshClients: client => client === undefined ? ipc.invoke('oxlyc:native-canvas:refresh-clients')
       : ipc.invoke('oxlyc:native-canvas:refresh-clients', client),
     installClient: (agent, action) => ipc.invoke('oxlyc:native-canvas:install-client', agent, action),

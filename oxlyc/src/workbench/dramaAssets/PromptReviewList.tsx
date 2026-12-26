@@ -1,8 +1,9 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { IconBox, IconBuildingSkyscraper, IconChevronDown, IconPencil, IconUser } from '@tabler/icons-react'
 import { promptChangeForCard } from '../../../electron/shared/drama/assetPromptReview'
-import { wardrobeEditPrompt } from '../../../electron/shared/drama/wardrobeEdit'
+import { assetCardPrompt } from '../../../electron/shared/drama/wardrobeEdit'
 import { imagePromptBody } from './imagePromptBody'
+import { PromptTextActions } from './PromptTextActions'
 import { categoryNames } from './librarySession'
 import { assetNeedsWriting } from './model'
 import type { PromptReview } from './promptReviewCheckpoint'
@@ -22,11 +23,13 @@ const edited = ({ asset }: Change) => asset.prompt !== asset.sourcePrompt
 function ComparePair({ current, next, label = '提示词' }: { current?: string; next?: string; label?: string }) {
   return <div className="prompt-review-pair">
     <div>
-      <strong>当前{label}</strong>
+      <div className="drama-writing-field-heading"><strong>当前{label}</strong>
+        {current?.trim() && <PromptTextActions label={'当前' + label} text={current} />}</div>
       <p>{current?.trim() ? current : <span>暂无</span>}</p>
     </div>
     <div>
-      <strong>新{label}</strong>
+      <div className="drama-writing-field-heading"><strong>新{label}</strong>
+        {next?.trim() && <PromptTextActions label={'新' + label} text={next} />}</div>
       <p>{next?.trim() ? next : <span>应用后移除</span>}</p>
     </div>
   </div>
@@ -34,7 +37,7 @@ function ComparePair({ current, next, label = '提示词' }: { current?: string;
 
 function PromptComparison({ change }: { change: Change }) {
   const { asset, editPrompt, statePrompts } = change
-  const current = wardrobeEditPrompt(asset) ?? asset.prompt
+  const current = assetCardPrompt(asset)
   const reference = [...new Set(asset.dependencies.map(dep => dep.editPrompt).filter(Boolean))].join('\n\n')
   const previousStates = new Map(asset.statePrompts?.map(state => [state.label, state]))
   const nextStates = new Map(statePrompts?.map(state => [state.label, state]))

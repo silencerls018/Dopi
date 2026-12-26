@@ -178,6 +178,8 @@ describe('project-owned generation previews', () => {
     expect(canSubmitDramaGenerationReview(snapshot, updated)).toBe(true)
     expect(canSubmitDramaGenerationReview(snapshot, { ...updated, imagePromptLanguage: 'en' })).toBe(true)
     expect(canSubmitDramaGenerationReview(snapshot, { ...updated, imagePromptLanguage: 'zh' })).toBe(false)
+    expect(canSubmitDramaGenerationReview(snapshot, { ...updated, library: { ...updated.library,
+      visualProfile: { fields: { genre: { value: '电影', source: 'manual' } } } } })).toBe(false)
     const manifest = { ...snapshot, projectPlan: { waves: [['coat']], pausedIds: [], blocked: [] } }
     expect(canSubmitDramaGenerationReview(manifest, updated, [])).toBe(false)
     expect(canSubmitDramaGenerationReview(manifest, updated)).toBe(true)

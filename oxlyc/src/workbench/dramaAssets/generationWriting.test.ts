@@ -244,7 +244,7 @@ it('将本次原型与穿搭要求提供给写词 Skill，更换服装或同名�
   vi.mocked(requestSkillWorkDraft).mockResolvedValue(JSON.stringify({ assets: [{ id: 'ticket', prompt: 'Wear a velvet coat.' }] }))
   const saved = (await prepareDramaImageWriting(settings)).get('ticket')!
   const task = vi.mocked(requestSkillWorkDraft).mock.calls[0][0].prompt
-  expect(task).not.toContain('单幅真人电影剧照')
+  expect(task).not.toContain('普通人物底图采用单人定妆照')
   expect(task).toContain('"requestedOutfit":"红色丝绒外套"')
   expect(task).toContain('"characterReference":"角色原型"')
   expect(task).toContain('"name":"服装节点"')
@@ -259,7 +259,7 @@ it('将本次原型与穿搭要求提供给写词 Skill，更换服装或同名�
   expect(requestSkillWorkDraft).toHaveBeenCalledTimes(4)
 })
 
-it('用通用写词 Skill 重写旧人物参考图时，按场次写剧照并把成品原样送图', async () => {
+it('通用写词 Skill 得到定妆背景建议与原文依据，成品按 Skill 原样送图', async () => {
   const profile = { source: 'ksrmj', mode: 'external' as const, fingerprint: '5'.repeat(64) }
   const old = 'Character reference. Full body, three-quarter stance, plain dark brown background.'
   const quote = '妮刻娅看见了，笑起来，向他伸出一只手。'
@@ -271,7 +271,7 @@ it('用通用写词 Skill 重写旧人物参考图时，按场次写剧照并把
   vi.mocked(requestSkillWorkDraft).mockResolvedValueOnce(still)
   await runDramaGenerationBatch({ ...options(), assets: [portrait] })
   const task = vi.mocked(requestSkillWorkDraft).mock.calls[0][0].prompt
-  for (const part of ['单幅真人电影剧照', '一个机位', old, '宫殿寝室', quote]) expect(task).toContain(part)
+  for (const part of ['纯灰色背景', '一个机位', old, '宫殿寝室', quote]) expect(task).toContain(part)
   expect(generateDramaImage).toHaveBeenCalledWith(expect.objectContaining({ writing: expect.objectContaining({ prompt: still }) }))
   expect(portrait.prompt).toBe(old)
 })
@@ -291,6 +291,30 @@ it.each([
   expect(vi.mocked(requestSkillWorkDraft).mock.calls[0][0].boundSkill).toMatchObject({ name, fingerprint: profile.fingerprint })
   expect(sent).not.toContain('完整前缀')
   expect(generateDramaImage).toHaveBeenCalledWith(expect.objectContaining({ writing: expect.objectContaining({ profile, prompt }) }))
+})
+
+it('视觉设定影响写词上下文和缓存，主动重写跳过两种复用路径并保留自定义 Skill 的成品', async () => {
+  const profile = { source: 'custom', mode: 'external' as const, fingerprint: 'a'.repeat(64) }
+  api.bindWritingSkill.mockResolvedValue({ name: profile.source, description: '', id: 'writing-bound:' + profile.fingerprint, fingerprint: profile.fingerprint })
+  const signed = { ...card, prompt: '旧正文', writingProfile: profile }
+  const options = { ...input, assets: [signed] }
+  vi.mocked(requestSkillWorkDraft).mockResolvedValue('自定义正文。')
+  expect((await prepareDramaImageWriting(options)).get(card.id)?.prompt).toBe('旧正文')
+  await prepareDramaImageWriting({ ...options, forceRewrite: true })
+  expect(requestSkillWorkDraft).toHaveBeenCalledTimes(1)
+  const project = (value: string) => ({ ...doc, library: { ...doc.library,
+    visualProfile: { fields: { era: { value, source: 'manual' as const } } } } })
+  const prepared = (await prepareDramaImageWriting({ ...options, doc: project('新世纪') })).get(card.id)!
+  expect(prepared.prompt).toBe('自定义正文。')
+  expect(vi.mocked(requestSkillWorkDraft).mock.calls[1][0].prompt).toContain('新世纪')
+  const cached = (era: string) => ({ ...options, doc: storeDramaSkillPrompt(project(era), card.id, prepared) })
+  await prepareDramaImageWriting(cached('新世纪'))
+  expect(requestSkillWorkDraft).toHaveBeenCalledTimes(2)
+  await prepareDramaImageWriting({ ...cached('新世纪'), forceRewrite: true })
+  await prepareDramaImageWriting(cached('近未来'))
+  expect(requestSkillWorkDraft).toHaveBeenCalledTimes(4)
+  expect(vi.mocked(requestSkillWorkDraft).mock.calls[3][0].prompt).toContain('近未来')
+  expect(signed.prompt).toBe('旧正文')
 })
 
 it('读到替换后的规则才写词，已按当前版本确认的卡片直接送图，不改资产原词', async () => {

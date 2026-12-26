@@ -1,9 +1,58 @@
 import { describe, expect, it } from 'vitest'
 import { dramaHeadingLanguage, dramaPromptReadingVersions, inspectDramaPromptText, resolveDramaPromptText } from './promptLanguage'
 import { dramaAssetPromptVersions, importDramaMasterTable } from './model'
+import { basicPortraitPrompt } from './characterBases'
+import { assetReviewPrompt, prepareAssetPrompt } from './assetWriting'
 
 const zh = '夜里的候车室，一盏钨丝灯照亮窗边。'
 const en = 'A tungsten lamp lights the window of a waiting room at night.'
+describe('built-in portrait framing and prompt languages', () => {
+  const english = 'The hunter stands beside a stream at the edge of the dark forest, watching the winter sunlight move over the ground.'
+  const chinese = '猎人站在森林边缘的小溪旁，低头看着冬日的阳光从地面上缓缓移动。'
+  const lead = '单幅真人电影剧照，画面中只出现一次该角色。'
+  const englishLead = 'A single live-action film still. The character appears only once in the frame. '
+
+  it('keeps an English base portrait usable when the writer omitted the language flag', () => {
+    const { assets } = importDramaMasterTable({ assets: { 人物资产: [['猎人', '01', english]], 场景资产: [], 道具资产: [] },
+      roles: [], rows: [], scene_index: [{ sc: '01', scname: '林地' }] })
+    const builtin = { mode: 'builtin' as const, source: 'prompt-skill', fingerprint: '', promptSkillId: '' }
+    const { prompt } = prepareAssetPrompt(assetReviewPrompt(assets[0], { prompt: english }), builtin, false, assets)
+    const studio = '单人定妆照，画面中只出现一次该角色。纯灰色背景。'
+    expect(prompt).toBe('Single-character studio portrait. The character appears only once in the frame. Solid neutral gray background. ' + english)
+    expect(basicPortraitPrompt(prompt)).toBe(prompt)
+    expect(basicPortraitPrompt(lead + english)).toBe(prompt)
+    expect(basicPortraitPrompt(studio + english)).toBe(prompt)
+    expect(basicPortraitPrompt('"' + english + '"')).toMatch(/^Single-character studio portrait\./)
+    expect(basicPortraitPrompt(lead + 'An actor with a badge reading "商会".')).toMatch(/^Single-character studio portrait\./)
+    expect(basicPortraitPrompt(chinese)).toBe(studio + chinese)
+    expect(basicPortraitPrompt(english, 'zh')).toBe(studio + english)
+    expect(basicPortraitPrompt('纯白色背景。灰眼睛。')).not.toContain('纯灰色背景')
+    expect(basicPortraitPrompt('Solid black background. Brown eyes.')).not.toContain('gray background')
+    expect(resolveDramaPromptText(prompt, 'zh')).toBe(prompt)
+  })
+
+  it('never treats an old framing sentence as a standalone translation or removes original text', () => {
+    for (const text of [lead + english, lead + 'English: ' + english, lead + '\r\n' + english,
+      '单人正面全身形象照，人物从头到脚完整入画。' + english, englishLead + '\n\n' + chinese + '天色渐暗。']) {
+      expect(dramaPromptReadingVersions(inspectDramaPromptText(text))).toEqual({ kind: 'single', text })
+      expect(resolveDramaPromptText(text, 'zh')).toBe(text)
+      expect(resolveDramaPromptText(text, 'en')).toBe(text)
+    }
+  })
+
+  it('keeps the original language spans editable and genuinely unclear versions blocked', () => {
+    const labelled = lead + '中文：' + chinese + '\nEnglish: ' + english
+    expect(inspectDramaPromptText(labelled)).toEqual({ kind: 'pair', zh: chinese, en: english })
+    expect(inspectDramaPromptText(lead + chinese + '\nEnglish: ' + english)).toEqual({ kind: 'pair', zh: lead + chinese, en: english })
+    for (const text of [lead + chinese + '\n\n' + english, lead + '白色背景。\nA white background.',
+      lead + '黑衣猎人。\n' + english, lead + 'English: ' + english + '\nEnglish: Another draft.',
+      labelled + '\nEnglish: Another draft.', '单幅真人电影剧照，画面中只有一个人，穿旧风衣。\n' + english]) {
+      expect(inspectDramaPromptText(text)).toEqual({ kind: 'ambiguous', text })
+      expect(() => resolveDramaPromptText(text, 'en')).toThrow('边界不清')
+    }
+  })
+})
+
 describe('explicit and unmarked drama prompts', () => {
   it.each([
     [zh + ' English: ' + en, zh, en],

@@ -11,6 +11,7 @@ describe('garden kitten interactions', () => {
     expect(petFreeForKitten({ pose: 'toyHug', plaything: 'yarn' })).toBe(true)
     expect(petFreeForKitten({ pose: 'land', pastime: 'tower' })).toBe(true)
     const busy: PetFrame[] = [
+      { pose: 'reach', pastime: 'flowers', duet: true },
       { pose: 'land' }, { pose: 'walk' }, { pose: 'bunnyNap' }, { pose: 'sleep' },
       { pose: 'idle', menu: { x: 30, y: 40 } }, { pose: 'idle', work: 'writing' },
       { pose: 'peek', peek: 'eyes' }, { pose: 'reach', knock: 'left' },

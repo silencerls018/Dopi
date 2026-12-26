@@ -1,5 +1,5 @@
 import { getDesktopBridge } from '../../../../desktop/bridge'
-import { requestSkillWorkDraft } from '../../../dramaAssets/skillAssistant'
+import { resolveDirectExecution } from '../../../dramaAssets/dramaExecutionSelection'
 import type { CanvasAssistantPreferences } from '../../agent/canvasAssistantPreferences'
 import { canvasToolReply } from '../../agent/canvasToolReply'
 import { listNativeCanvasModels } from '../../agent/nativeCanvasClient'
@@ -21,6 +21,7 @@ type Request = {
 // Resolve the same effective choice as the main composer, including an
 // account default when the user has never changed the model in this scene.
 async function resolveWriter(preferences: CanvasAssistantPreferences, en: boolean) {
+  if (preferences.mode === 'direct') return { execution: await resolveDirectExecution(preferences, en) }
   if (preferences.mode === 'hermes') {
     const data = await getDesktopBridge()?.roleProfiles?.canvasTextApi?.(preferences.hermesModel)
     const { choice, ready } = effectiveHermesCanvasModel(data)
@@ -51,11 +52,12 @@ export async function writePetArtPrompt({ projectId, canvasId, preferences, page
   signal.throwIfAborted()
   const writer = await resolveWriter(preferences, en)
   signal.throwIfAborted()
-  const text = await requestSkillWorkDraft({
-    projectId, canvasId, preferences, signal, ...writer,
-    skillId: '', writingSkillName: en ? 'Garden mail' : '花圃来信',
-    prompt: petArtBrief(page, en), onStatus: () => {}, onReplyProgress: onProgress,
-  })
+  const { requestWriting } = await import('../../../dramaAssets/promptRewrite')
+  signal.throwIfAborted()
+  const text = await requestWriting({
+    projectId, canvasId, preferences, signal, writingExecution: writer.execution,
+    expectedDoubaoAccount: writer.expectedDoubaoAccount, onStatus: () => {}, onReplyProgress: onProgress,
+  }, undefined, petArtBrief(page, en), en ? 'Garden mail' : '花圃来信')
   signal.throwIfAborted()
   const reply = canvasToolReply(text || '')
   const prompt = reply.text.trim().replace(/^\x60{3}(?:text|plaintext)?\s*\n([\s\S]*?)\n\x60{3}$/i, '$1').trim()

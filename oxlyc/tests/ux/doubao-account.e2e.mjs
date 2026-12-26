@@ -16,7 +16,7 @@ const base=${JSON.stringify(path.join(root,'dist-electron'))};
 const off=async()=>({installed:false,loggedIn:false,enabled:false,running:false,checkState:'unavailable',message:'',model:'',models:[]});
 for(const [name,fn] of [['qoder','getQoderAgentStatus'],['workbuddy','getWorkBuddyAgentStatus'],['codex','getCodexAgentStatus'],['antigravity','getAntigravityAgentStatus']])require(base+'/ai/'+name+'Agent/service.js')[fn]=off;
 const runtime=require(base+'/ai/doubaoAgent/runtime.js');
-runtime.resolveDoubaoLocation=()=>({executablePath:'C:/fixture/Doubao.exe',dataDir:'C:/fixture/User Data'});
+runtime.discoverDoubaoLocation=async()=>({executablePath:'C:/fixture/Doubao.exe',dataDir:'C:/fixture/User Data'});
 runtime.probeDoubao=async()=>({account:'isolated-ui',version:'2.32.6',models:[{id:'快速',nativeId:'0',name:'快速',isDefault:true,protocol:{key:'0',ndt:0,provider:''}},{id:'专家',nativeId:'3',name:'专家',protocol:{key:'3',ndt:3,provider:''}}]});
 runtime.runDoubao=async()=>{throw Error('UI test must not generate')};
 require(base+'/main.js');

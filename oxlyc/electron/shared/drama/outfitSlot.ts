@@ -4,7 +4,7 @@ const instruction = '换上' + outfitSlot
 
 export function showOutfitSlot(note: string) {
   if (note.includes(outfitSlot)) return note
-  const head = note.match(/^(?:沿用图1[^。\n]+。)?(?:(?:脱下|脱掉|脱去|换下|摘下|取下)[^。，,；;\n]+[。，,；;\n])*/u)?.[0] ?? ''
+  const head = note.match(/^(?:(?:沿用|保留)图1[^。\n]+。)?(?:(?:脱下|脱掉|脱去|换下|摘下|取下)[^。，,；;\n]+[。，,；;\n])*/u)?.[0] ?? ''
   const rest = note.slice(head.length)
   return head + instruction + (rest ? '，' + rest : '。')
 }

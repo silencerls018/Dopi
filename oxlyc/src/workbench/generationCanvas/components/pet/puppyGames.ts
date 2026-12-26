@@ -2,9 +2,21 @@ import type { PetPoint } from './petPaths'
 import { petRoute } from './petVisitPath'
 import { distance, PET_SIZE, type Garden } from './petStage'
 import type { PuppyContact } from './puppyBond'
+import type { PuppyPose } from './PuppySprite'
 import { planScatter } from './petToyLayout'
 import { toyFlight } from './petToyMotion'
 import { puppyLanding, puppyRoute } from './puppyPaths'
+
+// Short stationary routines also fit within the leash. Leave a full
+// animation cycle for the roll, the sleeping bubble and the landing.
+export const puppySolos = {
+  roll: [['roll', 1580]],
+  feed: [['eat', 3800]],
+  sneeze: [['sniff', 1440], ['sit', 460], ['shake', 760], ['lick', 1040]],
+  bounce: [['bow', 620], ['pat', 960], ['sniff', 1440]],
+  dream: [['lie', 980], ['sleep', 3500], ['jump', 730], ['shake', 770]],
+} as const satisfies Record<string, readonly [PuppyPose, number][]>
+export type PuppySolo = keyof typeof puppySolos
 
 // Offsets from the two actors' feet in garden coordinates. Only Ranran
 // scales with the user's preference. Mirror the pair, not either offset.

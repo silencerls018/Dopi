@@ -5,14 +5,12 @@ import { generationFollowup } from './canvasGenerationFollowup'
 // Hints are a shortlist for discovery only. Never execute, grant a write, or load
 // a skill body based on this classification. Explicit packages always win.
 function creativeMethod(text: string): CanvasCreativeSkillName | undefined {
-  if (!/写|做|生成|改|创作|规划|设计|制作|绘|拆|画|优化|调整|续|出一|给我|速推/u.test(text)) return
-  if (/(?:速推|快速|精简|全自动).*(?:剧本|分镜|视频提示词)|速推剧/u.test(text)) return 'quick-video-prompts'
+  if (!/写|做|生成|改|创作|规划|设计|制作|绘|拆|画|优化|调整|续|出一|给我/u.test(text)) return
   const methods: CanvasCreativeSkillName[] = []
   if (/角色设定图|定妆图|人物三视图|角色三视图/u.test(text)) methods.push('character-reference')
   if (/场景设定图|场景多机位|空间参考图|场景三视图/u.test(text)) methods.push('scene-reference')
   if (/分镜关键帧|分镜图|故事板|分镜首尾帧/u.test(text)) methods.push('storyboard-keyframes')
   else if (/拆(?:成|为|一下)?分镜|分镜(?:表|脚本|时序)|视频分段/u.test(text)) methods.push('video-segments')
-  else if (/(?:撰写|写|创作|续写|改写|修改|扩写).{0,8}剧本/u.test(text)) methods.push('narrative-script')
   if (methods.length === 1) return methods[0]
 }
 

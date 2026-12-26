@@ -116,11 +116,11 @@ export function canvasPromptTask(task: Task) {
   }
   const parent = bound && !cardQuestion && question && feedback && (!question.promptTarget || sourceAnswer(text, question, choice)
     || question.promptTarget && feedback.source && !canvasPromptRevision(text)
-    || feedback.sourceQuestion && /^(?:提示词|原词|重写|重新写|照刚才|按刚才)/u.test(text)) ? bound.user : write?.parent
+    || feedback.unresolvedSource && /^(?:提示词|原词|重写|重新写|照刚才|按刚才)/u.test(text)) ? bound.user : write?.parent
   const prior = feedback && parent ? authoredRequest(history, parent, canvasId) : ''
   const instruction = prior && prior !== text ? '本次改词的原始要求（按原话逐项执行，仅在本轮授权范围内操作）：\n'
     + prior + '\n\n用户本次补充或选择的原稿来源：\n' + text : text
   const promptEdit = !feedback ? write?.edit : undefined
-  const revisionNodeId = feedback?.mode === 'prompt' && !feedback.sourceQuestion ? feedback.target?.id : undefined
+  const revisionNodeId = feedback?.mode === 'prompt' && !feedback.unresolvedSource ? feedback.target?.id : undefined
   return { feedback, instruction, promptEdit, error: write?.error, parentUserId: parent?.id, revisionNodeId }
 }

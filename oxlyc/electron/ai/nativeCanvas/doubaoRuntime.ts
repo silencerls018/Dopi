@@ -49,7 +49,7 @@ function pendingRun(workspace: string) {
 export async function runDoubaoCanvasTurn(input: NativeCanvasTurnInput, dependencies: Dependencies = {}): Promise<NativeCanvasResult> {
   input.signal.throwIfAborted()
   if (!input.message.trim()) throw new Error('请输入消息')
-  const attachmentError = doubaoChatAttachmentError('doubao', input.attachments)
+  const attachmentError = doubaoChatAttachmentError('doubao', input.attachments, input.message)
   if (attachmentError) throw new Error(attachmentError)
   if (input.skills.length > 1 && !(input.execution && input.skills.length === 2
     && input.skills[0].name === 'drama-master-table' && isBoundWritingSkillId(input.skills[1].id))) throw new Error('每条消息只能选择一个 Skill')

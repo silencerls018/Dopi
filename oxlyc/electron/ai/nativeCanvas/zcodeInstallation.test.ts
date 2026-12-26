@@ -64,6 +64,18 @@ it('finds an existing custom Windows installation before offering an installer',
   expect((await resolveZCodeRuntime(options))?.desktopPath).toBe(files.desktop)
 })
 
+it('prefers a complete running desktop over the standard installation and falls back if the client moves', async () => {
+  const options = { home: root, env: { LOCALAPPDATA: root }, platform: 'win32' as const }
+  const other = writeFixture(path.join(root, '工具 位置'))
+  const standard = writeFixture(path.join(root, 'Programs/ZCode'))
+  const windowsLocations = async () => [other.desktop]
+  expect((await discoverZCodeInstallation({ ...options, windowsLocations }))?.desktopPath).toBe(other.desktop)
+  fs.unlinkSync(other.cli)
+  expect((await discoverZCodeInstallation({ ...options, windowsLocations }))?.desktopPath).toBe(standard.desktop)
+  expect((await discoverZCodeInstallation({ ...options, windowsLocations: async () => { throw Error('offline') } }))?.desktopPath)
+    .toBe(standard.desktop)
+})
+
 it('follows a relocated desktop data directory only when connecting and preserves isolated overrides', async () => {
   const options = { home: root, env: { LOCALAPPDATA: root }, platform: 'win32' as const }
   writeFixture(path.join(root, 'Programs/ZCode'))

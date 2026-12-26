@@ -11,10 +11,12 @@ import { observeCanvasReadiness } from '../../src/workbench/generationCanvas/loa
 import { createGenerationNode } from '../../src/workbench/generationCanvas/model/graphOps'
 import { useGenerationCanvasStore as canvas } from '../../src/workbench/generationCanvas/store/generationCanvasStore'
 import { useWorkbenchStore } from '../../src/workbench/workbenchStore'
-import { useProjectCanvasStore } from '../../src/workbench/project/projectCanvasStore'
+import { switchProjectCanvas, useProjectCanvasStore } from '../../src/workbench/project/projectCanvasStore'
 import { setCanvasPerformanceMode } from '../../src/media/canvasPerformanceStore'
 
-window.oxlycDesktop = { modelCatalog: {
+window.oxlycDesktop = { workspace: {
+  activateSceneFolder: async ({ name }) => ({ ok: true, name, relativePath: name }),
+}, modelCatalog: {
   listVendors: () => [], listModels: () => [], listMappings: () => [],
   health: () => ({ ok: true, issues: [], byKind: [], counts: {} }),
 }, projects: { list: async () => [] }, assets: { list: async () => ({ items: [] }) }, previewCache: {
@@ -25,7 +27,7 @@ await i18n.changeLanguage('zh-CN')
 let revision = 0
 function load(kind = 'images', readingMs = 150) {
   const id = `loading-test-${++revision}`
-  const finish = beginCanvasProjectOpening(id)
+  const finish = beginCanvasProjectOpening(id, useProjectCanvasStore.getState().projectId)
   useWorkbenchStore.setState({ activeCategoryId: 'shots', categoryViewports: { shots: { zoom: .7, offset: { x: 20, y: 80 } } } })
   const nodes = kind === 'empty' ? [] : Array.from({ length: 3 }, (_, i) => ({
     ...createGenerationNode({ id: `n${i}`, kind: kind === 'text' ? 'text' : 'image', x: i === 2 ? 12000 : 50 + i * 650, y: 80 }),
@@ -35,11 +37,15 @@ function load(kind = 'images', readingMs = 150) {
   canvas.getState().restoreSnapshot({ nodes, edges: [], groups: [], selectedNodeIds: [] })
   const request = useCanvasOpeningStore.getState().request
   window.setTimeout(() => {
-    if (useCanvasOpeningStore.getState().request === request) useProjectCanvasStore.setState({ projectId: id, activeCanvasId: 'main' })
+    if (useCanvasOpeningStore.getState().request !== request) return
+    useProjectCanvasStore.setState({ projectId: id, activeCanvasId: 'main', canvases: [
+      { id: 'main', name: '1-1', createdAt: 1, updatedAt: 1, snapshot: { nodes, edges: [], groups: [] } },
+      { id: 'empty', name: '1-2', createdAt: 1, updatedAt: 1, snapshot: { nodes: [], edges: [], groups: [] } },
+    ] })
   }, Math.min(60, readingMs / 2))
   window.setTimeout(finish, readingMs)
 }
-Object.assign(window, { loadingTest: { load, canvas, workbench: useWorkbenchStore, opening: useCanvasOpeningStore, observeCanvasReadiness, setCanvasPerformanceMode } })
+Object.assign(window, { loadingTest: { load, switchProjectCanvas, canvas, workbench: useWorkbenchStore, opening: useCanvasOpeningStore, observeCanvasReadiness, setCanvasPerformanceMode } })
 load('images', 1200)
 createRoot(document.getElementById('root')!).render(<MantineProvider>
   <header data-fixture-toolbar style={{ position: 'fixed', inset: '0 0 auto 0', height: 48 }}>工具栏</header>

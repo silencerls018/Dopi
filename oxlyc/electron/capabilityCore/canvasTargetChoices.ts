@@ -5,6 +5,18 @@ type Candidate = ReturnType<typeof findCanvasNodes>['nodes'][number]
 type Matches = { title: string; canvasId: string; nodes: Candidate[]; more: boolean }
 export type CanvasTargetChoice = Pick<CanvasChatQuestion, 'prompt' | 'options'> & { targetsByOption?: Map<string, string[]> }
 
+/** A filtered page may reveal a tie, but it cannot disprove a previously seen one. */
+export function updateCanvasTargetChoices(previous: Matches[] | undefined, params: Record<string, unknown>, result: unknown) {
+  const search = (params.titleSearch ?? params.context) as { query?: string; offset?: number; cursor?: string } | undefined
+  if (!search?.query || search.offset || search.cursor) return previous
+  const matches = tiedCanvasTargets({ titleSearch: search }, result)
+  if (params.context && !matches) return previous
+  const canvasId = matches?.canvasId ?? params.targetCanvasId ?? params.expectedCanvasId
+  const title = search.query.toLowerCase()
+  const other = (previous ?? []).filter(group => group.canvasId !== canvasId || group.title.toLowerCase() !== title)
+  return matches ? [...other.slice(-15), matches] : other
+}
+
 /** Only host search receipts supply names and IDs for automatic target questions. */
 export function tiedCanvasTargets(params: Record<string, unknown>, result: unknown): Matches | undefined {
   const query = params.titleSearch as { query?: string; offset?: number } | undefined

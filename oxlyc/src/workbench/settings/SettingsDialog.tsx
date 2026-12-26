@@ -1,7 +1,7 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { Portal } from '@mantine/core'
-import { IconAdjustmentsHorizontal, IconBrain, IconDownload, IconFolder, IconInfoCircle, IconMusic, IconSparkles, IconUserCheck, IconServerBolt } from '@tabler/icons-react'
+import { IconAdjustmentsHorizontal, IconBrain, IconDownload, IconFolder, IconInfoCircle, IconMusic, IconUserCheck, IconServerBolt } from '@tabler/icons-react'
 import { cn } from '../../utils/cn'
 import { SettingsFrame } from './SettingsFrame'
 import { SettingsGroup } from './SettingsGroup'
@@ -33,7 +33,7 @@ const AboutSection = lazyWithChunkBoundary('关于', () => import('./AboutSectio
 const AiModelsSection = lazyWithChunkBoundary('AI 与模型', () => import('./AiModelsSection').then(m => ({ default: m.AiModelsSection })))
 const AgentRuntimeSettings = lazyWithChunkBoundary('AI 运行环境', () => import('./AgentRuntimeSettings').then(m => ({ default: m.AgentRuntimeSettings })))
 const RoleManagementSection = lazyWithChunkBoundary('剧组角色', () => import('./RoleManagementSection').then(m => ({ default: m.RoleManagementSection })))
-const CreationPresetsSection = lazyWithChunkBoundary('创作预设', () => import('./CreationPresetsSection').then(m => ({ default: m.CreationPresetsSection })))
+const CreationPresetsSection = lazyWithChunkBoundary('三视图提示词', () => import('./CreationPresetsSection').then(m => ({ default: m.CreationPresetsSection })))
 const MusicSettingsSection = lazyWithChunkBoundary('音乐', () => import('../music/MusicSettingsSection').then(m => ({ default: m.MusicSettingsSection })))
 
 // 语言用「母语名」直读，不随界面语言翻译——换语言时两个名字都稳定可认（沿用 PR#50 的判断）。
@@ -46,7 +46,6 @@ const TABS: { id: SettingsTab; icon: React.ElementType; labelKey: string }[] = [
   { id: 'file', icon: IconFolder, labelKey: 'settings.tab.file' },
   { id: 'ai', icon: IconBrain, labelKey: 'settings.tab.ai' },
   { id: 'music', icon: IconMusic, labelKey: 'settings.tab.music' },
-  { id: 'presets', icon: IconSparkles, labelKey: 'settings.tab.presets' },
   { id: 'roles', icon: IconUserCheck, labelKey: 'settings.tab.roles' },
   { id: 'general', icon: IconAdjustmentsHorizontal, labelKey: 'settings.tab.general' },
   { id: 'runtime', icon: IconServerBolt, labelKey: 'settings.tab.runtime' },
@@ -59,7 +58,8 @@ export function SettingsDialog({ onClose, initialTab = 'file' }: { onClose: () =
   const [tab, setTab] = React.useState<SettingsTab>(initialTab)
   const libtvConnection = useLibtvConnection()
   const initialAccount = tab === 'libtv' || tab === 'doubao' || tab === 'tapnow' || tab === 'updream' ? tab : undefined
-  const visibleTab = tab === 'models' || initialAccount ? 'ai' : tab
+  // Older shortcuts to presets now land on the prompt controls in General.
+  const visibleTab = tab === 'models' || initialAccount ? 'ai' : tab === 'presets' ? 'general' : tab
   // t 随语言变化重渲，渲染时读 getAppLocale() 即拿最新值（沿用 LanguageMenuButton 的做法）。
   const locale = getAppLocale()
   const [enabled, setEnabled] = React.useState(false)
@@ -160,17 +160,16 @@ export function SettingsDialog({ onClose, initialTab = 'file' }: { onClose: () =
               <AgentRuntimeSettings />
             ) : tab === 'music' ? (
               <MusicSettingsSection />
-            ) : tab === 'presets' ? (
-              <CreationPresetsSection />
             ) : tab === 'roles' ? (
               <div>
                 <RoleManagementSection />
                 <CrewCollaborationSection />
               </div>
-            ) : tab === 'general' ? (
+            ) : visibleTab === 'general' ? (
               <div>
                 <InterfaceScalePicker />
                 <div className="mb-6 rounded-oxlyc-lg border border-oxlyc-line bg-oxlyc-paper p-5">
+                  <CreationPresetsSection />
                   <VideoPromptSectionsSection />
                 </div>
                 <SettingsGroup title={t('settings.design.general.controls')}>

@@ -10,12 +10,16 @@ import { canvasScriptRequest, isScenePromptDelivery } from '../../../../electron
 import { CANVAS_ASSISTANT_ID, canvasNativeAssistantRoleId } from '../../../../electron/shared/canvasAssistant'
 import { sendGenerationCanvasAgentMessage } from '../agent/generationCanvasAgentClient'
 import { createCanvasReplyPublisher } from '../agent/canvasReplyPublisher'
+import { canvasDialogue, conversationContext, directCanvasHistory } from '../agent/directCanvasHistory'
+import { promptReceiptRecall } from '../agent/promptReceiptRecall'
+import { templateWritingReply } from '../agent/templateWritingReply'
+import { directToolFailureReply } from '../agent/directToolFailureReply'
 import { sendNativeCanvasMessage, type NativeCanvasAgent, type NativeCanvasSkill } from '../agent/nativeCanvasClient'
 import { nativeCanvasStatusLabel } from '../agent/nativeCanvasStatus'
 import { nativeCanvasAgentNames } from '../agent/nativeCanvasAgents'
 import type { useNextMessageSkill } from '../agent/canvasAssistantPreferences'
 import { getCanvasAssistantConnection, startCanvasAssistantTurn, updateCanvasAssistantTurn, type CanvasAssistantTurn } from '../agent/canvasAssistantTurn'
-import { codexTurnSelection } from '../agent/canvasSteerSelection'
+import { canvasTurnSelection } from '../agent/canvasSteerSelection'
 import { assistantSessionKey } from '../../ai/assistantRoles'
 import { bindDoubaoCanvasThread, getActiveConversationId, getCanvasAssistantRole, updateRoleConversationMessages, isProjectConversationReady, flushPendingConversationWrite } from '../../ai/conversationPersistence'
 import { listThreads } from '../../ai/conversationThreads'
@@ -25,7 +29,7 @@ import { canvasWriterConflictMessage } from '../agent/canvasWriterConflictMessag
 import { canvasToolReply, incompleteReplyText } from '../agent/canvasToolReply'
 import type { WorkbenchAiMessage } from '../../ai/workbenchAiTypes'
 import type { CanvasChatActivity, CanvasChoiceReply } from '../../../../electron/shared/canvasChat'
-import { wardrobeEditPrompt } from '../../../../electron/shared/drama/wardrobeEdit'
+import { assetCardPrompt } from '../../../../electron/shared/drama/wardrobeEdit'
 import { loadAssetFeedbackSource } from '../agent/assetFeedbackSource'
 import { canvasChatRecall, noRecall } from '../agent/canvasChatRecall'
 import { canvasPromptTask } from '../agent/canvasPromptTask'
@@ -36,10 +40,10 @@ import { captureCanvasResults } from '../agent/canvasResultMemory'
 import { canvasFocus, selectedCanvasNodes } from '../../../../electron/shared/canvasFocus'
 import { turnPurpose } from '../../../../electron/shared/canvasTurnPurpose'
 import { referencedChatDraft } from '../agent/independentDraft'
-import { assertCanvasReplyDelivered, verifiedTaskReply } from '../agent/canvasTaskOutcome'
+import { assertCanvasReplyDelivered } from '../agent/canvasTaskOutcome'
+import { createCanvasTurnEvidence } from '../agent/canvasTurnEvidence'
 import type { CanvasTaskAnchor } from '../../../../electron/shared/canvasAssistantQueue'
 import type { usePetReference } from './pet/petChat'
-import { fallbackDirectionQuestion } from '../agent/assetFeedback'
 import { hasFeedbackCardSubject, resolveFeedbackCards } from '../agent/assetFeedbackCards'
 import { cardImageDelivery } from '../agent/assetCardDelivery'
 import { applyCanvasChatActivity, canvasClarificationHistory, settleCanvasChatActivities } from '../agent/canvasChatMessages'
@@ -52,12 +56,12 @@ import { useProjectTaskHistoryState } from '../../project/projectTaskHistoryStat
 import type { AttachmentRequest } from './CanvasAttachmentActions'
 import { expandAttachmentAction, scriptNodeAttachment } from '../agent/attachmentActions'
 import { isScriptDocumentNode } from '../model/scriptDocument'
-import { canvasReplyChoices } from '../agent/canvasReplyChoices'
 import { canvasSkillName, messageWritingSkill } from '../agent/messageWritingSkill'
 import type { useDoubaoCanvasAccountSwitch } from './useDoubaoCanvasAccountSwitch'
 import type { useNativeCanvasAttachments } from './useNativeCanvasAttachments'
 import { canvasAttachmentInScope, doubaoChatAttachmentError, isCanvasPromptDocument, sanitizeCanvasAttachments } from '../../../../electron/shared/canvasAttachments'
 import { canvasDocumentContext } from '../agent/canvasDocumentContext'
+import { directDocumentContext } from '../agent/directDocumentContext'
 import { createCanvasQueueActions, lastQuestionTime, pauseChatQueue } from './useCanvasAssistantQueue'
 import { drainNextCanvasMessage } from '../agent/drainNextCanvasMessage'
 import type { CanvasQueuedMessage } from '../../../../electron/shared/canvasAssistantQueue'
@@ -70,7 +74,7 @@ type Approval = { id: string; kind: 'command' | 'file' | 'canvas'; description: 
 
 type SubmitOptions = {
   projectId: string; canvasId: string; roleId: string; activeThreadId: string
-  paused: boolean; native: boolean; agent: NativeCanvasAgent
+  paused: boolean; native: boolean; apiMode?: boolean; agent: NativeCanvasAgent
   selectedModel: string; reasoningEffort?: string; contextWindow?: number
   hermesModel: CanvasQueuedMessage['hermesModel']
   canUseRuntime: () => boolean
@@ -87,7 +91,7 @@ type SubmitOptions = {
 
 /** One send path for both assistant surfaces, including queued, shortcut and retried messages. */
 export function useCanvasMessageSubmit({
-  projectId, canvasId: panelCanvasId, roleId, activeThreadId, paused, native, agent, selectedModel,
+  projectId, canvasId: panelCanvasId, roleId, activeThreadId, paused, native, apiMode, agent, selectedModel,
   reasoningEffort, contextWindow, hermesModel, availableSkills, nextSkill, files, currentAccount,
   canUseRuntime, prepareReferenceRelease,
   readConnection, getDraft, setDraft, onDirectSubmit, setQueueError, trackPetTurn,
@@ -111,8 +115,8 @@ export function useCanvasMessageSubmit({
       isProjectConversationReady(projectId) && useProjectTaskHistoryState.getState().resettingProjectId !== projectId &&
       !getCanvasAssistantConnection(projectId, roleId, activeThreadId).turn && !row.attachmentError &&
       (project.activeCanvasId === row.canvasId || !!getDesktopBridge()?.nativeCanvas?.reserveTurn && project.canvases.some(c => c.id === row.canvasId)) &&
-      (!native || roleId === canvasNativeAssistantRoleId(row.canvasId, agent))
-  }, [projectId, roleId, activeThreadId, native, agent, doubao, currentAccount, canUseRuntime])
+      (!native && !apiMode || roleId === canvasNativeAssistantRoleId(row.canvasId, apiMode ? 'dopi' : agent))
+  }, [projectId, roleId, activeThreadId, native, apiMode, agent, doubao, currentAccount, canUseRuntime])
   const submit = React.useCallback(function submitMessage(request: string | BlockingAssistantTask, queued?: CanvasQueuedMessage, fromDraft = true, retry?: WorkbenchAiMessage,
     canvasChoice: CanvasChoiceReply | undefined = retry?.canvasChoice ?? queued?.canvasChoice,
     draftTarget?: Pick<CanvasQueuedMessage, 'independent' | 'operationCanvasId' | 'pinnedNodeId' | 'pinnedWireSide' | 'pinnedReferenceId' | 'selectedNodeIds'> & Partial<AttachmentRequest>): boolean {
@@ -142,12 +146,18 @@ export function useCanvasMessageSubmit({
     const history = queued ? thread.messages : canvas.generationAiMessages
     const userMessageIndex = retry ? history.findIndex(message => message.id === retry.id) : history.length
     if (userMessageIndex < 0) return false
-    const context = history.slice(0, userMessageIndex)
+    const api = queued ? queued.hermesModel : hermesModel
+    const directVendorKey = apiMode ? api?.vendorKey : undefined
+    if (directVendorKey && retry?.canvasRequest?.directVendorKey && retry.canvasRequest.directVendorKey !== directVendorKey) {
+      setQueueError('此消息使用了其他 API 服务，请切回原服务重试，或新写一条消息。')
+      return false
+    }
+    const context = doubao && !thread.doubaoAccountKey ? [] : conversationContext(history.slice(0, userMessageIndex), body, directVendorKey)
     const { independent, operationCanvasId, notice } = action || shot || canvasChoice || !fromDraft && !retry && !queued ? {} : conversationScope({
       text: body.trim() ? body : '请查看这些附件。', canvasId,
       previousCanvasId: origin.previousCanvasId, saved: !!(retry || queued),
       operationCanvasId: queued?.operationCanvasId ?? retry?.canvasRequest?.operationCanvasId ?? draftTarget?.operationCanvasId,
-      history: doubao && !thread.doubaoAccountKey ? [] : context,
+      history: context,
       enabled: queued?.independent ?? draftTarget?.independent ?? retry?.canvasRequest?.independent,
       hasSelection: !!(queued?.pinnedNodeId || draftTarget?.pinnedNodeId || retry?.canvasRequest?.pinnedNodeId ||
         (queued?.selectedNodeIds ?? draftTarget?.selectedNodeIds ?? retry?.retrySelectedNodeIds ?? canvas.selectedNodeIds).length),
@@ -180,7 +190,7 @@ export function useCanvasMessageSubmit({
       attachments = sanitizeCanvasAttachments(queued ? queued.attachments : retry ? retry.attachments : direct ? draftTarget?.attachments : fromDraft ? files.snapshot() : [])
       if (pin && isScriptDocumentNode(pin) && !attachments.some(file => file.source?.nodeId === pin.id))
         attachments = sanitizeCanvasAttachments([...attachments, scriptNodeAttachment(pin, projectId, canvasId)])
-      const attachmentError = doubaoChatAttachmentError(native ? agent : undefined, attachments)
+      const attachmentError = doubaoChatAttachmentError(native ? agent : undefined, attachments, body)
       if (attachmentError) throw new Error(attachmentError)
       if (attachments.some(item => item.source && (item.source.projectId !== projectId || item.source.canvasId !== canvasId))) throw new Error('节点附件不属于当前画布，请重新添加。')
     } catch (error) {
@@ -206,10 +216,12 @@ export function useCanvasMessageSubmit({
     }
     const selectionIds = skipCurrent ? [] : shot ? [shot.nodeId] : pinnedNodeId ? [pinnedNodeId] : queued ? queued.selectedNodeIds ?? []
       : retry ? history[userMessageIndex + 1]?.retrySelectedNodeIds ?? (retry.canvasRequest?.revisionNodeId ? [retry.canvasRequest.revisionNodeId] : []) : draftTarget?.selectedNodeIds ?? canvas.selectedNodeIds
-    const availableNodeIds = retry && new Set(nodes.map(n => n.id))
+    const availableNodeIds = (retry || queued) && selectionIds.length && new Set(nodes.map(n => n.id))
     if (availableNodeIds && selectionIds.some(id => !availableNodeIds.has(id))) {
-      setQueueError('原消息引用的节点已移除，请重新指定。')
-      return false
+      const reason = '原消息引用的节点已移除，请重新指定。'
+      if (queued) holdQueued(reason, queued.id)
+      else setQueueError(reason)
+      return !!queued
     }
     // File icons carry an original attachment. Selecting their empty text shell
     // as another input can send the agent down the text-node reading path.
@@ -220,9 +232,11 @@ export function useCanvasMessageSubmit({
       : canvasChatRecall(text, context, { projectId, canvasId, roleId,
           previousCanvasId: !queued && !retry && visibleCanvas ? origin.previousCanvasId : undefined })
     const documentContext = operationCanvasId || action || shot || recall || doubao && !thread.doubaoAccountKey ? undefined
-      : canvasDocumentContext(independent ? context : priorHistory, text, attachments, projectId, canvasId, canvasChoice, !!independent)
+      : (directVendorKey && !attachments.length
+          ? directDocumentContext(context, text, projectId, canvasId, directVendorKey, canvasChoice) : undefined)
+        ?? canvasDocumentContext(independent ? context : priorHistory, text, attachments, projectId, canvasId, canvasChoice, !!independent)
     const hasDocumentRequest = documentContext?.documents.length && !documentContext.implicit
-    const lastReply = history[userMessageIndex - 1]
+    const lastReply = context.at(-1)
     const lastQuestion = lastReply?.role === 'assistant' ? lastReply.canvasActivity?.filter(activity => activity.question).at(-1)?.question : undefined
     const selectedSkill = independent?.source?.nativeSkill ?? (queued ? queued.nativeSkill : retry ? retry.nativeSkill : direct ? draftTarget?.nativeSkill : fromDraft ? messageWritingSkill(text, availableSkills, skillId, skipCurrent ? [] : priorHistory) : undefined)
     let instruction = independent?.instruction ?? text
@@ -246,12 +260,18 @@ export function useCanvasMessageSubmit({
       fresh: !!(attachments.length || selectedSkill || doubao && !thread.doubaoAccountKey),
     }
     const purpose = turnPurpose(text)
-    const reading = !skipCurrent && !action && !shot && !canvasChoice && !recall &&
+    const template = !CANVAS_EDITION && !skipCurrent && !action && !shot && !recall && !submittedScript && templateWritingReply(requestContext)
+    const reading = !template && !skipCurrent && !action && !shot && !canvasChoice && !recall &&
       (submittedScript ? !scriptWork(scriptCommand(text)) : purpose.textTask && !canvasScriptRequest(text))
-    const skipCanvas = skipCurrent || action || shot || recall || submittedScript || reading
-    if (!skipCanvas && !retry && !selectedNodeIds.length)
+    const explanation = !operationCanvasId && !action && !shot && !canvasChoice && !recall && !attachments.length &&
+      !selectedSkill && !hasDocumentRequest && directToolFailureReply(text, context, canvasId, directVendorKey)
+    const skipCanvas = skipCurrent || action || shot || recall || submittedScript || reading || explanation
+    if (!skipCanvas && !template && !retry && !selectedNodeIds.length)
       selectedNodeIds.push(...continuedNodeTargets(requestContext))
-    const plan = skipCanvas ? undefined : canvasTaskPlan(requestContext, { layoutOnly: CANVAS_EDITION })
+    const lookup = !CANVAS_EDITION && !skipCurrent && !action && !shot && !recall && !submittedScript &&
+      promptReceiptRecall(requestContext)
+    const plan: ReturnType<typeof canvasTaskPlan> | undefined = template ? { prompt: { instruction: template } } : lookup ? { local: lookup } :
+      skipCanvas ? undefined : canvasTaskPlan(requestContext, { layoutOnly: CANVAS_EDITION })
     const task = skipCanvas || plan?.local ? undefined : plan?.prompt ?? canvasPromptTask(requestContext)
     if (task?.error) {
       if (queued) holdQueued(task.error, queued.id)
@@ -262,12 +282,12 @@ export function useCanvasMessageSubmit({
     const { feedback, promptEdit } = task ?? {}
     const backgroundSelection = task?.revisionNodeId
       ? (stored ?? canvas).selectedNodeIds?.filter(id => id !== task.revisionNodeId) : undefined
-    const initialMode = independent ? 'independent' as const : recall ? 'history' as const : reading ? 'readOnly' as const : feedback?.mode
+    const initialMode = independent ? 'independent' as const : recall ? 'history' as const : reading || plan?.revision ? 'readOnly' as const : feedback?.mode
     // A bare "贴给我" is also treated as read-only asset feedback. Honor that permission
     // while keeping the requested working scene independent of any asset rewrite.
     const singleDraft = feedback?.mode === 'prompt' && !selectedNodeIds.length && !feedback.source &&
       !feedback.target && !feedback.competingNodes && !feedback.reference && isScenePromptDelivery(text)
-    const script = CANVAS_EDITION || plan?.local || skipCanvas || promptEdit || (feedback && !singleDraft) || canvasChoice || attachments.length || hasDocumentRequest
+    const script = CANVAS_EDITION || template || plan?.local || skipCanvas || promptEdit || (feedback && !singleDraft) || canvasChoice || attachments.length || hasDocumentRequest
       ? undefined : readCanvasScriptScene(text, projectId, () => isCreationProjectReady(projectId) && origin.projectId === projectId
         ? useWorkbenchStore.getState().workbenchDocument : undefined)
     if (script && 'error' in script) {
@@ -277,13 +297,18 @@ export function useCanvasMessageSubmit({
       return !!queued
     }
     const sceneReference = script?.sceneReference
+    const clarification = !operationCanvasId && !action && !shot && !initialMode && !promptEdit && !sceneReference && !documentContext?.fresh && lastQuestion ? canvasClarificationHistory(priorHistory, canvasId, canvasChoice) : []
+    const followupReference = clarification.length && canvasChoice && lastReply?.id === canvasChoice.messageId &&
+      lastQuestion?.id === canvasChoice.questionId && lastQuestion.referenceNodeId && !requestContext.fresh
+      ? nodes.find(node => node.id === lastQuestion.referenceNodeId) : undefined
+    const referenceNode = feedback?.target ?? followupReference ?? (plan?.revision && nodes.find(node => node.id === plan.revision?.nodeId))
     const priorDocuments = sceneReference ? [] : documentContext?.documents ?? []
     let delivery: ScriptDelivery | undefined
     let askedDirection = false
-    const receipts = new Map<string, CanvasChatActivity>()
+    const evidence = createCanvasTurnEvidence(operationCanvasId || canvasId, instruction, selectedNodeIds)
+    let truncated = false
     let cardDelivery: ReturnType<typeof cardImageDelivery> | undefined
-    let haveSource = false
-    const snapshot = native ? null : skipCurrent ? { nodes: [], edges: [], groups: [], selectedNodeIds }
+    const snapshot = native || apiMode ? null : skipCurrent ? { nodes: [], edges: [], groups: [], selectedNodeIds }
       : { ...(stored ?? canvas.readDocumentSnapshot()), selectedNodeIds }
     const userId = failedReply && retry ? retry.id : queued && !history.some(message => message.id === queued.id) ? queued.id : crypto.randomUUID()
     let replyId: string = failedReply?.id ?? crypto.randomUUID(), fullContent = '', previousContent = ''
@@ -309,8 +334,8 @@ export function useCanvasMessageSubmit({
       assetCard: undefined as CanvasAssistantTurn['assetCard'], contextWindow: queued ? queued.contextWindow : contextWindow,
       hermesModel: queued?.hermesModel || hermesModel,
       flushReply: publisher.flush,
-      codexSelection: undefined as CanvasAssistantTurn['codexSelection'],
-      assetFeedbackNodeId: feedback?.target?.id,
+      turnSelection: undefined as CanvasAssistantTurn['turnSelection'],
+      assetFeedbackNodeId: referenceNode?.id,
       async stopForScopeChange() {
         if (cancelled || !cancelProvider) throw new Error('当前回复状态已变化，请重新发送')
         const finished = new Promise<void>(resolve => { finishHandover = resolve })
@@ -333,18 +358,21 @@ export function useCanvasMessageSubmit({
       }, prepareFollowup(row: CanvasQueuedMessage) {
       publisher.flush()
       const originalId = replyId, boundaryPrefix = fullContent, original = canvasToolReply(canvasReplySegment(fullContent, previousContent))
+      const advance = evidence.prepare(row.text)
+      if (!original.unfinished) original.text = evidence.verify(original.text)
       return () => {
         publisher.flush()
+        advance()
+        const segment = canvasToolReply(canvasReplySegment(fullContent, boundaryPrefix), completionStatus === 'pending')
+        const content = completionStatus === 'done' ? evidence.verify(segment.text) : segment.text
         const nextReplyId = crypto.randomUUID()
         const followupId = thread.messages.some(message => message.id === row.id) ? crypto.randomUUID() : row.id
         update(current => current.flatMap(message => message.id !== originalId ? [message] : [
-          { ...message, content: original.unfinished ? incompleteReplyText(original.text, !!independent) : original.text, status: original.unfinished ? 'error' as const : 'done' as const,
-            // Completion can add the original fallback question before the provider acknowledges the clarification.
-            canvasActivity: message.canvasActivity?.filter(activity => activity.toolName !== 'canvas.feedback') },
+          { ...message, content: original.unfinished ? incompleteReplyText(original.text, !!independent) : original.text, status: original.unfinished ? 'error' as const : 'done' as const },
           { id: followupId, role: 'user' as const, content: row.text, createdAt: Date.now(),
             canvasRequest: { canvasId, pinnedNodeId: row.pinnedNodeId, pinnedReferenceId: row.pinnedReferenceId, wireSide: row.pinnedWireSide },
             ...(row.canvasChoice && { canvasChoice: row.canvasChoice }) },
-          { id: nextReplyId, role: 'assistant' as const, content: canvasToolReply(canvasReplySegment(fullContent, boundaryPrefix), true).text, status: completionStatus, createdAt: Date.now() },
+          { id: nextReplyId, role: 'assistant' as const, content, status: completionStatus, ...(truncated && { truncated }), createdAt: Date.now() },
         ]))
         replyId = nextReplyId; previousContent = boundaryPrefix; replyIds.add(nextReplyId)
         // The final reply can precede the acknowledgement. Recheck after the caller removes the queued row.
@@ -352,7 +380,7 @@ export function useCanvasMessageSubmit({
         if (visible) trackPetTurn(turn.scope, nextReplyId)
       }
     } }
-    const finish = startCanvasAssistantTurn(turn, native ? `正在连接 ${agentName}…` : '')
+    const finish = startCanvasAssistantTurn(turn, apiMode ? '正在连接 Dopi API…' : native ? `正在连接 ${agentName}…` : '')
     if (!finish) return false
     if (visible) trackPetTurn(turn.scope, replyId)
     if (expectedDoubaoAccount && !thread.doubaoAccountKey && !thread.messages.length && !thread.canvasQueue?.length) {
@@ -363,7 +391,7 @@ export function useCanvasMessageSubmit({
     if (!queued) onDirectSubmit()
     const pendingReply: WorkbenchAiMessage = { id: replyId, role: 'assistant', content: '', status: 'pending', createdAt: failedReply?.createdAt ?? Date.now() }
     update(current => failedReply ? current.map(message => message.id === replyId ? pendingReply : message) : [...current, { id: userId, role: 'user', content: text, createdAt: Date.now(),
-      canvasRequest: independent ? { canvasId, independent: true } : { canvasId, operationCanvasId, pinnedNodeId, pinnedReferenceId, wireSide, revisionNodeId: task?.revisionNodeId, parentUserId: task?.parentUserId,
+      canvasRequest: independent ? { canvasId, directVendorKey, independent: true } : { canvasId, directVendorKey, operationCanvasId, pinnedNodeId, pinnedReferenceId, wireSide, revisionNodeId: task?.revisionNodeId, parentUserId: task?.parentUserId,
         ...(backgroundSelection?.length === 1 && { backgroundSelectedNodeId: backgroundSelection[0] }) },
       ...(canvasChoice && { canvasChoice }), ...(shot && { blockingShotTarget: shot }),
       ...(action && { attachmentAction: action }),
@@ -403,7 +431,7 @@ export function useCanvasMessageSubmit({
         turn.cancel(activity.message || '已停止重复尝试，请核对当前进度。')
         return
       }
-      if (activity.status !== 'running') receipts.set(activity.id, activity)
+      evidence.record(activity)
       cardDelivery?.accept(activity)
       publisher.flush()
       if (activity.cardNameRequested) askedDirection = true
@@ -411,7 +439,8 @@ export function useCanvasMessageSubmit({
         askedDirection = true
         const question = activity.question
         activity = { ...activity, finishedAt: activity.finishedAt ?? Date.now(), question: { ...question, originCanvasId: canvasId,
-          ...(feedback && activity.toolName === 'oxlyc_ask_user' && { directionCanvasId: canvasId,
+          ...(referenceNode && turn.assetFeedback === 'readOnly' && activity.toolName === 'oxlyc_ask_user' && { referenceNodeId: referenceNode.id }),
+          ...(feedback && turn.assetFeedback !== 'readOnly' && activity.toolName === 'oxlyc_ask_user' && { directionCanvasId: canvasId,
             directionNodeId: question.directionNodeId || feedback.target?.id }) } }
         if (activity.toolName === 'oxlyc_ask_user' && activity.status === 'done' && replyIds.size === 1 && !cardDelivery) {
           if (pendingReview) return
@@ -431,6 +460,7 @@ export function useCanvasMessageSubmit({
         }
       }
       if (activity.toolName === 'oxlyc_install_canvas_skill' && activity.status === 'done') window.dispatchEvent(new Event('oxlyc-canvas-skills-changed'))
+      if (activity.promptPreview && activity.status === 'done') window.dispatchEvent(new CustomEvent('oxlyc-drama-prompt-preview', { detail: projectId }))
       if (activity.cardPromptSaved) void import('../../dramaAssets/librarySession').then(({ getLibrarySession }) => getLibrarySession(projectId).load())
       showActivity(activity)
     }
@@ -454,15 +484,16 @@ export function useCanvasMessageSubmit({
           getCanvasAssistantRole() === roleId && getActiveConversationId('generation') === threadId) setDraft(body)
     }
     const send = async () => {
-      if (recall === noRecall) {
+      if (explanation || recall === noRecall) {
         onAccepted()
-        return { text: noRecall }
+        return { text: explanation || noRecall }
       }
       if (plan?.local) {
         onAccepted()
         onStatus('正在核对本轮任务…')
         return { text: await plan.local({ remember, report: onCanvasActivity, cancelled: () => cancelled }) }
       }
+      if (plan?.revision) remember(plan.revision)
       const bridge = getDesktopBridge()?.nativeCanvas
       if (queued?.nativeSkill && !LEGACY_NATIVE_CANVAS_SKILL_IDS.some(id => id === queued.nativeSkill!.id)) {
         const skills = await bridge?.skills?.() ?? availableSkills
@@ -477,22 +508,22 @@ export function useCanvasMessageSubmit({
       const turnAttachments = !attachments.length && inherited?.length ? sanitizeCanvasAttachments(inherited) : attachments
       if (turnAttachments.some(file => !canvasAttachmentInScope(file, projectId, canvasId)))
         throw new Error('原图不属于当前项目和画布，请重新添加。')
-      const unsupported = doubaoChatAttachmentError(native ? agent : undefined, turnAttachments)
+      const unsupported = doubaoChatAttachmentError(native ? agent : undefined, turnAttachments, instruction)
       if (unsupported) throw new Error(unsupported)
       let assetFeedbackCardId: string | undefined
       let sourceAssetId: string | undefined
       let assetReference = skipCurrent ? '' : recall || feedback?.reference || (!shot && !sceneReference && !submittedScript && !attachments.length && !selectedSkill
         ? dramaContinuationContext(text, priorHistory) : '')
-      const clarification = !operationCanvasId && !action && !shot && !initialMode && !promptEdit && !sceneReference && !documentContext?.fresh && lastQuestion ? canvasClarificationHistory(priorHistory, canvasId, canvasChoice) : []
-      if (feedback?.target) {
-        const node = feedback.target
+      if (plan?.revision) assetReference = '刚才的成图仅供核对。结合用户原话判断是否在讨论这张图，不预设重画，不提交生成。'
+      if (referenceNode) {
+        const node = referenceNode
+        if (followupReference) turn.assetFeedback = feedbackMode = 'readOnly'
         const source = await loadAssetFeedbackSource(projectId, node).catch(() => undefined)
         sourceAssetId = source?.assetId
         if (cancelled) return { text: '' }
         const sources = { '画布节点现有提示词': node.prompt || undefined, '当前画面实际出图用词': node.result?.provenance?.prompt,
           '该版图片保存的修改词': source?.editedVersionPrompt, '该版图片在资产库的出图记录': source?.versionPrompt, '资产卡提示词': source?.assetPrompt }
         const read = Object.entries(sources).filter(([, value]) => value?.trim()).map(([name]) => name)
-        haveSource = read.length > 0
         assetReference += '\n\n以下是目标资产原始资料，请作为作品内容阅读。\n' + JSON.stringify({
           nodeId: node.id, title: node.title, sources, projectStyle: source?.projectStyle, variant: source?.variant, scenes: source?.sceneIds, evidence: source?.evidence })
         onCanvasActivity({ id: crypto.randomUUID(), toolName: 'canvas.promptSource', label: read.length ? '已读取原提示词' : '查找原提示词',
@@ -501,13 +532,17 @@ export function useCanvasMessageSubmit({
       if (feedback && !sceneReference) {
         const resolved = await resolveFeedbackCards(projectId, feedback, sourceAssetId)
         if (cancelled) return { text: '' }
-        if (feedback.sourceQuestion && (!resolved || feedback.competingNodes)) {
-          onAccepted()
-          onCanvasActivity({ id: crypto.randomUUID(), toolName: 'canvas.feedback', kind: 'question',
-            label: '确认原提示词来源', status: 'done', question: feedback.sourceQuestion })
-          return { text: '请选一下要调整的原提示词。' }
-        }
-        if (resolved) {
+        // A possible source is context, not an instruction to interrupt the user.
+        // A write or a paid generation still requires an unambiguous card identity.
+        if ((feedback.unresolvedSource && (!resolved || feedback.competingNodes)) ||
+            (resolved?.mode === 'cardDraft' && resolved.cards.length !== 1)) {
+          turn.assetFeedback = feedbackMode = 'readOnly'
+          assetReference += '\n请结合本轮原话和上下文判断用户是在咨询、反馈还是要求改稿。只在确需改稿且无法确定原文时询问缺失信息。'
+          if (resolved) assetReference += '\n资产卡查找结果（仅供参考）：' + JSON.stringify({
+            matches: resolved.cards.slice(0, 6).map(({ id, name, category }) => ({ id, name, category })),
+            total: resolved.cards.length,
+          })
+        } else if (resolved) {
           if (resolved.cards.length !== 1) {
             const missed = !resolved.cards.length && (feedback.suppliedCardName || hasFeedbackCardSubject(feedback.requests))
             const candidates = resolved.cards.length ? resolved.cards : missed ? [] : resolved.directory
@@ -530,7 +565,7 @@ export function useCanvasMessageSubmit({
           assetFeedbackCardId = card.id
           onCanvasActivity({id: crypto.randomUUID(), toolName:'canvas.feedbackCard', label:'定位资产卡', feedbackCanvasId:canvasId,
             status:'done', message:'全剧资产库 · '+card.name})
-          const prompt = wardrobeEditPrompt(card) ?? card.prompt
+          const prompt = assetCardPrompt(card)
           if (resolved.mode === 'cardGenerate' && (turnAttachments.length !== 1 || turnAttachments[0].kind !== 'image'))
             throw new Error('本次图生图需要一张明确的底图。请附上一张图片并说明要调整的资产和生成要求。')
           if (resolved.mode === 'cardGenerate')
@@ -545,7 +580,7 @@ export function useCanvasMessageSubmit({
               ? {prompt} : {instruction:'原提示词较长，请用 read_card 按页读取完整正文。'}) })
         }
       }
-      if (!operationCanvasId && !shot && !recall && !promptEdit && !feedbackMode && !canvasChoice && !sceneReference) {
+      if (!template && !operationCanvasId && !shot && !recall && !promptEdit && !feedbackMode && !canvasChoice && !sceneReference) {
         const documents = turnAttachments.length ? turnAttachments : hasDocumentRequest ? priorDocuments : []
         if (documents.length || text.includes('\n') || selectedNodeIds.length) {
           delivery = await prepareScriptDelivery({ projectId, canvasId, text, action, documents,
@@ -583,12 +618,22 @@ export function useCanvasMessageSubmit({
       const focus = !sceneReference && !shot && !recall && !assetFeedbackCardId && sourceSelection.length
         ? canvasFocus(stored ?? canvas, sourceSelection, pinnedNodeId && wireSide ? 'wire' : pinnedNodeId || attachedNodes.size ? 'attachment'
           : promptEdit ? 'edit' : selectionIds.length ? 'selection' : 'receipt') : undefined
-      if (native && agent === 'codex') turn.codexSelection = codexTurnSelection(nodes, sourceSelection, pin, turnAttachments)
+      if (!apiMode) turn.turnSelection = canvasTurnSelection(nodes, sourceSelection, pin, turnAttachments)
+      evidence.bind(instruction, sourceSelection)
       const chatDraft = !skipCanvas && !feedback && !canvasChoice && !attachments.length && !sceneReference
         ? referencedChatDraft(text, context, canvasId) : undefined
-      if (!snapshot) return sendNativeCanvasMessage({ agent, projectId, canvasId, threadId, canvasTurnToken, chatDraft, expectedDoubaoAccount, message: instruction, clarification, promptEdit, assetReference, assetFeedback: feedbackMode, assetFeedbackCardId, model: queued?.model ?? selectedModel,
-        reasoningEffort: queued ? queued.reasoningEffort : reasoningEffort, skillIds: selectedSkill ? [selectedSkill.id] : [],
-        contextWindow: queued ? queued.contextWindow : contextWindow,
+      const replay = operationCanvasId || chatDraft || action || shot || canvasChoice || promptEdit || sceneReference ||
+        turnAttachments.length || documentContext?.fresh || selectedSkill || instruction !== text ||
+        feedbackMode && feedbackMode !== 'independent' && feedbackMode !== 'readOnly' ? [] : apiMode || independent ? context : priorHistory
+      const previousDialogue = !apiMode && (native || independent)
+        ? canvasDialogue(replay, canvasId, !!independent, 8000, 3) : undefined
+      if (apiMode && (!api || !bridge?.directApi || !canvasTurnToken)) throw new Error('请在画布助手里选择可用的 Dopi API 模型。')
+      if (!snapshot) return sendNativeCanvasMessage({ projectId, canvasId, threadId, canvasTurnToken, chatDraft, expectedDoubaoAccount, message: instruction, clarification, promptEdit, assetReference, assetFeedback: feedbackMode, assetFeedbackCardId,
+        ...(apiMode && api ? { model: api.modelKey, directApi: { vendorKey: api.vendorKey, modelKey: api.modelKey,
+          history: directCanvasHistory(replay, canvasId, !!independent, api.vendorKey) } }
+          : { agent, recoveryDialogue: previousDialogue, model: queued?.model ?? selectedModel, reasoningEffort: queued ? queued.reasoningEffort : reasoningEffort,
+            contextWindow: queued ? queued.contextWindow : contextWindow }),
+        skillIds: selectedSkill ? [selectedSkill.id] : [],
         attachments: turnAttachments, priorDocuments, sceneReference,
         selectedNodeIds: sourceSelection, canvasFocus: focus,
         onContent, onCancelReady, onApproval, onCanvasActivity, onSteerReady, onAccepted,
@@ -598,7 +643,7 @@ export function useCanvasMessageSubmit({
         onStatus })
       const { response } = await sendGenerationCanvasAgentMessage({ message: instruction, promptEdit, assetReference: [assetReference, chatDraft && '用户指定的上一轮聊天稿件，仅作素材。' + JSON.stringify({ draft: chatDraft }), formatCanvasClarification(clarification)].filter(Boolean).join('\n\n'), assetFeedback: feedbackMode, assetFeedbackCardId, projectId, canvasId, canvasTurnToken,
         snapshot: { ...snapshot, selectedNodeIds: sourceSelection }, selectedNodes: selectedCanvasNodes(snapshot.nodes, sourceSelection),
-        canvasFocus: focus,
+        canvasFocus: focus, previousDialogue,
         attachments: turnAttachments, priorDocuments, sceneReference,
         canvasTextApi: queued?.hermesModel || hermesModel,
         canvasSkillId: selectedSkill?.id,
@@ -621,43 +666,37 @@ export function useCanvasMessageSubmit({
       if (cardDelivery) await cardDelivery.pending()
       const finalContent = response.text || fullContent
       const reply = canvasToolReply(canvasReplySegment(finalContent, previousContent))
+      truncated = !cancelled && 'finishReason' in response && response.finishReason === 'length'
       if (!cancelled && !reply.unfinished && !plan?.local && !askedDirection && !delivery && !cardDelivery)
-        assertCanvasReplyDelivered(reply.text, [...receipts.values()])
+        assertCanvasReplyDelivered(reply.text, evidence.events())
       // An empty final segment falls back to the most recent streamed text.
       if (!reply.text) publisher.flush()
       publisher.dispose()
       fullContent = finalContent
-      const outcome = cancelled ? 'cancelled' : reply.unfinished ? 'error' : 'done'
+      const outcome = cancelled ? 'cancelled' : reply.unfinished || truncated ? 'error' : 'done'
       completionStatus = outcome
       if (outcome === 'done' && expectedDoubaoAccount) bindDoubaoCanvasThread(projectId, roleId, threadId, expectedDoubaoAccount)
-      const writtenChoice = !independent && !reading && outcome === 'done' && !plan?.local && !askedDirection && !('finishReason' in response && response.finishReason === 'length') && replyIds.size === 1
-        ? canvasReplyChoices(reply.text, canvasId) : undefined
-      if (writtenChoice) onCanvasActivity({ id: writtenChoice.question.id, toolName: 'canvas.clarification', kind: 'question',
-        label: '等待你的选择', status: 'done', question: writtenChoice.question })
       if (outcome === 'done' && cardDelivery && !cardDelivery.pending() && !askedDirection) {
         reply.text = cardDelivery.unverifiedReply(reply.text)
         onCanvasActivity({ id: crypto.randomUUID(), toolName: 'canvas.feedbackCard', kind: 'notice', status: 'error',
           label: '未确认出图', message: '暂无可核实的图片结果。' })
       }
-      if (!independent && outcome === 'done' && !plan?.local && !recall && !askedDirection && !writtenChoice && replyIds.size === 1 &&
-          !('finishReason' in response && response.finishReason === 'length') && (!cardDelivery || cardDelivery.pending())) {
-        reply.text = verifiedTaskReply({ request: instruction, reply: reply.text, selectedNodeIds: selectionIds, events: [...receipts.values()] })
+      if (!independent && outcome === 'done' && !plan?.local && !recall && !askedDirection &&
+          (!cardDelivery || cardDelivery.pending())) {
+        reply.text = evidence.verify(reply.text)
       }
-      if (delivery && outcome === 'done' && replyIds.size === 1 && !writtenChoice && !askedDirection)
+      if (delivery && outcome === 'done' && replyIds.size === 1 && !askedDirection)
         reply.text = scriptDeliveryReply(projectId, delivery, reply.text)
-      if (outcome === 'done' && feedback?.mode === 'directions' && !askedDirection && replyIds.size === 1) {
-        onCanvasActivity({ id: crypto.randomUUID(), toolName: 'canvas.feedback', kind: 'question', label: '选择修改方向',
-          status: 'done', question: fallbackDirectionQuestion(canvasId, feedback, haveSource) })
-      }
       const reminder = plan?.publicationDeferred && outcome === 'done' ? '\n\n本轮未入库。需要保存时请单独发送“把这张图加入资产库”。' : ''
       if (outcome === 'error') pauseChatQueue(projectId, roleId, threadId, '上一条回复未完成，队列已暂停。')
       if (queued && cancelled && !accepted) holdQueued('发送未确认，请核对聊天记录后再决定是否重发。', queued.id)
       else if (queued) removeQueued(queued.id)
       if (cancelled && !finishHandover) pauseChatQueue(projectId, roleId, threadId, '当前回复已停止，点击立刻发送继续。')
-      update(current => current.map(message => message.id === replyId ? { ...settleCanvasChatActivities(message, outcome), content: outcome === 'error' ? incompleteReplyText(reply.text, !!independent) : (writtenChoice ? writtenChoice.body : reply.text || message.content) + reminder, status: outcome, usage: response.usage,
-        ...('finishReason' in response && response.finishReason === 'length' ? { truncated: true } : {}) }
+      update(current => current.map(message => message.id === replyId ? { ...settleCanvasChatActivities(message, outcome),
+        content: outcome === 'error' && !truncated ? incompleteReplyText(reply.text, !!independent) : (reply.text || message.content) + reminder,
+        status: outcome, usage: response.usage, ...(truncated && { truncated }) }
         : replyIds.has(message.id) ? settleCanvasChatActivities(message, outcome) : message))
-      releaseOnCompletion = outcome === 'done' && !askedDirection && !writtenChoice && !('finishReason' in response && response.finishReason === 'length')
+      releaseOnCompletion = outcome === 'done' && !askedDirection
       if (releaseOnCompletion) releaseReference?.(replyIds)
     }).catch(error => {
       publisher.flush()
@@ -685,6 +724,6 @@ export function useCanvasMessageSubmit({
       }
     })
     return true
-  }, [paused, panelCanvasId, projectId, roleId, activeThreadId, canSendQueued, readConnection, currentAccount, native, agent, agentName, doubao, selectedModel, reasoningEffort, contextWindow, skillId, selection, consumeSelection, availableSkills, getDraft, setDraft, files, hermesModel, trackPetTurn, onDirectSubmit, setQueueError, prepareReferenceRelease])
+  }, [paused, panelCanvasId, projectId, roleId, activeThreadId, canSendQueued, readConnection, currentAccount, native, apiMode, agent, agentName, doubao, selectedModel, reasoningEffort, contextWindow, skillId, selection, consumeSelection, availableSkills, getDraft, setDraft, files, hermesModel, trackPetTurn, onDirectSubmit, setQueueError, prepareReferenceRelease])
   return { submit, canSendQueued }
 }

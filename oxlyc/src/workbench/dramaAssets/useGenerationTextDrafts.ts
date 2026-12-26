@@ -5,6 +5,7 @@ import type { DramaReferenceOverrides } from './generationReferences'
 import type { ImagePromptText, VersionPrompt } from './generationWriting'
 import { cardTextSource, initialGenerationText, projectTextDrafts, versionTextSource, type GenerationTextDraft } from './generationTextDrafts'
 import type { SavedGenerationPromptDrafts } from './savedGenerationPromptDraft'
+import { initialPromptSource } from './assetPromptSources'
 
 export const noSavedPromptDrafts: SavedGenerationPromptDrafts = {}
 
@@ -20,14 +21,26 @@ export function useGenerationTextDrafts(
   session: LibrarySession, doc: LibraryDocument, ids: string[], enabled: boolean,
   version: VersionPrompt | undefined, restored: DramaGenerationPreviewContext | undefined,
   defaultSelection: string, directSelection: string, imageSelection: string, references: DramaReferenceOverrides,
+  studio?: import('./studio/recipe').StudioGenerationSeed,
 ) {
-  const [seed] = useState(() => restored ?? initialGenerationText(session, doc, enabled ? ids : [], version))
+  const [seed] = useState(() => {
+    if (restored) return restored
+    const draft = initialGenerationText(session, doc, enabled ? ids : [], version)
+    if (enabled && studio?.prompt && ids.length === 1 && ids[0] === studio.id) {
+      draft.selection = directSelection
+      draft.assetPromptDrafts[studio.id] = studio.prompt
+    }
+    return draft
+  })
   const [outfitNotes, setNotes] = useState<Record<string, string>>(seed.outfitNotes ?? {})
   const [outfitPhotoNotes, setPhotoNotes] = useState(() => seed.outfitPhotoNotes ?? {})
   const [assetPromptDrafts, setPrompts] = useState<Record<string, string>>(seed.assetPromptDrafts ?? {})
   const [savedPromptDrafts, setSavedPromptDrafts] = useState(seed.savedPromptDrafts ?? noSavedPromptDrafts)
   const [versionDraft, setVersionDraft] = useState<ImagePromptText | undefined>(seed.versionDraft)
-  const [selection, setSelection] = useState(seed.selection ?? defaultSelection)
+  const [selection, setSelection] = useState(() => {
+    const asset = enabled && !version && !restored && ids.length === 1 && doc.library.assets.find(a => a.id === ids[0])
+    return asset ? initialPromptSource(doc, asset, seed, defaultSelection) : seed.selection ?? defaultSelection
+  })
   const [editBaseId, setEditBaseId] = useState<string | undefined>('editBaseId' in seed ? seed.editBaseId : undefined)
   const previous = useRef({ outfitNotes, outfitPhotoNotes, assetPromptDrafts, savedPromptDrafts, versionDraft, selection })
   const buffer = projectTextDrafts(session)

@@ -74,34 +74,19 @@ export function useAutoFitOnLoad(params: {
     offsetRef,
   } = params
   const [settledCategory, setSettledCategory] = React.useState<string | null>(null)
-  React.useEffect(() => {
-    // Kept-mounted workspaces can load a project behind the library/BOT view.
-    // Wait for ResizeObserver to report real layout before fitting or settling.
+  React.useLayoutEffect(() => {
+    // 画布可能在其他工作区背后挂载。尺寸有效后，按节点数据在绘制前定位，无需等待媒体加载。
     if (settledCategory === activeCategoryId || stageSize.width <= 0 || stageSize.height <= 0) return
-    const tid = setTimeout(
-      () => {
-        const rect = stageRef.current?.getBoundingClientRect()
-        if (!rect || rect.width <= 0 || rect.height <= 0) return
-        const shows = anyNodeVisibleInViewport(nodes, zoomRef.current, offsetRef.current, rect.width, rect.height)
-        if (
-          isInteractiveFirstNodeInsertion(
-            nodes,
-            selectedNodeIds,
-            zoomRef.current,
-            offsetRef.current,
-            rect.width,
-            rect.height,
-          )
-        ) {
-          setSettledCategory(activeCategoryId)
-          return
-        }
-        if (nodes.length && (!categoryViewports[activeCategoryId] || !shows)) fitView()
-        setSettledCategory(activeCategoryId)
-      },
-      nodes.length ? 350 : 0,
-    ) // 等 DOM 完成布局；空画布不必延迟
-    return () => clearTimeout(tid)
+    const rect = stageRef.current?.getBoundingClientRect()
+    if (!rect || rect.width <= 0 || rect.height <= 0) return
+    const { width, height } = rect
+    const zoom = zoomRef.current
+    const offset = offsetRef.current
+    const preserveView =
+      isInteractiveFirstNodeInsertion(nodes, selectedNodeIds, zoom, offset, width, height) ||
+      (categoryViewports[activeCategoryId] && anyNodeVisibleInViewport(nodes, zoom, offset, width, height))
+    if (nodes.length && !preserveView) fitView()
+    setSettledCategory(activeCategoryId)
   }, [
     nodes,
     selectedNodeIds,

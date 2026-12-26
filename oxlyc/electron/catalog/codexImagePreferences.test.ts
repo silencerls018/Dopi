@@ -65,15 +65,21 @@ describe('Codex prompt preferences', () => {
       const controls = buildModelControls({ parameterControls: mode.params }, true, false)
       expect(controls.map(c => c.defaultValue)).toEqual(['', ''])
       expect(controls.map(parameterGroup)).toEqual(['ratio', 'resolution'])
+      const ratios = controls[0].options.map(option => typeof option === 'string' ? option : option.value)
+      for (const ratio of ['1:2', '6:11', '9:21']) expect(ratios.filter(value => value === ratio)).toHaveLength(1)
       expect(controls[1].options).toEqual([{ value: '', label: '原生默认' }, ...['1K', '2K', '4K'].map(value => ({ value, label: value }))])
     }
     expect(nativeMediaArchetype('qoder-native-image', 'default', { nativeMedia: { modes: ['text_to_image'] } })!.modes[0].params).toEqual([])
   })
 
-  it.each(['1K', '2K', '4K'])('carries %s from node metadata into actual CLI stdin, keeping native arguments separate', async resolution => {
+  it.each([
+    ['16:9', '1K'], ['16:9', '2K'], ['16:9', '4K'],
+    ['1:2', '1K'], ['6:11', '2K'], ['9:21', '4K'],
+  ])('carries %s at %s from node metadata into actual CLI stdin, keeping native arguments separate', async (aspectRatio, resolution) => {
     const node = { ...createGenerationNode({ id: 'codex-preference', kind: 'image' }), prompt: '一只橘猫', meta: {
       modelVendor: 'codex-local', vendor: 'codex-local', modelKey: 'codex-imagegen',
-      archetype: { id: 'codex-imagegen', modeId: 't2i' }, codex_prompt_aspect_ratio: '16:9', codex_prompt_resolution: resolution,
+      archetype: { id: 'codex-imagegen', modeId: 't2i' }, codex_prompt_aspect_ratio: aspectRatio, codex_prompt_resolution: resolution,
+      aspect_ratio: aspectRatio, aspect_ratio_user_set: true,
     } }
     const { request } = buildCatalogTaskRequest(node), params = taskTemplateParams(request)
     const stdin = { end: vi.fn() }, child = Object.assign(new EventEmitter(), { stdin, stdout: new EventEmitter(), stderr: new EventEmitter() })
@@ -82,12 +88,13 @@ describe('Codex prompt preferences', () => {
       context: { request: { ...request, params } }, projectId: 'fixture', writeAsset: vi.fn() })
     try {
       const sent = stdin.end.mock.calls[0][0] as string
-      expect(sent).toContain('期望画幅比例：16:9')
+      expect(sent).toContain(`期望画幅比例：${aspectRatio}`)
+      expect(sent.split(aspectRatio)).toHaveLength(2)
       expect(sent).toContain(`期望分辨率档位：${resolution}`)
       expect(sent).toContain('请写入 imagegen 的 prompt')
       expect(sent).not.toContain('Required native generation tool arguments')
       expect(sent.match(/期望分辨率档位/g)).toHaveLength(1)
-      expect(result.request).toMatchObject({ parameters: {}, promptPreferences: { aspectRatio: '16:9', resolution } })
+      expect(result.request).toMatchObject({ parameters: {}, promptPreferences: { aspectRatio, resolution } })
       expect(request.prompt).toBe('一只橘猫'); expect(node.prompt).toBe('一只橘猫')
     } finally { child.emit('close', 1) }
   })

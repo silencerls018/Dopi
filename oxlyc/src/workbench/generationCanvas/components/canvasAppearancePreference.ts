@@ -1,4 +1,5 @@
 import React from 'react'
+import { preference } from './canvasPreference'
 import { LIGHT_SCENES } from './lightScenes/preferences'
 
 export const CANVAS_BACKGROUND_STYLES = ['dots', 'grid', 'solid'] as const
@@ -17,7 +18,9 @@ export const CANVAS_BACKGROUND_COLORS = [
 ] as const
 export type CanvasBackgroundColor = (typeof CANVAS_BACKGROUND_COLORS)[number]
 // Settings and the random-background action share every available effect.
-export const CLASSIC_STARFIELD_STYLES = ['stars', 'space', 'nebula', 'wind', 'endTime', 'foliage', 'neonHarbor', 'daybreak', 'vesper'] as const
+export const CLASSIC_STARFIELD_STYLES = [
+  'stars', 'space', 'nebula', 'wind', 'endTime', 'foliage', 'neonHarbor', 'daybreak', 'vesper', 'vesperCloud',
+] as const
 export const STARFIELD_STYLES = [...CLASSIC_STARFIELD_STYLES, ...LIGHT_SCENES] as const
 export type StarfieldStyle = (typeof STARFIELD_STYLES)[number]
 
@@ -49,6 +52,12 @@ export const CANVAS_BACKGROUND_COLOR_VALUES: Record<CanvasBackgroundColor, strin
 }
 
 const STORAGE_KEY = 'oxlyc.canvas-appearance.v1'
+
+export const vesperCloudBrightness = preference<number>('oxlyc.canvas-light.v1.vesperCloud.brightness', 60, raw => {
+  const value = Number(raw)
+  if (!raw.trim() || !Number.isFinite(value)) return
+  return Math.max(0, Math.min(100, Math.round(value)))
+})
 
 export function normalizeCanvasAppearance(input: unknown): CanvasAppearance {
   if (!input || typeof input !== 'object') return DEFAULT_CANVAS_APPEARANCE

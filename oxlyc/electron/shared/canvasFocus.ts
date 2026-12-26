@@ -45,16 +45,21 @@ const object = (v: unknown): Record<string, unknown> =>
 const id = (value: unknown) => typeof value === 'string' && value.length && value.length <= 300 && validKey(value) ? value : undefined
 const name = (n: Node) => ({ nodeId: n.id, kind: title(n.kind).slice(0, 40), title: title(n.title), assetId: id(n.meta?.assetId) })
 
+export function canvasResultAvailable(result: unknown): boolean {
+  const current = object(result)
+  const text = current.type === 'text' && typeof current.text === 'string' && current.text.trim()
+  return current.downloadStatus !== 'failed' && !!(text || typeof current.url === 'string' && current.url.trim())
+}
+
 function summarize(node: Node, graph: Graph): NodeSummary {
   const current = object(node.result)
-  const text = current.type === 'text' && typeof current.text === 'string' && current.text.trim()
   const failed = current.downloadStatus === 'failed'
   const resultType = title(current.type).slice(0, 24) || undefined
   const taskId = id(node.meta?.capabilityGenerationId)
   return { ...name(node), locked: !!node.locked, status: title(node.status).slice(0, 32) || 'idle',
     categoryId: id(node.categoryId), group: node.groupId ? title(graph.groups?.find(g => g.id === node.groupId)?.name) || undefined : undefined,
     hasPrompt: !!(typeof node.prompt === 'string' && node.prompt.trim()), resultType,
-    resultId: id(current.id), hasResult: !failed && !!(text || typeof current.url === 'string' && current.url.trim()),
+    resultId: id(current.id), hasResult: canvasResultAvailable(current),
     ...(taskId && /^generation-[a-z0-9-]{1,85}$/iu.test(taskId) && { taskId }),
     ...(failed && { downloadFailed: true as const }) }
 }

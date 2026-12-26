@@ -3,6 +3,9 @@ import { BATCH_RUN_TOAST_ID, confirmAndRunPlan, describeBlockedNotice, runPlanWi
 import type { DependencyWavePlan } from '../runner/dependencyWaves'
 import { runGenerationNodesByPlan } from '../runner/generationRunController'
 import { verifyShotsAndReport } from '../agent/shotVerifyStore'
+import { confirmDialog } from '../../../design/confirmDialogStore'
+
+vi.mock('../../../design/confirmDialogStore', () => ({ confirmDialog: vi.fn() }))
 
 const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
@@ -140,6 +143,17 @@ describe('runPlanWithToasts concurrency', () => {
     expect(mocks.toastPush).toHaveBeenCalledTimes(2)
     expect(mocks.toastPush.mock.calls[0][0]).toMatchObject({ id: BATCH_RUN_TOAST_ID, ttl: false })
     expect(mocks.toastPush.mock.calls[1][0]).toMatchObject({ id: BATCH_RUN_TOAST_ID, type: 'success' })
+  })
+
+  it('lets the user cancel a batch refund retry before it can issue a new spending grant', async () => {
+    const error = new Error('生成失败，积分将会在2小时内返还，请稍后重试 (taskId=123, kind=text_to_image)')
+    vi.mocked(runGenerationNodesByPlan).mockResolvedValueOnce({ totalCount: 1, successes: [], failures: [{ nodeId: 'a', error }] })
+    await runPlanWithToasts(plan({ waves: [['a']] }))
+    vi.mocked(confirmDialog).mockResolvedValueOnce(false)
+    await mocks.toastPush.mock.calls[1][0].onAction()
+    expect(confirmDialog).toHaveBeenCalledWith(expect.objectContaining({ title: '重新生成可能再次扣费' }))
+    expect(mocks.mintSpendGrant).not.toHaveBeenCalled()
+    expect(runGenerationNodesByPlan).toHaveBeenCalledOnce()
   })
 
   it('keeps the selected concurrency when the explicit retry action reruns failures', async () => {

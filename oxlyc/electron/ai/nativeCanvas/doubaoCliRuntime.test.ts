@@ -58,6 +58,16 @@ function transport(replies: string[], loaded = 'native-1', onPrompt?: (send: (fr
   return { frames, launch, deps: { locate: () => 'official-cli', launch: launch as unknown as RpcLaunch } }
 }
 
+it('does not open a turn if cancelled during client discovery', async () => {
+  const { input, beginTurn } = setup()
+  const cli = transport(['完成']), controller = new AbortController()
+  await expect(runDoubaoCliCanvasTurn({ ...input, signal: controller.signal }, { ...cli.deps,
+    locate: () => { controller.abort(); return 'fixture' },
+  })).rejects.toThrow()
+  expect(beginTurn).not.toHaveBeenCalled()
+  expect(cli.launch).not.toHaveBeenCalled()
+})
+
 it('accepts a poem outside an envelope without invoking or discovering host tools', async () => {
   const { input } = setup()
   delete input.execution

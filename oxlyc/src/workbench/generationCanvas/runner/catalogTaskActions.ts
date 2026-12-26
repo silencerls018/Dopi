@@ -3,6 +3,7 @@ import { videoPromptReferenceMedia } from '../../../../electron/shared/drama/vid
 import { videoPromptWithBlockingEndpoints } from '../../../../electron/shared/shotBlockingVideoPrompt'
 import { explicitShotDiagramReferenceUrls, shotBlockingMentionRows, withShotDiagramSpatialInstruction } from '../../../../electron/shared/shotBlockingMentions'
 import { shotVideoReferenceMode } from './shotVideoReferenceMode'
+import { projectImageRatio } from './imageRatioRequest'
 import {
   type TaskKind,
   type TaskRequestDto,
@@ -522,7 +523,7 @@ function prepareCatalogTaskRequest(
   }
   // Keep editable drafts, source bindings and receipts local to the canvas.
   for (const key of [
-    'magicReferencePendingChoices', 'canvasTitleOverride', 'videoDurationFromTitle', 'pendingAspectRatio',
+    'magicReferencePendingChoices', 'canvasTitleOverride', 'videoDurationFromTitle', 'pendingAspectRatio', 'pendingGenerationChoice',
     'linkedImageAspectRatio', 'magicReferenceBindings', 'videoAssetBindings', 'directorReferenceBindings',
     'verifyVideoCardMentions', 'shotBlockingDiagramRefs', 'shotBlockingCueLine', 'shotBlockingEndpoints',
     'shotBlockingRemovedReferenceUrls', 'shotBlockingWhiteBase', 'shotBlocking4kDelivery',
@@ -585,6 +586,7 @@ function prepareCatalogTaskRequest(
   if(node.kind==='video' && !explicitDiagrams.length && options.blockingCanvasNodes && request.prompt)
     request.prompt=videoPromptWithBlockingEndpoints(request.prompt,node,options.blockingCanvasNodes)
   if (explicitDiagrams.length && request.prompt) request.prompt = withShotDiagramSpatialInstruction(request.prompt)
+  projectImageRatio(request, meta)
   return { vendor, request }
 }
 

@@ -9,6 +9,7 @@ import { indexGroupLayoutLocks } from '../shared/groupLayoutLocks'
 import { isEdgeInDisconnectScope, removeGroupLink, resolveGroupEdgeDisconnectScope } from '../shared/canvasGroupDisconnect'
 import { CANVAS_COLUMN_GAP, NODE_RENDER_SAFETY, packCanvasGrid, storedFootprint } from '../shared/canvasInsertionGeometry'
 import { CanvasOperationRejected } from '../shared/canvasOperationRejected'
+import { planCanvasMutation, type CanvasMutationOptions } from './canvasMutation'
 
 type Row = Record<string, unknown>
 function row(value: unknown): Row {
@@ -72,6 +73,25 @@ function layoutSelection(snapshot: CanvasSnapshot, members: CanvasNode[], op: Ro
 // only names the members it has permission to add, never the ones to evict.
 type EditOptions = { appendGroupMembers?: boolean }
 
+const editFields = new Map<string, readonly string[]>([
+  ['update', ['nodeId', 'prompt', 'title', 'position', 'size', 'references', 'modelKey', 'params']],
+  ['duplicate', ['nodeIds', 'offset']],
+  ['disconnect', ['edgeIds']],
+  ['group', ['nodeIds', 'groupId', 'name']],
+  ['rename_group', ['groupId', 'name']],
+  ['ungroup', ['groupId']],
+  ['layout', ['nodeIds', 'columns', 'gap', 'position', 'x', 'y']],
+])
+
+function checkEditFields(op: Row) {
+  const fields = typeof op.type === 'string' ? editFields.get(op.type) : undefined
+  if (!fields) return
+  const unsupported = Object.keys(op).find(key => key !== 'type' && !fields.includes(key))
+  if (unsupported) throw new CanvasOperationRejected(`${op.type} 不支持字段 ${unsupported}。`, 'invalid_arguments')
+  if (op.type === 'update' && !fields.some(key => key !== 'nodeId' && op[key] !== undefined))
+    throw new CanvasOperationRejected('update 需要指定要修改的字段。', 'invalid_arguments')
+}
+
 // A manual position change can move an idle sibling in a busy group. A tidy
 // deliberately freezes the entire group. Both honor the same layout locks.
 function singleNodeProtection(graph: CanvasSnapshot) {
@@ -127,19 +147,20 @@ export function editCanvas(snapshot: CanvasSnapshot, operations: unknown, option
     const reason = blocked.locked ? '已锁定' : '暂不能移动，节点或所在分组已锁定或有未完成任务'
     throw new CanvasOperationRejected(`「${name}」${reason}。本批未执行，请只排列其余可移动节点。`, 'layout_protected')
   }
-  for (const value of operations) {
+  function applyOperation(value: unknown, count: number) {
     const op = row(value)
+    checkEditFields(op)
     if (op.type === 'group' || op.type === 'ungroup') {
       membershipChanged = true
       protectedNow = {}
     }
     if (op.type === 'organize_by_category') {
-      if (operations.length !== 1 || Object.keys(op).some(key => key !== 'type' && key !== 'mode'))
+      if (count !== 1 || Object.keys(op).some(key => key !== 'type' && key !== 'mode'))
         throw new Error('整张画布整理须单独提交，局部排版请使用 layout。')
       const summary = organizeByCategory(next, op.mode)
       if (summary.movedCount) changed = true
       results.push(summary)
-      continue
+      return
     }
     if (op.type !== 'layout') changed = true
     if (op.type === 'update') {
@@ -260,17 +281,25 @@ export function editCanvas(snapshot: CanvasSnapshot, operations: unknown, option
       results.push({ arrangedNodeIds: members.map(node => node.id) })
     } else throw new Error(`不支持的画布操作: ${String(op.type)}`)
   }
+  for (const [index, value] of operations.entries()) {
+    try {
+      applyOperation(value, operations.length)
+    } catch (error) {
+      if (error instanceof Error) error.message = `operations[${index}]（第 ${index + 1} 步）未通过，本批未执行。\n${error.message}`
+      throw error
+    }
+  }
   // Renderer measurements and live task IDs must never become part of a saved graph.
   delete next.capabilityLayout
   return { snapshot: changed ? next : snapshot, results }
 }
 
-export async function editProjectCanvas(gateway: ProjectGateway, operations: unknown, options?: EditOptions): Promise<{ results: Row[] }> {
+export async function editProjectCanvas(gateway: ProjectGateway, operations: unknown, options?: EditOptions & CanvasMutationOptions) {
   const layout = Array.isArray(operations) && operations.some(op =>
     (op?.type === 'update' && (op.position !== undefined || op.size !== undefined)) ||
     op?.type === 'organize_by_category' || op?.type === 'layout' || (op?.type === 'duplicate' && op.offset === undefined))
   const before = layout ? await gateway.readDoc(undefined, { forLayout: true }) : await gateway.readDoc()
+  const commit = planCanvasMutation(before, options)
   const result = editCanvas(before, operations, options)
-  if (result.snapshot !== before) await gateway.apply(result.snapshot, before)
-  return { results: result.results }
+  return { results: options?.dryRun ? [] : result.results, ...await commit(gateway, result.snapshot) }
 }

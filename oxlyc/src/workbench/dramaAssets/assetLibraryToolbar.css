@@ -53,7 +53,8 @@
   padding-inline: 12px;
   border-radius: 8px;
 }
-.drama-views:has(.drama-preview-notice, .rewrite-pending, .drama-analysis-trigger span) .drama-generate-missing:enabled {
+.drama-views:has(.drama-preview-notice, .drama-analysis-trigger span) .drama-generate-missing:enabled,
+.drama-workspace:has(.pending-writing-notice) .drama-generate-missing:enabled {
   color: var(--oxlyc-accent);
   background: var(--oxlyc-accent-soft);
   border-color: var(--drama-keyline);

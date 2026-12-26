@@ -3,6 +3,7 @@ import { parseStreamJsonLine, toAgentPrompt, parseQoderModels, resolveQoderAgent
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { writePeFixture } from '../clientDiscovery/peFixtures';
 
 describe("Qoder 无头 agent 启动契约", () => {
   it('reads current account model names without a hardcoded catalog', () => {
@@ -17,11 +18,11 @@ describe("Qoder 无头 agent 启动契约", () => {
       const runtime = path.join(custom, 'resources/app.asar.unpacked/node_modules/@qoder-ai/qoder-agent-sdk/dist/_worker/qoder-worker-runtime.obf.mjs');
       fs.mkdirSync(path.dirname(runtime), { recursive: true });
       fs.writeFileSync(runtime, '');
-      const exe = path.join(custom, 'Qoder.exe'); fs.writeFileSync(exe, '');
+      const exe = writePeFixture(path.join(custom, 'Qoder.exe'), 2);
       expect(resolveQoderAgentEntry({}, root, exe, [])).toMatchObject({ hostExe: exe, runtimeScript: runtime });
       expect(resolveQoderAgentEntry({}, root, '', [exe])).toMatchObject({ hostExe: exe });
       expect(resolveQoderAgentEntry({}, root, path.join(root, 'missing/Qoder.exe'), [exe])).toBeNull();
-      const cli = path.join(root, 'qodercli.exe'); fs.writeFileSync(cli, '');
+      const cli = writePeFixture(path.join(root, 'qodercli.exe'));
       expect(resolveQoderAgentEntry({}, root, cli, [])).toEqual({ hostExe: cli, installDir: root });
       fs.mkdirSync(path.join(root, '.qoder/bin/qodercli'), { recursive: true });
       expect(resolveQoderAgentEntry({}, root, '', [])).toBeNull();
@@ -35,9 +36,9 @@ describe("Qoder 无头 agent 启动契约", () => {
       const file = path.join(ide, marker);
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, '{}');
-      fs.writeFileSync(exe, '');
+      writePeFixture(exe, 2);
       const cli = path.join(root, 'qoder.exe');
-      fs.writeFileSync(cli, '');
+      writePeFixture(cli);
       expect(resolveQoderAgentEntry({}, root, '', [ide, exe])).toBeNull();
       expect(resolveQoderAgentEntry({}, root, exe, [cli])).toBeNull();
       expect(resolveQoderAgentEntry({}, root, '', [ide, exe, cli])).toEqual({ hostExe: cli, installDir: root });
@@ -51,10 +52,32 @@ describe("Qoder 无头 agent 启动契约", () => {
       fs.mkdirSync(path.dirname(runtime), { recursive: true });
       fs.writeFileSync(runtime, '');
       const exe = path.join(dir, 'Qoder CN.exe');
-      fs.writeFileSync(exe, '');
+      writePeFixture(exe, 2);
       expect(resolveQoderAgentEntry({ LOCALAPPDATA: root }, root, '', [])).toMatchObject({ hostExe: exe, runtimeScript: runtime });
       expect(resolveQoderAgentEntry({}, root, '', [path.join(dir, 'uninstallerIcon.ico')])).toMatchObject({ hostExe: exe });
       expect(resolveQoderAgentEntry({}, root, exe, [])).toMatchObject({ hostExe: exe });
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+  it('checks custom installation directories, versioned IDE workers and rejects private Qoder subprocesses', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qoder-discovery-'));
+    try {
+      const custom = path.join(root, '应用 自选目录');
+      const gui = writePeFixture(path.join(custom, 'Qoder.exe'), 2);
+      const helper = writePeFixture(path.join(custom, 'resources/app/resources/bin/x86_64_windows/Qoder.exe'));
+      expect(resolveQoderAgentEntry({}, root, '', [gui, helper, custom])).toBeNull();
+      expect(resolveQoderAgentEntry({}, root, helper, [custom])).toBeNull();
+      const cli = writePeFixture(path.join(custom, 'bin/qodercli.exe'));
+      expect(resolveQoderAgentEntry({}, root, '', [custom])?.hostExe).toBe(cli);
+      expect(resolveQoderAgentEntry({}, root, gui, [cli])).toBeNull();
+      const versioned = path.join(root, '公司目录');
+      const versions = ['2.9', '2.10'].map(version => {
+        const dir = path.join(versioned, '.qoder-versions', version);
+        const runtimeScript = path.join(dir, 'resources/app.asar.unpacked/node_modules/@qoder-ai/qoder-cn-agent-sdk/dist/_worker/qoder-worker-runtime.obf.mjs');
+        fs.mkdirSync(path.dirname(runtimeScript), { recursive: true });
+        fs.writeFileSync(runtimeScript, '');
+        return { hostExe: writePeFixture(path.join(dir, 'Qoder CN.exe'), 2), runtimeScript };
+      });
+      expect(resolveQoderAgentEntry({}, root, '', [versioned])).toMatchObject(versions[1]);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 });

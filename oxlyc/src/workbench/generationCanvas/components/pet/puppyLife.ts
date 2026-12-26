@@ -8,7 +8,7 @@ import type { PetSceneState } from './petWatch'
 import type { PuppyPose } from './PuppySprite'
 import { contactMs, type Duet, type PuppyEvents, type PuppyFriend } from './puppyBond'
 import { dogPose } from './petRompPartner'
-import { cushionFits, meetPuppy, fetchTrip, puppyStride, withinReach } from './puppyGames'
+import { cushionFits, meetPuppy, fetchTrip, puppyStride, withinReach, puppySolos, type PuppySolo } from './puppyGames'
 import { puppyMotion, type Pace } from './puppyMotion'
 import { puppyHome, puppyLanding, puppyNodeVisit, puppyRoam, puppyRoute } from './puppyPaths'
 import { readPuppyCaged, setPuppyCaged } from './petPreference'
@@ -19,7 +19,7 @@ import { puppyDanceRoute, type DancePartner } from './petCelebration'
 import type { NodeVisit } from './petVisits'
 
 type PuppyAction = 'pat' | 'home' | 'release'
-type Game = PuppyAction | 'roll' | 'feed' | 'follow' | 'fetch' | 'trick' | 'chase' | 'rest' | 'roam' | 'welcome' | 'zoom' | 'greet' | 'kitten' | 'dance' | 'romp'
+type Game = PuppyAction | PuppySolo | 'follow' | 'fetch' | 'trick' | 'chase' | 'rest' | 'roam' | 'welcome' | 'zoom' | 'greet' | 'kitten' | 'dance' | 'romp'
 export type PuppyFrame = {
   home?: PetPoint
   west: boolean
@@ -52,8 +52,8 @@ const duration = (pose: PuppyPose) => pose === 'sleep' ? between(8800, 16800) : 
 // loops, canvas commands or writes to the user's project.
 export function startPuppyLife({ button, ball, host, owner, memory, show, still, isBlocked }: Options) {
   const body = puppyMotion(button, ball, still)
-  const restPose = createShuffleBag<PuppyPose>(['lie', 'sit', 'sleep', 'sniff', 'eat', 'idle', 'sleep', 'lie'])
-  const play = createShuffleBag(['zoom', 'trick', 'explore', 'roll', 'sprint', 'feed'] as const)
+  const restPose = createShuffleBag(['lie', 'sit', 'sleep', 'sniff', 'eat', 'idle', 'dream', 'sneeze'] as const)
+  const play = createShuffleBag(['zoom', 'trick', 'explore', 'roll', 'sprint', 'feed', 'bounce', 'sneeze', 'dream'] as const)
   let field: Garden
   let home: PetPoint | undefined
   let caged = readPuppyCaged()
@@ -369,11 +369,21 @@ export function startPuppyLife({ button, ball, host, owner, memory, show, still,
     if (!started && !timer) settle()
     return started
   }
+  function solo(kind: PuppySolo, index = 0) {
+    const beat = puppySolos[kind][index]
+    if (!beat || busy() || isBlocked?.()) { settle(1550, 'sit'); return }
+    game = kind
+    const [pose, ms] = beat
+    display(pose, loose ? left : west)
+    if (kind === 'bounce' && pose === 'pat') body.bounce(left, ms)
+    after(ms, () => solo(kind, index + 1))
+  }
   function choose() {
     if (!available()) return
     if (still) { display(loose ? 'sit' : 'lie'); return }
     if (!loose) {
       const next = caged ? (pose === 'sleep' ? 'sit' : pose === 'sit' ? 'lie' : 'sleep') : restPose()
+      if (next === 'dream' || next === 'sneeze') return solo(next)
       display(next, west)
       after(duration(next), choose)
       return
@@ -386,13 +396,9 @@ export function startPuppyLife({ button, ball, host, owner, memory, show, still,
     const next = firstVisit ? 'trick' : play()
     firstVisit = false
     if (next === 'trick' && trick()) return
-    if (next === 'roll' || next === 'feed') {
-      game = next
-      display(next === 'roll' ? 'roll' : 'eat')
-      after(next === 'roll' ? 1580 : 3800, () => settle(1550, 'sit'))
-      return
-    }
-    roam(next === 'zoom' || next === 'sprint', next === 'zoom' ? 1 : 0)
+    if (next === 'zoom' || next === 'sprint') roam(true, next === 'zoom' ? 1 : 0)
+    else if (next === 'explore' || next === 'trick') roam()
+    else solo(next)
   }
   function action(name: PuppyAction) {
     if (!available() || (caged && name !== 'release')) return
@@ -515,8 +521,9 @@ export function startPuppyLife({ button, ball, host, owner, memory, show, still,
     display('bow', to.x < body.feet.x)
     after(350, () => travel(spot.path, 'run', () => settle(1250, 'sit')))
   }
-  const romp: PuppyEvents['romp'] = cancel => {
+  const romp: PuppyEvents['romp'] = (cancel, spontaneous) => {
     if (!available() || caged || readPuppyCaged() || dance || duet || leaveRomp) return
+    if (spontaneous && (game !== 'rest' || !['sit', 'lie', 'sniff', 'idle'].includes(pose) || isBlocked?.())) return
     stop()
     leaveRomp = cancel
     game = 'romp'
@@ -542,7 +549,7 @@ export function startPuppyLife({ button, ball, host, owner, memory, show, still,
       if (home) body.place(home)
       settle(1800, next ? 'sit' : 'jump')
     },
-    interrupt() { if (duet || dance || game === 'trick' || game === 'follow' || game === 'kitten') settle() },
+    interrupt() { if (duet || dance || game in puppySolos || game === 'trick' || game === 'follow' || game === 'kitten') settle() },
     destroy() { destroyed = true; stop() },
   }
 }

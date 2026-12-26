@@ -1,16 +1,49 @@
 import { isScriptHeading } from '../shared/drama/originalBreakdownUnits'
 import { canvasBreakdownShortcut, canvasMaterialGuidance } from '../shared/dramaAnalysisTool'
+import { isScriptFileOnly } from '../shared/scriptFileRequest'
 
 export type BreakdownSource = { title: string; attachmentId?: string; sourceCanvasId?: string; sourceNodeId?: string }
 export type BreakdownRequest = { command: string; script?: string; sources?: BreakdownSource[]; sourceNodeId?: string; scopeCommand?: string }
 export const canvasChoiceAnswer = (text: string) => text.trim().replace(/^关于“[^\r\n]{1,600}”：/u, '').trim()
 
+/** A recent upload can supply an unspecified script. Never substitute it for
+ * an explicitly requested project, canvas, pasted source or selection. */
+export function usesChatScript(command: string) {
+  return !/(?:项目|创作区|编辑器|画布|节点|选中|选定|粘贴|当前剧本|项目正文|资产库里|库内|\b(?:project|canvas|node|selected|pasted|editor)\b)/iu.test(command)
+}
+
 const outsideAction = /[?吗么]|是否|能否|可否|能不能|可以不|如何|怎样|请问|进度|状态|教程|假如|如果|例如|假设|解释|有没有|还是|或者|怎么|为什么|流程|功能|按钮|逻辑|工具|问题|方案|命令|这个词|已经|完成了|好了|失败|说过|提到|讨论/u
 const hold = /等我|等一下|等等|暂停|取消|撤销|算了|别急|先停|先看|先让我|确认|核对|审核|预览|同意后|再决定|稍后|暂缓|待定|先别|不要了|给我看|发我看|让我看|再说/u
 const negative = /(?:不|别|勿|禁止|无需|拒绝|没|以后再|待会)[^,。!;]{0,30}(?:拆|提取|库|发布|建卡|执行|操作|写入|保存|建立|修改|动)|(?:不要|不用|别了)(?:$|[,。!;])/u
 const limited = /(?:只|仅)(?:要|做|先)?(?:分析|预览|看|给|列|聊天|在聊天|在对话|拆清单)|仅供|草稿|先分析|先给我|只发|只在画布|只建节点|在(?:聊天|对话)(?:中|里)?(?:列|给|回复)/u
-const otherWork = /提示词|写词|prompt|写作规则|生成(?!资产库)|出图|生图|画图|绘制|配音|渲染|分镜|关系图|写回|导出|铺到|铺上|(?:添加|创建|新建|生成).{0,8}节点/iu
+const otherWork = /提示词|写词|prompt|写作规则|(?:用|照|按|套).{0,12}(?:模板|模版).{0,8}(?:写|产出)|生成(?!资产库)|出图|生图|画图|绘制|配音|渲染|分镜|关系图|写回|导出|铺到|铺上|(?:添加|创建|新建|生成).{0,8}节点/iu
 const requestPrefix = /^(?:请|麻烦|你|给我|帮我|替我|现在|直接|马上|先|继续|开始|重新|再|只|仅|就|把|将|从|按|对|用|根据|我要|我想|来)+/u
+
+// Creating a draft with prompts is distinct from automatically publishing a list.
+// Only the user's answer counts, never the proposed target or the text of a question.
+export function requestsBreakdownDraft(message: string): boolean {
+  const answer = canvasChoiceAnswer(message)
+  if (!answer || answer.length > 500 || /[\r\n]/u.test(answer)) return false
+  const original = /^继续原任务：只对「([^「」]+)」新建内容。$/u.exec(answer)
+  const text = (original?.[1] ?? answer).normalize('NFKC').replace(/\s+/gu, '')
+    .replace(/《[^》]*》|“[^”]*”|「[^」]*」|"[^"]*"/gu, '')
+  if (/示例|翻译|润色|文案|改写|模仿|举例|教程|节点|分组|说明文档|原文:|剧本:/u.test(text)) return false
+  // Declining reuse of an earlier list is not permission to replace or delete it.
+  // Only accept a complete redo instruction here, never in the auto-publish path.
+  const redo = text.replace(/[,。!;](?:之前|以前|原来|上次|旧)的(?:资产清单|清单|结果)?(?:都)?(?:不要|不用)了?[。!]?$/u, '')
+  if (redo !== text && ![outsideAction, hold, negative, limited, otherWork].some(test => test.test(redo))) {
+    const [first, repeat, extra] = redo.split(/[,。!;:]/u)
+    const command = first.replace(requestPrefix, '').replace(/^这个(?=拆)/u, '')
+    if (extra === undefined && (repeat === '重新拆' || !repeat && first.includes('重新拆')) && breakdownClause(command)) return true
+  }
+  if ([outsideAction, hold, negative, limited].some(test => test.test(text))) return false
+  const creation = /^(?:请|直接|帮我|给我|现在|再)*(?:新建|创建|重开|重新(?:开|建|做)|另开|新开)(?:一[个套份张])?(?:新的?)?(?:全剧|剧本|项目)*(?:资产拆解|资产分析|全剧拆解)/u
+  if (text.split(/[,。!;]/u).some(clause => creation.test(clause))) return true
+  if (/(?:^|[,。!;:])(?:为|给)?(?:全剧|整部剧|剧本)(?:重新)?(?:新建|创建|另建)(?:一[套份])?资产清单(?:并|及|同时)(?:写|编写)?新卡提示词/u.test(text)) return true
+  if (original && /(?:全剧|剧本)资产拆解:(?:新建|创建)(?:一[套份])?(?:全剧)?资产清单/u.test(text)) return true
+  const command = text.split(/[,。!;:]/u, 1)[0]
+  return breakdownClause(command) && /(?:写|补|编写)(?:新卡|资产卡|资产|图片)?(?:提示)?词/u.test(text)
+}
 
 function breakdownClause(clause: string) {
   const request = clause.replace(requestPrefix, '')
@@ -59,5 +92,6 @@ export function canvasBreakdownRequest(message: string): BreakdownRequest | unde
   const english = /^(?:please\s+)?(?:extract|break down)\s+(?:the\s+)?(?:script\s+|production\s+)?assets(?:\s+from\s+(?:this|the)\s+script)?[.!]*$/iu.test(command)
   const clauses = text.replace(/^(?:工作|开始工作|现在|来)[,。!:]/u, '').split(/[,。!;:]/u)
   if (!english && !breakdownClause(clauses[0])) return
+  if (isScriptFileOnly(command)) return
   return { command, script }
 }

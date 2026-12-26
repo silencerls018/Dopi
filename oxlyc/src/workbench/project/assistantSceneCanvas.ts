@@ -15,7 +15,7 @@ import { nextShotIndex } from '../../../electron/shared/canvasNodeDefaults'
 import type { GenerationCanvasSnapshot, GenerationNodeResult } from '../generationCanvas/model/generationCanvasTypes'
 import { mergeGenerationResultHistory } from '../generationCanvas/model/generationResultHistory'
 import { resolveGroupInsertionDelta } from '../generationCanvas/store/resolveInsertionPosition'
-import { canvasDraftAnchor, layoutCanvasDrafts } from '../generationCanvas/store/layoutCanvasDrafts'
+import { canvasDraftAnchor, layoutCanvasDrafts, resolveCanvasDraft } from '../generationCanvas/store/layoutCanvasDrafts'
 import { createDefaultGenerationCanvasSnapshot } from '../generationCanvas/store/generationCanvasDefaults'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { checkpointIncomingSceneTransfer, checkpointSceneTransfer, getHistoryFlags } from '../generationCanvas/events/canvasUndoJournal'
@@ -230,9 +230,14 @@ export function applyAssistantSceneRequest(projectId: string, expectedCanvasId: 
       if (source) node.categoryId = source.categoryId ?? 'shots'
       else newDraftIds.add(id)
       const defaults = destination.generationDefaults?.[kind]
+      // Dedicated blocking images have their own opening model. Ordinary scene
+      // drafts use the same creation defaults as nodes on the active board.
+      const supplied = { ...params, ...model }
+      const initial = videoId || draft.blocking || defaults || modelKey
+        ? { ...(!draft.modelKey ? defaults : {}), ...supplied }
+        : resolveCanvasDraft({ kind, prompt: drawingPrompt, meta: supplied }, {}).meta
       const created = { ...node, ...(kind === 'video' ? { categoryId: 'shots', shotIndex: shot++ } : {}), references: draft.references ?? [],
-        meta: inheritVideoDurationFromTitle(node, { ...(!draft.modelKey ? defaults : {}), ...params,
-          ...model, ...origin, sceneDraftKey: key,
+        meta: inheritVideoDurationFromTitle(node, { ...initial, ...origin, sceneDraftKey: key,
           ...(videoId && { blockingForVideoNodeId: videoId, stagingComposition: true, ...(draft.shotBlockingCue && {shotBlockingCue:draft.shotBlockingCue}) }),
           ...(draft.blocking ? { sceneBlockingSceneId: draft.blocking.sceneId, sceneBlockingSlot: draft.blocking.slot,
             sceneBlockingPlanPrompt: draft.prompt } : {}) }, defaults, params) }

@@ -6,11 +6,19 @@ export type CanvasWritingFilter = {
 // The renderer may append the host's writing-rule answer to the original
 // request. Never use script contents or a supplier's proposed tool parameters.
 const writerAnswer = /\r?\n关于“(?:原写词规则已不可用。)?本次全剧资产使用哪套写词规则？”：本次全剧资产写词使用 promptSkill="[a-zA-Z0-9:_-]{0,128}"。$/u
+export const templateWritingAnswer = '本次全剧资产写词使用用户自定义模板。仅按原资产范围写词，缺少模板正文时先询问用户。不要出图，不要创建节点，不要删除。\n```json\n'
 
 /** Resolve only an explicit, uniform batch criterion. Missing artwork and
  * missing text are independent, including on cards with multiple views. */
 export function canvasWritingFilter(message: string): CanvasWritingFilter | undefined {
-  const raw = message.trim().replace(writerAnswer, '')
+  let raw = message.trim().replace(writerAnswer, '')
+  if (raw.startsWith(templateWritingAnswer) && raw.endsWith('\n```')) {
+    try {
+      const context: unknown = JSON.parse(raw.slice(templateWritingAnswer.length, -4))
+      if (!context || typeof context !== 'object' || !('batchRequest' in context) || typeof context.batchRequest !== 'string') return
+      raw = context.batchRequest
+    } catch { return }
+  }
   if (!raw || raw.length > 360 || /[\n\r]|[？?]|不要|不需要|不用|别写|先不|排除|除去|除了|而非|不是|仅供|比如|如果|举例|(?:只|单)改|单张|这张|这一个|这个|节点|分镜|脚本|剧本|删除|重画|重新生成|[「《“]/u.test(raw)) return
   const text = raw.replace(/\s+/gu, '')
   if (!/写词|写.{0,6}提示词|补.{0,6}提示词|提示词.{0,9}(?:写|补|完善|生成)|生成.{0,6}提示词/u.test(text)) return

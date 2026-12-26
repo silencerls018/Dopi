@@ -5,6 +5,8 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RpcChild, RpcLaunch } from '../codexAgent/rpcClient';
+import { writePeFixture } from '../clientDiscovery/peFixtures';
+import { inspectTraeCliExecutable } from './traeAcp';
 import { TraeCanvasRpc, assertTraeCapabilities, initializeTrae, readTraeMetadata, resolveTraeCanvasEntry,
   safeTraeError, traeIsolationArgs, type TraeFrame } from './traeAcp';
 
@@ -25,6 +27,13 @@ function fixture(reply: (frame: TraeFrame) => TraeFrame | undefined) {
   return { child, requests, launch: vi.fn(() => child) as unknown as RpcLaunch };
 }
 describe('official TRAE entry and read-only metadata', () => {
+  it.runIf(process.platform === 'win32')('requires a console program and the correct name for a custom TRAE CLI path', () => {
+    const dir = path.join(temporary(), '工具 目录');
+    const file = writePeFixture(path.join(dir, 'traex.exe'));
+    expect(inspectTraeCliExecutable(file)).toBe(fs.realpathSync(file));
+    expect(inspectTraeCliExecutable(writePeFixture(path.join(dir, 'Trae CN.exe')))).toBeNull();
+    expect(inspectTraeCliExecutable(writePeFixture(path.join(dir, 'traecli.exe'), 2))).toBeNull();
+  });
   it('resolves the official Windows shim target with spaces, never SOLO desktop', () => {
     const root = temporary(), directory = path.join(root, 'Programs', 'TraeCLI', 'bin'); fs.mkdirSync(directory, { recursive: true });
     const binary = path.join(directory, 'traex.exe'); fs.writeFileSync(binary, 'fixture');

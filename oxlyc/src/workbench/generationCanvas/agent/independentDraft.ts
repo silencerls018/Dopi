@@ -1,4 +1,5 @@
 import type { WorkbenchAiMessage as Message } from '../../ai/workbenchAiTypes'
+import { isDialogueNotice } from '../../../../electron/shared/canvasDialogue'
 
 const reference = /刚才|刚刚|之前|先前|前面|上面|上次|上(?:一|个)?(?:版|条|段|份|轮)|还记得|继续改|接着改|\b(?:previous|earlier|last|above)\b/iu
 const prompt = /提示词|原稿|原词|prompt/iu
@@ -10,7 +11,7 @@ export function referencedChatDraft(text: string, history: readonly Message[], c
   const user = history.at(-2), reply = history.at(-1)
   if (!user?.canvasRequest?.independent || user.canvasRequest.canvasId !== canvasId ||
       user.role !== 'user' || !reply || reply.role !== 'assistant' || reply.status !== 'done' ||
-      reply.truncated || reply.canvasActivity?.length || reply.canvasReferences?.length) return
+      reply.truncated || reply.canvasActivity?.some(a => !isDialogueNotice(a)) || reply.canvasReferences?.length) return
   if (!/(?:刚才|上面|上一[条版首段轮个次]|刚写|刚给).{0,10}(?:诗|稿|提示词|回复|内容|文字|文案|文章|台词|故事|那版|写的|给的)|这[篇首版段条份](?:诗|稿|提示词|回复|内容|文字|文案|文章|台词|故事)|(?:把|用|按)(?:上面|刚才|上一版|这版)(?:的)?(?:写|放|填|存|应用)/u.test(text) ||
       !/(?:放[进入到在]|写[回入进到]|填[入进到]|存[到入进]|保存|应用到|建.{0,8}节点)/u.test(text) ||
       /忽略|(?:不要|不用|别)(?:参考|用|读|写|放|存|填|引用)|重新写|重写/u.test(text)) return
@@ -38,7 +39,7 @@ function deliveredDraft(user: Message, reply: Message, pasted: (text: string) =>
     return text.slice(open.index + open[0].length, close.index).trim()
   }
   const writing = /(?:写|起草|创作|来|给我|生成).{0,40}(?:提示词|prompt)/iu.test(user.content)
-  if (!prompt.test(user.content) || reply.canvasActivity?.length || reply.canvasReferences?.length ||
+  if (!prompt.test(user.content) || reply.canvasActivity?.some(a => !isDialogueNotice(a)) || reply.canvasReferences?.length ||
       !user.canvasRequest.independent && !pasted(user.content) && !writing) return
   if ( /[?？]$/u.test(text)) return
   return text

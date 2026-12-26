@@ -31,6 +31,10 @@ it('persists choice buttons and their selected answer without accepting malforme
   expect(sanitizeCanvasChatQuestion({ ...question, options: [question.options[0], question.options[0]] })).toBeUndefined()
   expect(sanitizeCanvasChatQuestion({ ...question, options: Array(7).fill(question.options[0]) })).toBeUndefined()
   expect(sanitizeCanvasChatQuestion({ ...question, answer: 'invented' })?.answer).toBeUndefined()
+  const reference = { ...question, referenceNodeId: 'image' }
+  expect(sanitizeCanvasChatQuestion(reference)?.referenceNodeId).toBeUndefined()
+  expect(sanitizeCanvasChatQuestion({ ...reference, originCanvasId: 'c' })?.referenceNodeId).toBe('image')
+  expect(sanitizeCanvasChatQuestion({ ...reference, originCanvasId: 'c', directionCanvasId: 'c' })?.referenceNodeId).toBeUndefined()
 })
 
 it('reserves long catalogs for intact host writing choices and keeps legacy cards readable', () => {

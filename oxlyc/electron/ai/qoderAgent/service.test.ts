@@ -5,6 +5,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { discoverWindowsClientPaths } from '../clientDiscovery/windowsClients';
+import { writePeFixture } from '../clientDiscovery/peFixtures';
+vi.mock('../clientDiscovery/windowsClients', async original => ({
+  ...await original<typeof import('../clientDiscovery/windowsClients')>(), discoverWindowsClientPaths: vi.fn(async () => []),
+}));
 
 vi.mock("electron", () => ({
   app: { getPath: () => os.tmpdir(), getAppPath: () => process.cwd() },
@@ -54,8 +59,11 @@ vi.mock("../hermes/roleProfileSync", () => ({
 }));
 
 import {
+  discoverConfiguredQoderEntry,
   ensureQoderAgentToken,
   readQoderAgentSettings,
+  resolveConfiguredQoderEntry,
+  saveQoderExecutablePath,
   setQoderAgentEnabled,
   startQoderAgentBackend,
   startQoderAgentBackendAtBoot,
@@ -113,6 +121,28 @@ beforeEach(() => {
   state.profileWrites.length = 0;
   state.legacySyncs = 0;
   state.mainSyncs = 0;
+});
+
+it('uses OS discovery before defaults and never substitutes a missing manual Qoder CLI', async () => {
+  const saved = writeQoderAgentSettings({ enabled: true, model: 'existing', token: TOKEN, reasoningEffort: 'high' });
+  const automatic = writePeFixture(path.join(settingsRoot, '已发现', 'bin/qodercli.exe'));
+  const manual = writePeFixture(path.join(settingsRoot, '手选', 'qoder.exe'));
+  const query = vi.mocked(discoverWindowsClientPaths).mockClear().mockResolvedValueOnce([path.join(settingsRoot, '已发现')]);
+  expect((await discoverConfiguredQoderEntry(true))?.hostExe).toBe(automatic);
+  expect(query).toHaveBeenCalledWith('qoder', true);
+  expect(resolveConfiguredQoderEntry()?.hostExe).toBe(automatic);
+  expect(await saveQoderExecutablePath(manual)).toEqual({ ok: true });
+  expect((await saveQoderExecutablePath(writePeFixture(path.join(settingsRoot, 'Qoder.exe'), 2))).ok).toBe(false);
+  expect((await discoverConfiguredQoderEntry(true))?.hostExe).toBe(manual);
+  fs.unlinkSync(manual);
+  expect(await discoverConfiguredQoderEntry(true)).toBeNull();
+  expect(query).toHaveBeenCalledOnce();
+  expect(readQoderAgentSettings()).toEqual({ ...saved, executablePath: manual });
+  expect(await saveQoderExecutablePath('')).toEqual({ ok: true });
+  expect(readQoderAgentSettings()).toEqual(saved);
+  query.mockResolvedValueOnce([automatic]);
+  expect((await discoverConfiguredQoderEntry())?.hostExe).toBe(automatic);
+  expect(state.calls).toEqual([]);
 });
 
 it('persists installation and model independently of token creation and enable changes', () => {

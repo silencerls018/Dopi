@@ -48,9 +48,10 @@ it('runs the project BOT from its signed HTTP tools through staging, paid base/e
     const jpeg=Buffer.from('test-reduced-image')
     const resize=vi.spyOn(previews,'resizeAttachmentImage').mockResolvedValue({bytes:jpeg,width:3,height:1})
     const call = async (args:Record<string,unknown>)=>{
-      const response = await fetch('http://127.0.0.1:'+server.port+DRAMA_BOT_MCP_PATH,{method:'POST',headers:{authorization:'Bearer '+token},
+      const response = await fetch('http://127.0.0.1:'+server.port+DRAMA_BOT_MCP_PATH,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},
         body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:BOT_SHOT_TOOL,arguments:args}})})
-      const {result} = await response.json()
+      const {result,error} = await response.json()
+      if (error) throw new Error(error.message)
       if (result.isError) throw new Error(result.content[0].text)
       if (args.action==='generate') expect(result.content[1]).toEqual({type:'image',mimeType:'image/jpeg',data:jpeg.toString('base64')})
       return JSON.parse(result.content[0].text)

@@ -91,9 +91,9 @@ function CueForm({ snapshot, scopeKey, keys, owned, shot, shots, locked, onSave,
     }
     setMode(nextMode)
   }
-  async function copy() {
+  async function copy(ownerDocument: Document) {
     try {
-      if (!await copyTextToClipboard(cue)) throw new Error()
+      if (!await copyTextToClipboard(cue, ownerDocument)) throw new Error()
       setStatus('已复制站位文字')
     } catch {
       const details = preview.current?.closest('details')
@@ -125,7 +125,7 @@ function CueForm({ snapshot, scopeKey, keys, owned, shot, shots, locked, onSave,
       hasEndpoints ? '保存后将改用这段文字，替换本镜原有的开场和结尾设置。' : '保存后同步到本镜的「素材引用」。'}</small>}
     <div className="blocking-cue-actions">
       <button type="button" className="blocking-primary" disabled={!scopeKey || locked || mode === 'current' || (mode === 'custom' && !custom) || (!previous && mode === 'inherit') || (mode === 'frames' && !cue && !(waitingForEnd && describeFrame(record[start])))} onClick={() => onSave(next, owned)}>保存站位文字</button>
-      <button type="button" disabled={!cue || waitingForEnd} onClick={() => void copy()}>复制站位文字</button>
+      <button type="button" disabled={!cue || waitingForEnd} onClick={event => void copy(event.currentTarget.ownerDocument)}>复制站位文字</button>
       {status && <small role="status">{status}</small>}
     </div>
   </div>

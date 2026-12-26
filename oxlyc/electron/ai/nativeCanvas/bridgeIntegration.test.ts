@@ -115,7 +115,9 @@ beforeEach(async () => {
           } }))
         },
       })
-      protocol.handleIncoming(JSON.parse(Buffer.concat(chunks).toString()))
+      const frame = JSON.parse(Buffer.concat(chunks).toString())
+      protocol.handleIncoming(frame)
+      if (frame.method === 'notifications/initialized') response.writeHead(202).end()
     })().catch(error => { response.writeHead(500); response.end(JSON.stringify({ error: { message: String(error) } })) })
   })
   fixture.port = await listenCanvasRelay(server, new AbortController().signal)

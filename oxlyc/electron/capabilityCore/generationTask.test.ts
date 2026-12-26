@@ -49,6 +49,22 @@ async function accepted(interrupt = false) {
   return { projectId, canvasId, gateway, run, input, response, taskId, fetchTaskResult, scope, request, invoke }
 }
 
+it('projects a local task status without disclosing order data or enabling provider calls and delivery', async () => {
+  const { projectId, gateway, request, run, fetchTaskResult, taskId } = await accepted(true)
+  const status = (args: Record<string, unknown>) => dispatch('generation.status', { projectId, ...args },
+    { runTask: run, fetchTaskResult, makeGateway: () => gateway })
+  const before = await gateway.readDoc()
+  const result = await status({ nodeId: request.nodeId, action: 'check' })
+  expect(result).toMatchObject({ source: 'local', taskId, status: 'accepted' })
+  expect(result).not.toHaveProperty('actions')
+  expect(JSON.stringify(result)).not.toMatch(/private-prompt|provider-secret/)
+  await expect(status({ taskId, nodeId: 'wrong' })).rejects.toThrow('当前画布')
+  await expect(status({ taskId, action: 'deliver' })).resolves.toEqual(result)
+  expect(await gateway.readDoc()).toEqual(before)
+  expect(run).toHaveBeenCalledOnce()
+  expect(fetchTaskResult).not.toHaveBeenCalled()
+})
+
 it('persists a disconnected ordinary order and separates free inspection, provider lookup and one durable delivery', async () => {
   const { projectId, gateway, run, input, response, taskId, fetchTaskResult, scope, request, invoke } = await accepted(true)
   expect(response).toMatchObject({ status: 'generation_unknown', delivery: { id: taskId } })

@@ -14,10 +14,10 @@
  * Adding a new quirky provider = adding one entry. The agent core stays clean.
  */
 
-import { astraRequestBody, isAstraModel } from './astraPolicy';
+import { astraRequestBody, isAstraModel, isVersionedAstra } from './astraPolicy';
 
 export type ModelQuirks = {
-  requestPolicy?: 'astra';
+  requestPolicy?: 'astra' | 'astra-responses';
   /** Required fixed temperature value (e.g. some reasoning models require exactly 1). */
   requireTemperature?: number;
   // 注意：这里**没有** defaultMaxTokens——单轮输出上限是模型自身属性（4k~64k+ 差异巨大，且多数
@@ -45,6 +45,12 @@ const PROFILES: ProfileEntry[] = [
     description: 'GPT-6 Astra — Responses tools and reasoning parameters',
     match: isAstraModel,
     requestPolicy: 'astra',
+    agentSuitability: 'good',
+  },
+  {
+    description: 'Versioned Astra — keep Chat Completions relays on their own protocol',
+    match: isVersionedAstra,
+    requestPolicy: 'astra-responses',
     agentSuitability: 'good',
   },
   // ─── OpenAI ────────────────────────────────────────────────
@@ -144,5 +150,7 @@ export function applyProfileToRequestBody(
   if (profile.extraBody) {
     Object.assign(next, profile.extraBody);
   }
-  return profile.requestPolicy === 'astra' ? astraRequestBody(next) : next;
+  const astra = profile.requestPolicy === 'astra' ||
+    (profile.requestPolicy === 'astra-responses' && 'input' in next);
+  return astra ? astraRequestBody(next) : next;
 }

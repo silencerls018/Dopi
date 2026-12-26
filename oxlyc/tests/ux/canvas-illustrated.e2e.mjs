@@ -146,6 +146,9 @@ await runFixture('tests/ux/canvas-foliage.fixture.tsx', 'canvas-illustrated', as
     }, style)
     await page.reload()
     await ready(style)
+    // A reload restores the fixture's selection. At 200px tall its floating
+    // toolbar and prompt cover most of the central background sample.
+    await page.evaluate(() => interactionTest.canvas.getState().clearSelection())
     assert.ok(await scene.locator('img').evaluate(img => img.width > img.naturalWidth))
     const clip = { x: width / 2 - 160, y: 83, width: 320, height: 96 }
     const pixels = await page.screenshot({ clip })

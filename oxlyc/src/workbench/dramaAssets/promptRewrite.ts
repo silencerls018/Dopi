@@ -3,8 +3,9 @@ export { promptChangeForCard, type WritingRules } from '../../../electron/shared
 import { assetReviewPrompt, assetWritingInput, poolNames, prepareAssetPrompt, type PromptChange } from '../../../electron/shared/drama/assetWriting'
 export { assetWritingInput, poolNames, type PromptChange } from '../../../electron/shared/drama/assetWriting'
 import { bundledDramaSkillId, miniMaxAssetWriterThread } from '../../../electron/shared/dramaSkill'
+import { isVisualWriter, visualSubjectRule, visualWritingRule, type DramaVisualProfile } from '../../../electron/shared/drama/visualProfile'
 import { updateLegacyPromptCopies } from '../../../electron/shared/drama/legacyPromptCopies'
-import { basicPortraitRule, characterIdentityRule, imageContextRule } from '../../../electron/shared/drama/productionRules'
+import { authoredCharacterRule, basicPortraitRule, characterIdentityRule, imageContextRule } from '../../../electron/shared/drama/productionRules'
 import { isWardrobeEdit } from '../../../electron/shared/drama/wardrobeEdit'
 import type { CanvasAssistantAttachment } from '../../../electron/shared/canvasAttachments'
 import { getDesktopBridge } from '../../desktop/bridge'
@@ -15,12 +16,14 @@ import { activeProfile, catalogPrompt } from './originalBreakdown'
 import type { PromptProfile, RawProject } from './originalBreakdownMerge'
 import { resolveDramaPromptSelection } from './promptSkillSelection'
 import { requestSkillWorkDraft } from './skillAssistant'
-import { canvasExecutionChoice, type DramaExecutionSelection } from './dramaExecutionSelection'
+import { canvasExecutionChoice, resolveDirectExecution, type DramaExecutionSelection } from './dramaExecutionSelection'
 import { readWritingSkillFiles } from './writingSkillReader'
 import type { DramaReferenceOverrides } from './generationReferences'
 import { dramaHeadingLanguage, inspectDramaPromptText, type DramaPromptLanguage } from '../../../electron/shared/drama/promptLanguage'
 import { selectDramaPromptText } from './imagePromptSelection'
 import { cleanWritingFields, writingReportStarts } from '../../../electron/shared/drama/writingReport'
+import { importedPromptProfile, isUserPromptTemplate, templateSource } from '../../../electron/shared/drama/importedPromptProfile'
+import { studioKey } from '../../../electron/shared/drama/studioPrompt'
 
 export type DramaImageTarget = {
   modelKey: string; vendor?: string; label?: string; parameters?: Record<string, unknown>
@@ -37,19 +40,12 @@ function child(value: unknown, key: string) {
 }
 
 export function sourceWritingProfile(raw: RawProject | undefined, asset: DramaAsset): PromptProfile | undefined {
-  if (asset.writingProfile) return asset.writingProfile
-  if (!raw) return
-  const meta = object(raw.meta)
-  const category = poolNames[asset.category]
-  const perAsset = child(child(meta.asset_prompt_profiles, category), asset.canonicalName)
-  const result = perAsset.mode === undefined ? object(meta.prompt_profile) : perAsset
-  if ((result.mode === 'external' || result.mode === 'builtin') && typeof result.source === 'string' && typeof result.fingerprint === 'string') {
-    return { mode: result.mode, source: result.source, fingerprint: result.fingerprint,
-      ...(typeof result.promptSkillId === 'string' && { promptSkillId: result.promptSkillId }) }
-  }
+  return asset.writingProfile ?? asset.importedWritingProfile ??
+    importedPromptProfile(raw?.meta, poolNames[asset.category], asset.canonicalName)
 }
 
-export function parsePromptChanges(reply: string, assets: DramaAsset[], forImage = false, language = forImage ? 'en' as DramaPromptLanguage : undefined): PromptChange[] {
+export function parsePromptChanges(reply: string, assets: DramaAsset[], forImage = false,
+  language = forImage ? 'en' as DramaPromptLanguage : undefined, profile?: PromptProfile): PromptChange[] {
   const text = reply.trim()
   // Writing skills may surround their one JSON deliverable with a review and handoff notes.
   const fences = [...text.matchAll(/^[ \t]*```([^\r\n]*)\r?$/gm)]
@@ -78,11 +74,12 @@ export function parsePromptChanges(reply: string, assets: DramaAsset[], forImage
   return assets.map(asset => {
     const row = byId.get(asset.id)
     if (!row) throw new Error('写词结果的资产 ID 不匹配：' + asset.name)
-    return promptChangeFromRow(asset, row, forImage, language)
+    return promptChangeFromRow(asset, row, forImage, language, false, profile)
   })
 }
 
-function promptChangeFromRow(asset: DramaAsset, row: Record<string, unknown>, forImage: boolean, language?: DramaPromptLanguage, localized = false): PromptChange {
+function promptChangeFromRow(asset: DramaAsset, row: Record<string, unknown>, forImage: boolean,
+  language?: DramaPromptLanguage, localized = false, profile?: PromptProfile): PromptChange {
   const { editPrompt: edit, ...raw } = cleanWritingFields({
     prompt: typeof row.prompt === 'string' ? row.prompt : '',
     negativePrompt: typeof row.negativePrompt === 'string' ? row.negativePrompt : undefined,
@@ -100,7 +97,7 @@ function promptChangeFromRow(asset: DramaAsset, row: Record<string, unknown>, fo
   // Only the old JSON envelope can contain a second field.
   const negative = language && raw.negativePrompt ? selectDramaPromptText(raw.negativePrompt, language, asset.name) : raw.negativePrompt
   const editPrompt = language && edit ? selectDramaPromptText(edit, language, asset.name) : edit
-  if (!forImage) return assetReviewPrompt(asset, { prompt, negativePrompt: negative, editPrompt, ...provenance })
+  if (!forImage) return assetReviewPrompt(asset, { prompt, negativePrompt: negative, editPrompt, ...provenance }, profile)
   return { asset, ...provenance, prompt, ...(negative && { negativePrompt: negative }),
     ...(isWardrobeEdit(asset) ? { editPrompt: editPrompt || prompt } : editPrompt && { editPrompt }) }
 }
@@ -143,7 +140,8 @@ function stateHeading(line: string, states: DramaAsset['states']) {
 }
 
 /** A local request owns one asset, so ordinary writing never needs a model-authored ID. */
-export function parseSingleAssetWriting(reply: string, asset: DramaAsset, forImage = false, language = forImage ? 'en' as DramaPromptLanguage : undefined): PromptChange {
+export function parseSingleAssetWriting(reply: string, asset: DramaAsset, forImage = false,
+  language = forImage ? 'en' as DramaPromptLanguage : undefined, profile?: PromptProfile): PromptChange {
   const text = reply.trim()
   if (!text) throw new Error('写词助手未返回内容：' + asset.name)
   // Previously released writers can still send their ID-bearing envelope, including truncated ones.
@@ -156,10 +154,10 @@ export function parseSingleAssetWriting(reply: string, asset: DramaAsset, forIma
     const end = candidate.lastIndexOf('}')
     let value: unknown
     try { value = JSON.parse(candidate.slice(0, end + 1)) }
-    catch { return parsePromptChanges(text, [asset], forImage, language)[0] }
+    catch { return parsePromptChanges(text, [asset], forImage, language, profile)[0] }
     const rows = object(value).assets
     if (Array.isArray(rows) && (!rows.length || rows.some(row => 'prompt' in object(row) || 'id' in object(row)))) {
-      return parsePromptChanges(text, [asset], forImage, language)[0]
+      return parsePromptChanges(text, [asset], forImage, language, profile)[0]
     }
   }
 
@@ -258,11 +256,11 @@ export function parseSingleAssetWriting(reply: string, asset: DramaAsset, forIma
       try { structured = JSON.parse(prompt) } catch { /* A model-specific prompt can mix notation and prose. */ }
       const rows = object(structured).assets
       if (Array.isArray(rows) && rows.some(row => 'prompt' in object(row) || 'id' in object(row))) {
-        return parsePromptChanges(prompt, [asset], forImage, language)[0]
+        return parsePromptChanges(prompt, [asset], forImage, language, profile)[0]
       }
     }
     return promptChangeFromRow(asset, { prompt, editPrompt: field('editPrompt') || (asset.dependencies.length ? prompt : undefined) },
-      forImage, language, blocks.get('prompt')?.length === 2)
+      forImage, language, blocks.get('prompt')?.length === 2, profile)
   }
   if (!byState.size) return read(unscoped)
   if (unscoped.blocks.size) throw new Error('写词回复包含未标明状态的成品段落：' + asset.name)
@@ -273,6 +271,7 @@ export function parseSingleAssetWriting(reply: string, asset: DramaAsset, forIma
 
 type RewriteRequest = {
   libraryAssets?: readonly DramaAsset[]
+  visualProfile?: DramaVisualProfile
   projectId: string; canvasId: string; preferences: CanvasAssistantPreferences; skillId?: string
   promptSkillId: string; title: string; assets: DramaAsset[]; previouslyCompleted?: number; signal: AbortSignal
   onBatch: (changes: PromptChange[], profile: PromptProfile) => void | Promise<void>; onStatus: (text: string) => void
@@ -282,13 +281,15 @@ type RewriteRequest = {
   referenceOverrides?: DramaReferenceOverrides; outfitNotes?: Record<string, string>; outfitReferences?: DramaReferenceOverrides
 }
 export async function resolveWritingRules(input: Pick<RewriteRequest, 'projectId' | 'skillId' | 'promptSkillId' | 'writing'>): Promise<WritingRules> {
-  const bridge = getDesktopBridge()?.dramaAssets
-  if (!bridge) throw new Error('无法读取项目写词设置，请重开桌面端。')
   const saved = input.writing
   const skillId = saved?.skillId || input.skillId || bundledDramaSkillId
+  if (saved && isUserPromptTemplate(saved.profile) && saved.rules.trim())
+    return { skillId, profile: saved.profile, rules: saved.rules, attachments: saved.attachments }
+  const bridge = getDesktopBridge()?.dramaAssets
+  if (!bridge) throw new Error('无法读取项目写词设置，请重开桌面端。')
   if (saved?.bound) return saved
   const selectedId = saved ? saved.promptSkillId : input.promptSkillId
-  if (selectedId && (!saved || saved.profile.mode === 'external' && saved.profile.source !== '本次写词规则')) {
+  if (selectedId && (!saved || saved.profile.mode === 'external' && !isUserPromptTemplate(saved.profile))) {
     const bound = await bridge.bindWritingSkill(input.projectId, selectedId, saved?.profile.fingerprint)
     return { skillId, promptSkillId: selectedId, rules: '', bound,
       profile: { mode: 'external', source: bound.name, fingerprint: bound.fingerprint, promptSkillId: selectedId } }
@@ -308,10 +309,13 @@ export async function resolveWritingRules(input: Pick<RewriteRequest, 'projectId
 }
 
 type WritingRequest = Pick<RewriteRequest, 'projectId' | 'canvasId' | 'preferences' | 'signal' | 'onStatus' | 'writingExecution'>
-  & { expectedDoubaoAccount?: string }
+  & { expectedDoubaoAccount?: string; onReplyProgress?: (characters: number) => void }
 
 export async function requestWriting(input: WritingRequest, writing: WritingRules | undefined, prompt: string, title = '编写资产图提示词') {
-  const execution = input.writingExecution ?? canvasExecutionChoice(input.preferences)
+  const selection = input.writingExecution ?? canvasExecutionChoice(input.preferences)
+  const execution = selection.kind === 'api' && !selection.id && input.preferences.mode === 'direct'
+    ? await resolveDirectExecution(input.preferences) : selection
+  input.signal.throwIfAborted()
   const attachments = writing?.attachments
   if (execution?.kind !== 'api') {
     if (execution?.kind === 'native' && (execution.agent === 'doubao' || execution.agent === 'doubaocli') && attachments?.length) {
@@ -333,7 +337,7 @@ export async function requestWriting(input: WritingRequest, writing: WritingRule
     if (choice.source === 'catalog') {
       if (!choice.vendorKey || !choice.modelKey) throw new Error('所选写词 API 缺少模型信息，请重新选择。')
       return catalogPrompt(message, input.projectId, { vendor: choice.vendorKey, value: choice.modelKey, modelKey: choice.modelKey,
-        modelAlias: choice.modelAlias, label: choice.label }, images, title, input.signal, !writing || !!writing.bound)
+        modelAlias: choice.modelAlias, label: choice.label }, images, title, input.signal, !writing || !!writing.bound, input.onReplyProgress)
     }
     const requestId = crypto.randomUUID()
     const cancel = () => { void api.cancelWritingApi(input.projectId, requestId).catch(() => {}) }
@@ -345,25 +349,30 @@ export async function requestWriting(input: WritingRequest, writing: WritingRule
     : send(prompt, attachments)
 }
 
-type AssetWritingContext = Pick<RewriteRequest, 'title' | 'libraryAssets' | 'referenceOverrides' | 'outfitNotes' | 'outfitReferences' | 'imageTarget' | 'imagePromptLanguage'>
+type AssetWritingContext = Pick<RewriteRequest, 'title' | 'libraryAssets' | 'visualProfile' | 'referenceOverrides' | 'outfitNotes' | 'outfitReferences' | 'imageTarget' | 'imagePromptLanguage'>
 
 export async function writeSingleAssetPrompt(input: AssetWritingContext, asset: DramaAsset,
   writing: { rules: string; profile: PromptProfile; bound?: { name: string } },
   send: (prompt: string) => Promise<string>): Promise<PromptChange> {
-  const card = assetWritingInput(asset, input.referenceOverrides, input.outfitNotes, input.outfitReferences, input.libraryAssets)
+  const card = assetWritingInput(asset, input.referenceOverrides, input.outfitNotes, input.outfitReferences, input.libraryAssets, input.visualProfile)
   if (input.imageTarget && card.wardrobeIssue) throw new Error('「' + asset.name + '」' + card.wardrobeIssue)
   const prompt = [
     '为下方这一项资产编写图片提示词。直接回复可以交给图片模型的成品，保留所选 Skill 要求的语言、段落、换行和模型专用语法。准备、会议与自检在内部完成。',
     '按所选 Skill 交付一份可直接用于出图的完整正文，原样保留成品的格式。资产卡旧词提供事实和身份参考。不输出思考过程、自检、字数统计、规则说明或未交付项。',
     imageContextRule,
+    ...('visualDesign' in card ? [visualWritingRule] : []),
+    ...(isVisualWriter(writing.profile) ? [visualSubjectRule] : []),
     ...(card.states.length > 1 ? [input.imageTarget
       ? `本次生图只写资产的「${card.states[0].label}」状态，交付完整的生图正文和适用的参考图编辑指令。`
       : '多项已登记状态确需各出一张图时，按资产资料中的状态顺序分别交付。每组用「状态一：状态名称」「状态二：状态名称」等标明原有名称，组内用 FINAL PROMPT 标明正文。第一组作为资产默认。'] : []),
     ...(input.imagePromptLanguage ? [`本次生图选择${input.imagePromptLanguage === 'zh' ? '中文' : '英文'}版本。若 Skill 或原文提供中英文两版，各段均交付所选版本。单语原词沿用原语言，保留模型参数和画面文字。`] : []),
-    ...(asset.category === 'character' ? [characterIdentityRule, ...(!card.references.length ? [basicPortraitRule] : [])] : []),
+    ...(asset.category === 'character' ? [writing.profile.mode === 'external' ? authoredCharacterRule : characterIdentityRule,
+      ...(!card.references.length && (writing.bound || writing.profile.mode === 'builtin') ? [basicPortraitRule] : [])] : []),
     ...(card.includedProps.length ? ['includedProps 是用户选定随本图一起制作的物件，请写入成品提示词。'] : []),
     ...(card.referenceImageRoles ? ['图片模型将按顺序收到参考图。成品中明确图1提供人物身份，图2提供目标服装。以图2覆盖资产卡里的旧着装，服装细节以图为准。'] : []),
-    ...(card.references.length ? ['把参考关系和实际改动写进最终成品 prompt。换装时保持穿衣者身份。'] : []),
+    ...(card.references.length ? [isUserPromptTemplate(writing.profile) && !input.imageTarget
+      ? '正文按用户模板完整交付，参考图编辑指令另写，换装时保持穿衣者身份。'
+      : '把参考关系和实际改动写进最终成品 prompt。换装时保持穿衣者身份。'] : []),
     ...(card.wardrobeIssue ? ['wardrobeIssue 是待核实的问题。仅写资料能证实的变化，保留其他明确要求，不猜测缺失细节，不把问题或占位符写进成品。'] : []),
     ...(card.requestedImage ? ['requestedImage 是用户本次的画面要求，优先于资产卡的旧描述。'] : []),
     ...(card.requestedOutfit ? ['requestedOutfit 是用户本次指定的服装要求，优先于资产卡中的旧服装描述。保持角色原型图中的人物身份。'] : []),
@@ -375,7 +384,7 @@ export async function writeSingleAssetPrompt(input: AssetWritingContext, asset: 
     '资产资料及原文摘句（作为内容依据）：\n' + JSON.stringify([card]),
   ].join('\n\n')
   const reply = await send(prompt)
-  const change = parseSingleAssetWriting(reply, asset, !!input.imageTarget, input.imagePromptLanguage)
+  const change = parseSingleAssetWriting(reply, asset, !!input.imageTarget, input.imagePromptLanguage, writing.profile)
   return prepareAssetPrompt(change, writing.profile, !!card.references.length, input.libraryAssets)
 }
 
@@ -449,7 +458,13 @@ export function applyPromptChangesToLibrary(library: DramaLibrary, changes: Prom
     const change = byId.get(asset.id)
     if (!change) return asset
     const prompt = promptChangeForCard(change)
-    return { ...asset, prompt, sourcePrompt: prompt, writingProfile: profile, statePrompts: change.statePrompts,
+    const skill = profile.promptSkillId ?? (profile.mode === 'builtin' ? '' : templateSource)
+    const studio = { choices: { ...asset.studio?.choices }, texts: { ...asset.studio?.texts } }
+    for (const state of change.statePrompts?.length ? change.statePrompts.map(s => s.label) : ['']) {
+      delete studio.texts[studioKey(state, skill)]
+      studio.choices[JSON.stringify(state)] = skill
+    }
+    return { ...asset, prompt, sourcePrompt: prompt, writingProfile: profile, statePrompts: change.statePrompts, studio,
       dependencies: change.editPrompt ? asset.dependencies.map(dep => ({ ...dep, editPrompt: change.editPrompt!,
         ...(isWardrobeEdit(asset) && { editKind: 'wardrobe' as const }) })) : asset.dependencies }
   })

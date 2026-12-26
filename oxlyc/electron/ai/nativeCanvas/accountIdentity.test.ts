@@ -6,7 +6,7 @@ import type { CodexRpcFrame } from '../codexAgent/rpcClient'
 import { readCanvasAccountLabel } from './accountIdentity'
 
 const mocks = vi.hoisted(() => ({ locate: vi.fn(), spawn: vi.fn(), workbuddy: vi.fn(), label: vi.fn() }))
-vi.mock('../workbuddyAgent/service', () => ({ resolveConfiguredWorkBuddyEntry: mocks.workbuddy }))
+vi.mock('../workbuddyAgent/service', () => ({ discoverConfiguredWorkBuddyEntry: mocks.workbuddy }))
 vi.mock('../workbuddyAgent/officialSdk', () => ({ workBuddyLoginLabel: mocks.label }))
 vi.mock('./clientSetup', () => ({ resolveCanvasSetupEntry: mocks.locate }))
 vi.mock('node:child_process', () => ({ spawn: mocks.spawn, execFile: vi.fn() }))

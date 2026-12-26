@@ -20,7 +20,7 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
     if (agent === 'workbuddy') {
       const picker = page.getByRole('button', { name: '选择本机智能体', exact: true })
       await picker.click()
-      await picker.click()
+      if (!await page.getByRole('dialog', { name: '选择本机智能体' }).isVisible()) await picker.click()
       await page.getByRole('dialog', { name: '选择本机智能体' }).getByRole('button', { name: 'WorkBuddy', exact: true }).click()
     } else if (await page.getByRole('button', { name: 'Hermes 模式', exact: true }).getAttribute('aria-pressed') !== 'true') {
       await page.getByRole('button', { name: 'Hermes 模式', exact: true }).click()
@@ -33,7 +33,7 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
       throw new Error(agent + ': ' + await page.locator('body').innerText(), { cause: error })
     })
     const first = await page.evaluate(key => nativeCanvasAudit[key][0], requests)
-    assert.equal(first.assetFeedback, 'directions')
+    assert.equal(first.assetFeedback, 'readOnly')
     assert.ok(assetReference(first).includes(prompt))
     assert.ok(assetReference(first).includes(original))
     await page.getByRole('note', { name: '已读取原提示词' }).waitFor()
@@ -50,14 +50,23 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
       await page.getByRole('button', { name: '沉静，目光收敛' }).click()
     } else {
       await page.evaluate(() => nativeCanvasFixture.finishHermes('先沿用原词中的法国时代背景。'))
-      const card = page.getByRole('region', { name: '「妮刻娅-3」更接近哪种感觉？' })
-      await card.getByRole('button', { name: '自己补充' }).click()
-      await send('保留礼服，眼神更坚定，别磨皮。')
+      await page.getByText('先沿用原词中的法国时代背景。', { exact: true }).waitFor()
+      assert.equal(await page.locator('.canvas-chat__question-options').count(), 0)
+      await send('请把画布节点「妮刻娅-3」的提示词重新写一版，保留礼服，眼神更坚定，别磨皮。')
     }
     await page.waitForFunction(key => nativeCanvasAudit[key].length === 2, requests)
     const second = await page.evaluate(key => nativeCanvasAudit[key][1], requests)
-    assert.equal(second.assetFeedback, 'prompt')
-    assert.ok(assetReference(second).includes(prompt))
+    if (agent === 'workbuddy') {
+      assert.match(second.message, /眼神沉静，沿用烛光和原服饰/u)
+      assert.deepEqual(second.clarification, [{ request: first.message, question: '保留十八世纪亚麻礼服，你想要哪种眼神？' }])
+      const source = assetReference(second)
+      assert.ok(source.includes(prompt))
+      assert.ok(source.includes(original))
+      assert.doesNotMatch(source, /无关节点原词/u)
+    } else {
+      assert.equal(second.assetFeedback, 'prompt')
+      assert.ok(assetReference(second).includes(prompt))
+    }
 
     const finishTurn = text => page.evaluate(([agent, text]) => {
       if (agent === 'workbuddy') nativeCanvasFixture.emit({ type: 'result', result: { text } })
@@ -68,10 +77,9 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
     await send('妮刻娅的造型太假了，先给几个修改方向。')
     await page.waitForFunction(key => nativeCanvasAudit[key].length === 3, requests)
     const consultation = await page.evaluate(key => nativeCanvasAudit[key][2], requests)
-    assert.equal(consultation.assetFeedback, 'directions')
+    assert.equal(consultation.assetFeedback, 'readOnly')
+    assert.ok(assetReference(consultation).includes(prompt))
     if (agent === 'workbuddy') await page.evaluate(() => nativeCanvasFixture.emit({ type: 'steer-availability', available: true }))
-    const fallback = page.getByRole('region', { name: '「妮刻娅-3」更接近哪种感觉？' })
-    const originalQuestions = await fallback.count()
     const clarification = '我问你的是原图是哪个，你能显示出来给我看么？'
     await send(clarification)
     await page.getByRole('button', { name: '立刻发送', exact: true }).click()
@@ -80,7 +88,7 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
     assert.equal(await page.evaluate(key => nativeCanvasAudit[key].length, requests), 3)
     await finishTurn('原图是妮刻娅-3。')
     await page.getByText('原图是妮刻娅-3。', { exact: true }).waitFor()
-    assert.equal(await fallback.count(), originalQuestions, 'the old directions question must not replace the answer to the clarification')
+    assert.equal(await page.locator('.canvas-chat__question-options').count(), 0, 'plain answers must not cause preset questions')
 
     // The scene is only in the library. The selected video is not the user's rewrite target.
     await page.evaluate(() => {

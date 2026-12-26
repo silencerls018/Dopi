@@ -1,7 +1,10 @@
 import { expect, it, vi } from 'vitest'
 import { ASSET_PROMPT_REWRITE_TOOL, assetPromptRewriteTool } from '../../shared/assetPromptRewriteTool'
 import { CANVAS_INTENT_TOOL } from '../../shared/canvasRequestIntent'
+import { CANVAS_DELIVER_FILE_TOOL as deliver, CANVAS_PROCESS_VIDEO_TOOL as video } from '../../shared/assistantFiles'
+import { WORKSPACE_TOOL as workspace } from '../../shared/canvasWorkspace'
 import type { AssetFeedbackMode } from '../../shared/canvasAssetFeedback'
+import { feedbackInstructionsFor } from './canvasToolPolicy'
 import { withCanvasDirectory } from './canvasDirectory'
 
 const edit = 'oxlyc_set_node_prompt'
@@ -10,9 +13,10 @@ const read = 'oxlyc_read_canvas'
 const rewrite = ASSET_PROMPT_REWRITE_TOOL
 const tools = [assetPromptRewriteTool, ...[read, edit, generate, CANVAS_INTENT_TOOL].map(name => ({ name, inputSchema: {} }))]
 
-function turn(feedback?: AssetFeedbackMode) {
+function turn(feedback?: AssetFeedbackMode, extra: string[] = []) {
   const callTool = vi.fn(async () => ({ content: [] }))
-  const client = withCanvasDirectory({ listTools: async () => tools, callTool }, { feedback, argumentFormat: 'object-or-json' })
+  const listTools = async () => [...tools, ...extra.map(name => ({ name, inputSchema: {} }))]
+  const client = withCanvasDirectory({ listTools, callTool }, { feedback, argumentFormat: 'object-or-json' })
   return {
     callTool,
     async query(tool?: string) {
@@ -50,6 +54,35 @@ it.each(['prompt', 'directions', 'inspect', 'status', 'cardDraft', 'cardWrite', 
     expect((await ordinary.query(rewrite)).tools[0].inputSchema.properties.action.enum).toContain('submit')
     await ordinary.run(edit)
     expect(ordinary.callTool).toHaveBeenCalledWith(edit, {})
+  })
+
+it.each(['prompt', 'cardDraft'] as const)('uses a host file grant without exposing writes or video for %s', async mode => {
+  const granted = turn(mode, [deliver, workspace, video])
+  const instructions = feedbackInstructionsFor(mode, true, true)
+  expect(instructions).toContain(deliver)
+  expect(instructions).toContain(workspace)
+  expect(instructions).not.toContain(video)
+  const names = (await granted.query()).tools
+  expect(names).toEqual(expect.arrayContaining([read, rewrite, deliver, workspace]))
+  for (const name of [deliver, workspace]) await granted.run(name)
+  for (const name of [video, generate, edit, CANVAS_INTENT_TOOL]) {
+    expect(names).not.toContain(name)
+    expect((await granted.run(name)).isError).toBe(true)
+  }
+  expect((await granted.run(rewrite, { action: 'update_card' })).isError).toBe(true)
+  expect(granted.callTool).toHaveBeenCalledTimes(2)
+
+  const ungranted = turn(mode, [workspace, video])
+  expect(feedbackInstructionsFor(mode, false, true)).not.toContain(deliver)
+  for (const name of [deliver, workspace, video]) expect((await ungranted.run(name)).isError).toBe(true)
+  expect(ungranted.callTool).not.toHaveBeenCalled()
+})
+
+it.each(['history', 'status', 'inspect', 'directions', 'cardWrite', 'cardGenerate'] as const)(
+  'does not extend the file exception to %s', async mode => {
+    const { run, callTool } = turn(mode, [deliver, workspace, video])
+    for (const name of [deliver, workspace, video]) expect((await run(name)).isError).toBe(true)
+    expect(callTool).not.toHaveBeenCalled()
   })
 
 it('never exposes a project operation, even through the normal directory relay', async () => {

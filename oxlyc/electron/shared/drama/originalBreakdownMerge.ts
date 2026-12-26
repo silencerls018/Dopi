@@ -1,6 +1,9 @@
 import { applyGeneratedLooks } from './characterBases'
+import { extractVisualProfile, importedVisualProfile, updateVisualAnalysis } from './visualAnalysis'
+import { isVisualWriter } from './visualProfile'
 import { importDramaMasterTable } from './model'
 import { readCharacterRelations } from './characterRelations'
+import { singleSceneSource } from './originalBreakdownUnits'
 import { arrayField as items, objectField as record } from './draftFields'
 
 export { record }
@@ -75,6 +78,27 @@ function appendScope(old: string, scope: string) {
   return old ? old + '；' + scope : scope
 }
 
+function registerMissingRelationQuotes(scenes: RawProject[], source: Record<string, RawProject[]>, relations: RawProject[], unitText: string) {
+  if (scenes.length !== 1) return
+  const sc = str(scenes[0].sc, 'scene_index.sc')
+  const entries = source[sc]
+  const quotes = entries.map(entry => str(entry.quote, 'quote').replace(/\s+/gu, ' ').trim())
+  let block: string | undefined
+  for (const item of relations) {
+    if (item.sceneId !== sc || typeof item.quote !== 'string' || !item.quote.trim()) continue
+    const quote = item.quote.trim()
+    const excerpt = quote.replace(/\s+/gu, ' ')
+    if (quotes.some(text => text.includes(excerpt))) continue
+    block ??= singleSceneSource(unitText, sc, scenes[0].source_heading)
+    if (!block) return
+    const at = block.indexOf(quote)
+    if (at < 0 || block.indexOf(quote, at + 1) >= 0) continue
+    // The original checker requires a note for evidence that assigns no assets.
+    entries.push({ quote, note: '人物关系原文依据' })
+    quotes.push(excerpt)
+  }
+}
+
 /** Only the new segment may contribute new scenes. Existing authored fields are preserved on conflict. */
 export function mergeBreakdownUnit(base: RawProject | null, delta: RawProject, unitText: string, profile: PromptProfile, analysisOnly = false, generated = false) {
   const previous = base ?? {}
@@ -146,15 +170,21 @@ export function mergeBreakdownUnit(base: RawProject | null, delta: RawProject, u
   }
   const oldMeta = dictionary(previous.meta, 'meta')
   const newMeta = { ...dictionary(delta.meta, '本段 meta') }
+  const visual = updateVisualAnalysis(importedVisualProfile(oldMeta.visual_profile),
+    extractVisualProfile(unitText, newMeta.visual_profile), 'segment')
+  delete newMeta.visual_profile
   const relations = newMeta.character_relations === undefined ? undefined
-    : records(newMeta.character_relations, 'meta.character_relations').map(sourceSpelling)
-  const newRelations = readCharacterRelations(relations, new Set(roles.keys()), currentScenes, source, unitText)
+    : records(newMeta.character_relations, 'meta.character_relations')
+  if (relations?.length) registerMissingRelationQuotes(scenes, source, relations, unitText)
+  const newRelations = readCharacterRelations(relations?.map(sourceSpelling), new Set(roles.keys()), currentScenes, source, unitText)
   delete newMeta.character_relations
   delete newMeta.asset_prompt_profiles
   delete newMeta.prompt_profile
   // Global title, style and source describe the original project; segment-specific values are not revisions.
   for (const k of ['title', 'source', 'style', 'date', 'episode_label']) if (oldMeta[k]) delete newMeta[k]
   const meta = { ...mergeField(oldMeta, newMeta, 'meta', notices) as RawProject }
+  if (visual?.fields) meta.visual_profile = visual.fields
+  else delete meta.visual_profile
   if (newRelations.length) meta.character_relations = [...items(oldMeta.character_relations ?? [], 'meta.character_relations'), ...newRelations]
   const oldProfile = oldMeta.prompt_profile ?? (base ? { mode: 'builtin', source: 'prompt-skill', fingerprint: '' } : profile)
   const perAsset = { ...dictionary(meta.asset_prompt_profiles, 'meta.asset_prompt_profiles') }
@@ -231,13 +261,20 @@ export function mergeBreakdownUnit(base: RawProject | null, delta: RawProject, u
     for (const row of assets[cat] as string[][]) {
       if (!touched.get(cat)?.has(row[0])) continue
       const uses = lookup.get(JSON.stringify([cat, row[0]]))!.usages.filter(u => currentScenes.has(u.sceneId))
+      if (generated && cat === '人物资产') {
+        const look = lookup.get(JSON.stringify([cat, row[0]]))!
+        const link = look.dependencies[0]
+        const source = link?.editKind === 'wardrobe' && lookup.get(JSON.stringify([cat, link.sourceName]))
+        if (source && source.ageStage && look.ageStage && source.ageStage !== look.ageStage)
+          throw new Error('「' + row[0] + '」的换装底图属于其他年龄阶段，请引用同一阶段的底图。')
+      }
       const sceneIds = [...new Set(uses.map(u => u.sceneId))]
       if (sceneIds.length && !declared.get(cat)?.has(row[0])) row[1] = appendScope(row[1], '场次 ' + sceneIds.join('、'))
     }
   }
   const messages = [...notices]
   if (messages.length) (merged.meta as RawProject).todos = unique([...items(meta.todos ?? [], 'meta.todos'), ...messages])
-  return { raw: generated ? applyGeneratedLooks(merged, normalized, base, profile.mode === 'builtin', analysisOnly) : merged, conflicts: messages }
+  return { raw: generated ? applyGeneratedLooks(merged, normalized, base, isVisualWriter(profile), analysisOnly) : merged, conflicts: messages }
 }
 
 export function priorDirectory(raw: RawProject | null) {
@@ -246,7 +283,9 @@ export function priorDirectory(raw: RawProject | null) {
   const roles = records(raw.roles ?? [], 'roles').map(r => [r.key, r.name, r.type, r.reference_image ?? ''])
   const owner = new Map(records(raw.rows ?? [], 'rows').map(r => [r.asset, r.role_key]))
   const versions = dictionary(raw.asset_versions, 'asset_versions')
-  return { project: raw.meta && { title: (raw.meta as RawProject).title, style: (raw.meta as RawProject).style },
+  const meta = dictionary(raw.meta, 'meta')
+  const visual = importedVisualProfile(meta.visual_profile)
+  return { project: raw.meta && { title: meta.title, style: meta.style, ...(visual && { visual_profile: visual.fields }) },
     roles, sceneIds: indexOfProject(raw).map(s => s.sc), canon: raw.canon, assets: Object.fromEntries(categories.map(c => {
       const specs = dictionary(versions[c], c)
       return [c, [...rowsByName(assets[c] ?? [], 'assets.' + c, true).keys()].map(n => {

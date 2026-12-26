@@ -2,9 +2,11 @@ import fs from 'node:fs'
 import { unzipSync } from 'fflate'
 import { describe, expect, it, vi } from 'vitest'
 import { renderOriginalMasterTable } from '../../../electron/dramaAssets/originalSkill'
-import { applyPromptChangesToLibrary, applyPromptChangesToRaw, parsePromptChanges, parseSingleAssetWriting, sourceWritingProfile, writeSingleAssetPrompt } from './promptRewrite'
+import { applyPromptChangesToLibrary, applyPromptChangesToRaw, parsePromptChanges, parseSingleAssetWriting, resolveWritingRules, sourceWritingProfile, writeSingleAssetPrompt } from './promptRewrite'
 import { assetNeedsWriting, importDramaMasterTable } from './model'
 import type { PromptProfile } from './originalBreakdownMerge'
+import { applyGeneratedLooks } from '../../../electron/shared/drama/characterBases'
+import { assetCardPrompt, dramaAssetImagePrompt } from '../../../electron/shared/drama/wardrobeEdit'
 
 const zip = unzipSync(fs.readFileSync('resources/drama-master-table/drama-master-table.zip'))
 const example = (name: string) => JSON.parse(Buffer.from(zip['drama-master-table/assets/example/' + name]).toString('utf8'))
@@ -127,6 +129,31 @@ describe('资产写词的逐项采纳', () => {
     expect(result.prompt).toBe(editPrompt + '\n\nNegative prompt: logo')
     expect(result.editPrompt).toBe(result.prompt)
     expect(result).not.toHaveProperty('negativePrompt')
+  })
+  it.each(['本次写词规则', '本次指定的写词规则'])('%s 在换装时保留完整正文，导入和重新分析后也只用独立编辑指令换装', async source => {
+    const raw = example('末班车.json')
+    const library = importDramaMasterTable(raw)
+    const asset = library.assets.find(a => a.canonicalName === '林岚（米白色针织衫）')!
+    const manual = { mode: 'external' as const, source, fingerprint: 'b'.repeat(64) }
+    const writing = await resolveWritingRules({ projectId: 'p', promptSkillId: 'user:default',
+      writing: { skillId: 'analysis', promptSkillId: 'user:old', profile: manual, rules: '完整正文' } })
+    expect(writing).not.toHaveProperty('promptSkillId')
+    expect(writing.rules).toBe('完整正文')
+    const prompt = 'A commuter wearing a white sweater, standing at the edge of an empty platform.'
+    const editPrompt = 'Put a white sweater on the subject in image 1.'
+    const result = await writeSingleAssetPrompt({ title: library.title, libraryAssets: library.assets }, asset,
+      writing, async () => JSON.stringify({ assets: [{ id: asset.id, prompt, editPrompt }] }))
+    expect(result).toMatchObject({ prompt, editPrompt })
+    const next = applyPromptChangesToRaw(raw, [result], manual)
+    const accepted = applyPromptChangesToLibrary(library, [result], manual)
+    const imported = importDramaMasterTable(next)
+    const generated = applyGeneratedLooks(next, imported, null, false)
+    for (const updated of [imported, accepted, importDramaMasterTable(generated), importDramaMasterTable(raw, accepted)]) {
+      const card = updated.assets.find(a => a.id === asset.id)!
+      expect(card).toMatchObject({ prompt, sourcePrompt: prompt, dependencies: [{ editPrompt }] })
+      expect(assetCardPrompt(card)).toBe(prompt)
+      expect(dramaAssetImagePrompt(card)).toBe(editPrompt)
+    }
   })
   it('有参考图时支持普通编辑指令，也允许单独编写参考图编辑段', () => {
     const asset = importDramaMasterTable(example('末班车.json')).assets.find(a => a.dependencies.length)!

@@ -8,7 +8,7 @@ import {
 import type { GenerationCanvasNode } from './generationCanvasTypes'
 import i18n from '../../../i18n'
 import { inlineComposerFootprintHeight } from '../nodes/inlineComposerLayout'
-import { automaticMediaSize, type MediaGeometryNode } from '../nodes/mediaPreviewSize'
+import { mediaPreviewSize, type MediaGeometryNode } from '../nodes/mediaPreviewSize'
 import { AUDIO_NODE_SIZE } from '../../../media/audioLayout'
 import { NODE_RENDER_SAFETY } from '../../../../electron/shared/canvasInsertionGeometry'
 
@@ -55,7 +55,7 @@ const FOOTPRINT_FALLBACK_SIZE = { width: 340, height: 280 }
 // 让同一无 size 节点在不同子系统被算成不同大小（框选命中框比真实窄 → 选不中可见卡）。
 export function getNodeSize(node: MediaGeometryNode & Pick<GenerationCanvasNode, 'size'>): { width: number; height: number } {
   if (node.kind === 'audio' || (node.kind === 'asset' && node.result?.type === 'audio')) return { ...AUDIO_NODE_SIZE }
-  return automaticMediaSize(node) ?? node.size ?? DEFAULT_NODE_SIZE[node.kind] ?? FOOTPRINT_FALLBACK_SIZE
+  return mediaPreviewSize(node) ?? node.size ?? DEFAULT_NODE_SIZE[node.kind] ?? FOOTPRINT_FALLBACK_SIZE
 }
 
 // 名义尺寸（registry.defaultSize）与真实渲染尺寸有差：footer/动态内容让实际比名义高一截

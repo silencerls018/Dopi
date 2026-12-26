@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { readClientPath, isClientFilename } from '../clientDiscovery/clientPaths';
+import { discoverWindowsClientPaths, localWindowsPath } from '../clientDiscovery/windowsClients';
 import { TRAE_CN_DESKTOP_RELEASE } from '../../shared/canvasClientSetup';
 
 type TraeDesktopInstallation = {
@@ -79,7 +80,8 @@ function resolveTraeDesktopInstallation(options: TraeDesktopDiscoveryOptions): T
     if (!entry) throw new TraeDesktopDiscoveryError('OXLYC_TRAE_DESKTOP_PATH 未指向有效的 TRAE CN.exe 安装；不会改用其他客户端。', 'invalid-override', false);
     return entry;
   }
-  for (const candidate of [...(options.candidates || []), ...standardCandidates(env, home)]) {
+  const selected = env === process.env ? readClientPath('traedesktop') : '';
+  for (const candidate of [selected, ...(options.candidates || []), ...standardCandidates(env, home)]) {
     const entry = inspect(candidate); if (entry) return entry;
   }
   return null;
@@ -89,45 +91,26 @@ export function resolveTraeDesktopEntry(options: TraeDesktopDiscoveryOptions = {
   return requireBridgeEntry(resolveTraeDesktopInstallation(options));
 }
 
-// Same bounded, hidden PowerShell metadata approach as qoderAgent/installationDiscovery.
-// No command lines, process memory, authentication files, or application launch are inspected.
-const windowsMetadataScript = `
-[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$found = @()
-Get-Process -Name 'Trae CN' -ErrorAction SilentlyContinue | ForEach-Object { if ($_.Path) { $found += $_.Path } }
-$roots = @('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*')
-Get-ItemProperty -Path $roots -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^TRAE CN(?:\\s|$)' } | ForEach-Object { if ($_.InstallLocation) { $found += $_.InstallLocation }; if ($_.DisplayIcon) { $found += $_.DisplayIcon } }
-Get-Command 'Trae CN.exe' -ErrorAction SilentlyContinue | ForEach-Object { if ($_.Source) { $found += $_.Source } }
-ConvertTo-Json -Compress -InputObject @($found | Select-Object -Unique)
-`;
-let cachedPaths: string[] = [], checkedAt = 0, pending: Promise<string[]> | undefined;
-function queryWindowsPaths(force: boolean): Promise<string[]> {
-  if (pending) return pending;
-  if (!force && Date.now() - checkedAt < 60_000) return Promise.resolve(cachedPaths);
-  pending = new Promise<string[]>(resolve => {
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', windowsMetadataScript],
-      { windowsHide: true, timeout: 5000, encoding: 'utf8', maxBuffer: 256 * 1024 }, (error, stdout) => {
-        checkedAt = Date.now();
-        if (!error) {
-          try {
-            const values: unknown = JSON.parse(stdout);
-            if (Array.isArray(values)) cachedPaths = [...new Set(values.filter((value): value is string => typeof value === 'string').map(normalize).filter(Boolean))];
-          } catch { /* Standard locations and explicit overrides remain available. */ }
-        }
-        resolve(cachedPaths);
-      });
-  }).finally(() => { pending = undefined; });
-  return pending;
+export function inspectTraeDesktopExecutable(file: string): string | null {
+  return isClientFilename('traedesktop', file) ? inspect(file)?.exePath ?? null : null;
 }
 
 /** Includes running installations and uninstall registry paths, so custom drives need no drive-letter guesses. */
 export async function discoverTraeDesktopInstallation(options: TraeDesktopDiscoveryOptions = {}): Promise<TraeDesktopInstallation | null> {
   if ((options.platform || process.platform) !== 'win32') return null;
   if ((options.env || process.env).OXLYC_TRAE_DESKTOP_PATH?.trim()) return resolveTraeDesktopInstallation(options);
+  const saved = !options.env || options.env === process.env ? readClientPath('traedesktop') : '';
+  if (saved && !options.force) {
+    const selected = inspect(saved);
+    if (selected) return selected;
+  }
   let discovered: string[] = [];
-  try { discovered = await (options.queryWindowsPaths || (() => queryWindowsPaths(!!options.force)))(); }
+  try { discovered = await (options.queryWindowsPaths || (() => discoverWindowsClientPaths('traedesktop', !!options.force)))(); }
   catch { /* Discovery failure does not hide a valid standard installation. */ }
-  return resolveTraeDesktopInstallation({ ...options, candidates: [...(options.candidates || []), ...discovered] });
+  const env = options.env || process.env;
+  const fromPath = (env.PATH || env.Path || '').split(';').map(normalize).filter(localWindowsPath)
+    .map(dir => path.join(dir, executableName));
+  return resolveTraeDesktopInstallation({ ...options, candidates: [...(options.candidates || []), ...discovered, ...fromPath] });
 }
 
 export async function discoverTraeDesktopEntry(options: TraeDesktopDiscoveryOptions = {}): Promise<TraeDesktopEntry | null> {

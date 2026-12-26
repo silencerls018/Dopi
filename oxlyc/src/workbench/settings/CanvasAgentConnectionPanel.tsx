@@ -1,6 +1,7 @@
 import { supportsDoubaoDesktop } from '../../../electron/shared/canvasClientSetup'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { CanvasClientSetupActions, CanvasVersionAction } from './CanvasClientSetupActions'
+import { CanvasClientPathControls } from './CanvasClientPathControls'
 import type { CanvasClientSetup } from './useCanvasClientSetup'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
@@ -8,7 +9,7 @@ import { IconExternalLink, IconRefresh } from '@tabler/icons-react'
 import { NATIVE_CANVAS_AGENT_NAMES, type NativeCanvasAgent } from '../../../electron/shared/nativeCanvas'
 import { AuthorSupport } from '../../ui/support/AuthorSupport'
 import { accountButton } from './accountStyles'
-import { canInstallCanvasClient, canvasAgentConnectionState, canvasAgentDownloadUrl, canvasAgentSetup } from './canvasAgentSetup'
+import { canChooseClientPath, canInstallCanvasClient, canvasAgentConnectionState, canvasAgentDownloadUrl, canvasAgentSetup } from './canvasAgentSetup'
 import type { CanvasAgentConnection } from './useCanvasAgentConnections'
 import { NativeMediaSettings } from './NativeMediaSettings'
 import { NativeAccountNetworkSwitch } from './NativeAccountNetworkSwitch'
@@ -55,6 +56,8 @@ export function CanvasAgentConnectionPanel({ agent, connection, available, clien
   const state = canvasAgentConnectionState(status, error)
   const managed = canInstallCanvasClient(agent)
   const setupState = managed ? clientSetup.clients[agent] : undefined
+  const pathChange = canChooseClientPath(agent)
+  const fallbackPicker = !clientSetup.available && status?.installed === false && pathChange
   const zcodeProgress = agent === 'zcode' && setupState?.progress
   const showDownloadLink = !clientSetup.available || (managed ? agent !== 'zcode' && !setupState?.error : status?.installed)
   const connectingDoubao = agent === 'doubao' && (clientSetup.connectingDoubao || pending === 'login')
@@ -82,12 +85,13 @@ export function CanvasAgentConnectionPanel({ agent, connection, available, clien
     {state !== 'noModels' && <p className="mt-2 text-caption leading-relaxed text-oxlyc-ink-60">{t(`settings.connections.canvasAgents.instructions.${agent}`)}</p>}
     {status?.message && !zcodeProgress && !(agent === 'zcode' && !status.installed && setupState?.error) ? <p className="mt-2 text-caption leading-relaxed text-oxlyc-ink-60">{status.message}</p> : null}
     <div className="mt-4 flex flex-wrap items-center gap-2" data-canvas-agent-actions>
-      {(!clientSetup.available || status?.authState === 'verified') && <button type="button" className={accountButton} disabled={!available || !!pending || setupState?.signingOut} onClick={onVerify}>
+      {fallbackPicker ? <CanvasClientPathControls client={agent} configured={status?.configuredPath} disabled={!!pending} />
+        : (!clientSetup.available || status?.authState === 'verified') && <button type="button" className={accountButton} disabled={!available || !!pending || setupState?.signingOut} onClick={onVerify}>
         <IconRefresh size={14} stroke={1.5} className={pending === 'verify' ? 'animate-spin motion-reduce:animate-none' : ''} aria-hidden="true" />
         {t(state === 'ready' ? 'settings.connections.canvasAgents.refresh' : 'settings.connections.canvasAgents.verify')}
       </button>}
       {clientSetup.available ? <CanvasClientSetupActions key={agent} client={agent} setup={clientSetup} onRefresh={onVerify} checking={!!pending} showVersion={false}
-        installed={status?.installed} signedIn={status?.authState === 'verified'} emptyCatalog={state === 'noModels'} /> : setup.login && status?.installed ? <button type="button" className={accountButton} disabled={!available || !!pending} onClick={onLogin}>
+        installed={status?.installed} configured={status?.configuredPath} signedIn={status?.authState === 'verified'} emptyCatalog={state === 'noModels'} /> : setup.login && status?.installed ? <button type="button" className={accountButton} disabled={!available || !!pending} onClick={onLogin}>
         {t(agent === 'doubao' ? 'settings.connections.canvasAgents.openDoubao'
           : agent === 'zcode' ? 'settings.connections.canvasAgents.openZCode' : 'settings.connections.canvasAgents.login')}
       </button> : null}
@@ -105,7 +109,9 @@ export function CanvasAgentConnectionPanel({ agent, connection, available, clien
     {agent === 'doubao' ? <NativeMediaSettings key={doubaoChecked ? 'live' : 'saved'} provider="doubao"
       loggedIn={status?.authState === 'verified'} savedOnly={!doubaoChecked} /> : null}
     {agent === 'traedesktop' ? <p className="mt-2 text-caption text-oxlyc-ink-60">{t('settings.connections.canvasAgents.desktopVerify')}</p> : null}
-    {status?.resolvedPath ? <details className="canvas-agent-details"><summary>{t('settings.connections.canvasAgents.installationDetails')}</summary>
+    {pathChange && (status?.installed || (!status && error)) ? <CanvasClientPathControls client={agent} details resolved={status?.resolvedPath} configured={status?.configuredPath}
+      disabled={!!pending || connectingDoubao || !!setupState?.progress || setupState?.signingIn || setupState?.signingOut} />
+      : status?.resolvedPath ? <details className="canvas-agent-details"><summary>{t('settings.connections.canvasAgents.installationDetails')}</summary>
       <p className="break-all text-caption text-oxlyc-ink-60">{status.resolvedPath}</p>
     </details> : null}
     {setup.network ? <details className="canvas-agent-details" onToggle={event => setNetworkOpen(event.currentTarget.open)}>

@@ -24,6 +24,7 @@ import {
 import type { ImageUrlSlot } from './parameterControlModel'
 import { translateModelDisplayText } from '../../../../i18n/modelDisplayText'
 import { DEFAULT_SLOT_INPUT_KEY, modeSlotReach, type SlotReach } from '../../../../../electron/catalog/referenceReachability'
+import { libtvImageSizing } from '../../../../../electron/catalog/libtvImageRatios'
 
 export { resolveArchetypeForModel }
 export type { ModelArchetype, ArchetypeMode, ModelArchetypeVariant }
@@ -298,8 +299,11 @@ export function appendArchetypeArrayValue(
 }
 
 /** 当前模式的标量参数（复用现有 ModelParameterControl 渲染路径）。 */
-export function archetypeModeParams(mode: ArchetypeMode): ModelParameterControl[] {
-  return mode.params.map(localizeModelParameterControl)
+export function archetypeModeParams(mode: ArchetypeMode, meta?: Record<string, unknown>, libtvSchema = meta?.libtvSchema): ModelParameterControl[] {
+  const autoSize = libtvSchema && (mode.transportTaskKind === 'text_to_image' || mode.transportTaskKind === 'image_edit')
+    && libtvImageSizing(libtvSchema, meta?.ratio ?? mode.params.find(p => p.key === 'ratio')?.defaultValue, meta?.output_format).lockResolution
+  const visible = autoSize ? mode.params.filter(control => control.key !== 'resolution') : mode.params
+  return visible.map(localizeModelParameterControl)
 }
 
 export function localizeModelParameterControl(control: ModelParameterControl): ModelParameterControl {

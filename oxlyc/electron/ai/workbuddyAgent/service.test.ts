@@ -3,6 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { discoverWindowsClientPaths } from '../clientDiscovery/windowsClients';
+import { writePeFixture } from '../clientDiscovery/peFixtures';
+vi.mock('../clientDiscovery/windowsClients', async original => ({
+  ...await original<typeof import('../clientDiscovery/windowsClients')>(), discoverWindowsClientPaths: vi.fn(async () => []),
+}));
 
 const state = vi.hoisted(() => ({ writes: [] as Array<{ type: string; input: Record<string, unknown> }>, sync: vi.fn() }));
 vi.mock('../../catalog/catalogStore', () => ({
@@ -14,7 +19,9 @@ vi.mock('../../catalog/catalogStore', () => ({
   }),
 }));
 vi.mock('../hermes/roleProfileSync', () => ({ syncGeneralApiRuntimeToMainProfile: state.sync }));
-import { configureWorkBuddyAgent, getWorkBuddyAgentStatus, invalidateWorkBuddyAccount, refreshWorkBuddyAgentStatus, normalizeWorkBuddySettings, readWorkBuddySettings, restoreWorkBuddyAgentBackend, setWorkBuddyAgentEnabled } from './service';
+import { configureWorkBuddyAgent, discoverConfiguredWorkBuddyEntry, getWorkBuddyAgentStatus, invalidateWorkBuddyAccount,
+  refreshWorkBuddyAgentStatus, normalizeWorkBuddySettings, readWorkBuddySettings, resolveConfiguredWorkBuddyEntry,
+  restoreWorkBuddyAgentBackend, saveWorkBuddyExecutablePath, setWorkBuddyAgentEnabled } from './service';
 import type { WorkBuddyLoginState } from './workerLaunch';
 import { resolveWorkBuddyEntry } from './installationDiscovery';
 const entry = { hostExe: 'fixture', runtimeScript: 'fixture', installDir: 'fixture' };
@@ -39,6 +46,29 @@ async function enable() {
   return result;
 }
 describe('WorkBuddy backend lifecycle', () => {
+  it('pins only an official CLI, preserves account preferences and rediscovers on reset without probing', async () => {
+    const saved = normalizeWorkBuddySettings({ enabled: true, model: 'existing', reasoningEffort: 'high' });
+    fs.writeFileSync(path.join(root, 'workbuddy-agent.json'), JSON.stringify(saved));
+    const automatic = writePeFixture(path.join(root, '已发现', 'bin', 'codebuddy.exe'));
+    const manual = writePeFixture(path.join(root, '手选', 'codebuddy-code.exe'));
+    const query = vi.mocked(discoverWindowsClientPaths).mockClear().mockResolvedValueOnce([path.join(root, '已发现')]);
+    expect((await discoverConfiguredWorkBuddyEntry(true))?.hostExe).toBe(automatic);
+    expect(query).toHaveBeenCalledWith('workbuddy', true);
+    expect(resolveConfiguredWorkBuddyEntry()?.hostExe).toBe(automatic);
+    expect(await saveWorkBuddyExecutablePath(manual)).toEqual({ ok: true });
+    expect((await saveWorkBuddyExecutablePath(writePeFixture(path.join(root, 'WorkBuddy.exe'), 2))).ok).toBe(false);
+    expect((await discoverConfiguredWorkBuddyEntry(true))?.hostExe).toBe(manual);
+    fs.unlinkSync(manual);
+    expect(await discoverConfiguredWorkBuddyEntry(true)).toBeNull();
+    expect(query).toHaveBeenCalledOnce();
+    expect(readWorkBuddySettings()).toEqual({ ...saved, executablePath: manual });
+    expect(await saveWorkBuddyExecutablePath('')).toEqual({ ok: true });
+    expect(readWorkBuddySettings()).toEqual(saved);
+    query.mockResolvedValueOnce([automatic]);
+    expect((await discoverConfiguredWorkBuddyEntry())?.hostExe).toBe(automatic);
+    expect(fs.existsSync(path.join(root, 'workbuddy-installation.json'))).toBe(false);
+    expect(state.writes).toEqual([]);
+  });
   it('forgets the previous login and model snapshot on the same client without changing preferences', async () => {
     const probe = vi.fn(async () => ready);
     const options = { resolveEntry: () => entry, probe };

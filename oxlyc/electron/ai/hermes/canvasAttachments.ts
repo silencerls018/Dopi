@@ -35,7 +35,7 @@ export async function hermesCanvasSkillContent(scope: CanvasAssistantScope, id: 
 /** Keep file contents and filenames on the user side of the Runs API. The active
  * canvas lease and normal reader also govern these initial pages and image previews. */
 export async function hermesCanvasAttachmentContent(attachments: CanvasAssistantAttachment[], scope: CanvasAssistantScope,
-  readerDependencies: Partial<AttachmentReaderDependencies> = {}, previewDocuments = true, priorDocuments: CanvasAssistantAttachment[] = [], independent = false): Promise<HermesUserContent[]> {
+  readerDependencies: Partial<AttachmentReaderDependencies> = {}, previewDocuments = true, priorDocuments: CanvasAssistantAttachment[] = [], independent = false, localVideo = false): Promise<HermesUserContent[]> {
   const content: HermesUserContent[] = []
   if (attachments.length) content.push({ type: 'text', text: independent
     ? '本次提供的附件\n' + JSON.stringify(attachments.map(({ id, fileName, contentType }) => ({ attachmentId: id, fileName, contentType })))
@@ -47,6 +47,7 @@ export async function hermesCanvasAttachmentContent(attachments: CanvasAssistant
   let previewBytes = 0
   for (const attachment of attachments) {
     const video = attachment.contentType.startsWith('video/') || /\.(mp4|mov|mkv|webm|m4v|avi)$/i.test(attachment.fileName)
+    if (video && localVideo) continue
     const image = attachment.kind === 'image' || attachment.contentType.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|avif|heic)$/i.test(attachment.fileName)
     const document = !image && !video && documents.includes(attachment)
     if (!image && !video && !document) continue

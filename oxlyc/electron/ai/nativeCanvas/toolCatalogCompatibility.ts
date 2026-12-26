@@ -5,7 +5,7 @@ import { CANVAS_CHAT_ATTACHMENT_TOOL } from '../../shared/canvasAttachments';
 import { canvasGenerationTargetDescription, generatedAssetReferenceSchema } from '../../shared/canvasAssistant';
 import { DELETE_SUBPROJECTS_TOOL } from '../../shared/deleteSubprojectsTool';
 import { botDramaAnalysisCatalog, DRAMA_ANALYSIS_TOOL, dramaAnalysisTool } from '../../shared/dramaAnalysisTool';
-import { ASSET_PROMPT_REWRITE_TOOL } from '../../shared/assetPromptRewriteTool';
+import { ASSET_PROMPT_REWRITE_TOOL, assetPromptRewriteTool, previousAssetPromptRewriteDescription } from '../../shared/assetPromptRewriteTool';
 import { ORGANIZE_CANVAS_TOOL, organizeCanvasTool, previousOrganizeCanvasDescription } from '../../shared/organizeCanvasTool';
 import { CANVAS_INTENT_TOOL } from '../../shared/canvasRequestIntent';
 import { FIND_CANVAS_NODES_TOOL } from '../../shared/findCanvasNodesTool';
@@ -105,6 +105,14 @@ export function nativeCanvasToolCatalogUpgrade(tools: CanvasMcpTool[], savedHash
   if (!/^[a-f0-9]{64}$/.test(savedHash) || new Set(tools.map(tool => tool.name)).size !== tools.length) return null;
   const search = catalogHistorySearch(savedHash, format);
   if (search.matches(tools)) return null;
+  const rewrite = tools.find(tool => tool.name === ASSET_PROMPT_REWRITE_TOOL);
+  if (rewrite?.description === assetPromptRewriteTool.description &&
+      canonical(rewrite.inputSchema) === canonical(assetPromptRewriteTool.inputSchema)) {
+    const { rules: _rules, promptView: _view, ...properties } = assetPromptRewriteTool.inputSchema.properties;
+    const previous = tools.map(tool => tool === rewrite ? { ...rewrite, description: previousAssetPromptRewriteDescription,
+      inputSchema: { ...rewrite.inputSchema, properties } } : tool);
+    if (search.matches(previous)) return { relayTools: [rewrite] };
+  }
   const analysis = tools.find(tool => tool.name === DRAMA_ANALYSIS_TOOL);
   if (analysis?.description === dramaAnalysisTool.description
     && canonical(analysis.inputSchema) === canonical(dramaAnalysisTool.inputSchema)) {

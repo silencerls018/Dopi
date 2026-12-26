@@ -1,21 +1,21 @@
 import { execFile } from 'node:child_process';
 import type { NativeMediaKind, NativeMediaModel, NativeMediaProvider } from './contract';
 import type { QoderAgentEntry } from '../qoderAgent/workerLaunch';
-import { resolveConfiguredQoderEntry, getQoderAgentStatus } from '../qoderAgent/service';
-import { resolveConfiguredWorkBuddyEntry, getWorkBuddyAgentStatus } from '../workbuddyAgent/service';
+import { discoverConfiguredQoderEntry, getQoderAgentStatus } from '../qoderAgent/service';
+import { discoverConfiguredWorkBuddyEntry, getWorkBuddyAgentStatus } from '../workbuddyAgent/service';
 import { resolveCodexAgentEntry, getCodexAgentStatus } from '../codexAgent/service';
 import { resolveAntigravityAgentEntrySafe, getAntigravityAgentStatus } from '../antigravityAgent/service';
 import { antigravityProbeEnv } from '../antigravityAgent/workerLaunch';
-import { probeDoubaoMedia, resolveDoubaoLocation } from '../doubaoAgent/runtime';
+import { discoverDoubaoLocation, probeDoubaoMedia } from '../doubaoAgent/runtime';
 import { defaultMediaModes } from '../../catalog/nativeMediaCatalog';
 import { doubaoMediaModels, type DoubaoMediaOptions } from './doubaoModels';
 import { nativeImageParameters } from './parameterDiscovery';
 import { buildNativeAccountEnv } from '../nativeAccountNetwork';
 import { nodeRuntimeEnvironment } from '../../runtime/nodeRuntime';
 
-export function mediaEntry(provider: NativeMediaProvider): QoderAgentEntry | null {
+export async function mediaEntry(provider: NativeMediaProvider): Promise<QoderAgentEntry | null> {
   if (provider === 'doubao') return null; // Desktop bridge only, never launch a CLI.
-  return provider === 'qoder' ? resolveConfiguredQoderEntry() : provider === 'workbuddy' ? resolveConfiguredWorkBuddyEntry()
+  return provider === 'qoder' ? discoverConfiguredQoderEntry() : provider === 'workbuddy' ? discoverConfiguredWorkBuddyEntry()
     : provider === 'codex' ? resolveCodexAgentEntry() : resolveAntigravityAgentEntrySafe();
 }
 export async function mediaLogin(provider: NativeMediaProvider, force = false): Promise<{
@@ -23,7 +23,7 @@ export async function mediaLogin(provider: NativeMediaProvider, force = false): 
   menuUnavailable?: boolean;
 }> {
   if (provider === 'doubao') {
-    const location = resolveDoubaoLocation();
+    const location = await discoverDoubaoLocation(force);
     if (!location) return { installed: false, loggedIn: false, message: '请先安装豆包桌面客户端' };
     try {
       const { account, version, options } = await probeDoubaoMedia(location);

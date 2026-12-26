@@ -85,12 +85,18 @@ export function listProjects(): Array<Omit<ProjectRecord, "payload">> {
   return finishProjectList(deps, listWorkspaceProjects(deps));
 }
 
+/** A separate MCP process may be listing a draft still in use by the desktop
+ * or another client. Only the library owner runs startup GC and removes entries. */
+export function listProjectsForTools() {
+  return listWorkspaceProjects(prepareProjectList(false)).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
 export async function listProjectsAsync(): Promise<Array<Omit<ProjectRecord, "payload">>> {
   const deps = prepareProjectList();
   return finishProjectList(deps, await listWorkspaceProjectsAsync(deps));
 }
 
-function prepareProjectList() {
+function prepareProjectList(recycleDrafts = true) {
   const deps = getWorkspaceRepositoryDeps();
   // 存量 registry 没有来源字段：按当前（切换前）默认根冻结一次，此后不随设置变化重算。
   backfillWorkspaceOrigins(deps.settingsRoot, deps.defaultProjectsRoot);
@@ -101,7 +107,7 @@ function prepareProjectList() {
     }, { folderConflict: 'skip' });
   }
   // 启动首次列举顺手回收上个进程遗留的空白草稿（默认根存在才跑，避免根被移走时雪崩）。
-  if (!emptyDraftGcDone) {
+  if (recycleDrafts && !emptyDraftGcDone) {
     emptyDraftGcDone = true;
     if (fs.existsSync(deps.defaultProjectsRoot)) {
       gcEmptyDraftWorkspaceProjects(deps);

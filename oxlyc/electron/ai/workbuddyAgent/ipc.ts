@@ -1,6 +1,6 @@
 import { uiText } from '../../i18n/uiText'
 import { dialog, ipcMain, shell } from 'electron';
-import { configureWorkBuddyAgent, getWorkBuddyAgentStatus, refreshWorkBuddyAgentStatus, resolveConfiguredWorkBuddyEntry, setWorkBuddyAgentEnabled } from './service';
+import { configureWorkBuddyAgent, discoverConfiguredWorkBuddyEntry, getWorkBuddyAgentStatus, refreshWorkBuddyAgentStatus, setWorkBuddyAgentEnabled } from './service';
 import { loginOfficialCodeBuddy } from './officialSdk';
 import { describeWorkBuddyFailure } from './workerLaunch';
 
@@ -23,7 +23,7 @@ export function registerWorkBuddyAgentIpc() {
   });
   ipcMain.handle('oxlyc:workbuddy-agent:login', async () => {
     try {
-      const entry = resolveConfiguredWorkBuddyEntry();
+      const entry = await discoverConfiguredWorkBuddyEntry();
       if (!entry) return { ok: false, error: '未检测到官方 CodeBuddy CLI，请先安装并登录后刷新检测。' };
       await loginOfficialCodeBuddy(entry, url => shell.openExternal(url));
       return { ok: true, status: await refreshWorkBuddyAgentStatus() };

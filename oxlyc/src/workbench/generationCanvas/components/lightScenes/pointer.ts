@@ -1,98 +1,94 @@
 import { canvasDragExceededThreshold, isCanvasInteractiveTarget, isCanvasPointerLockedTarget } from '../canvasPointerGestureModel'
-import type { LightPointer } from './types'
+import type { LightScene } from './preferences'
 
 const BUSY = '[data-dragging], [data-panning], [data-viewport-moving="true"], [data-connecting], [data-space-pan]'
-const neutral = (): LightPointer => ({ x: 0.5, y: 0.5, active: false, down: false })
 
-/** Observe the empty stage passively. Never claim a pointer or cancel a canvas event. */
-export function observeLightPointer(stage: HTMLElement, follow: () => boolean, signal: AbortSignal) {
-  const point = neutral()
-  let target = neutral()
+// Only this private target receives pointer input. React Bits never subscribes to the workbench window.
+export function observeLightPointer(stage: HTMLElement, mode: LightScene, enabled: () => boolean, signal: AbortSignal) {
+  const input = new EventTarget()
   const held = new Set<number>()
+  let inside = false
   let press: { id: number; x: number; y: number } | undefined
+  let delay = 0
+  let boosted = false
 
-  function idle() {
+  function endPress() {
+    window.clearTimeout(delay)
     press = undefined
-    if (target.active) target = neutral()
+    if (boosted) input.dispatchEvent(new PointerEvent('pointerup'))
+    boosted = false
+  }
+
+  function leave() {
+    endPress()
+    if (!inside) return
+    inside = false
+    input.dispatchEvent(new PointerEvent(mode === 'dotGrid' ? 'pointerout' : 'pointerleave'))
   }
 
   function reset() {
     held.clear()
-    idle()
-    Object.assign(point, target)
+    leave()
   }
 
-  function track(event: PointerEvent, down: boolean) {
-    if (!follow() || event.pointerType === 'touch' || event.shiftKey || event.ctrlKey ||
-      event.metaKey || event.altKey || stage.matches(BUSY) ||
-      isCanvasInteractiveTarget(event.target) || isCanvasPointerLockedTarget(event.target)) {
-      idle()
+  function allowed(e: PointerEvent) {
+    return enabled() && e.pointerType !== 'touch' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey &&
+      !stage.matches(BUSY) && !isCanvasInteractiveTarget(e.target) && !isCanvasPointerLockedTarget(e.target) &&
+      !(e.target instanceof Element && e.target.closest('.node, [contenteditable="true"]'))
+  }
+
+  function move(e: PointerEvent) {
+    if (e.buttons) {
+      if (!press || press.id !== e.pointerId || e.buttons !== 1 || !allowed(e) ||
+        canvasDragExceededThreshold(press.x, press.y, e.clientX, e.clientY)) leave()
       return
     }
-    const rect = stage.getBoundingClientRect()
-    if (!rect.width || !rect.height || event.clientX < rect.left || event.clientX > rect.right ||
-      event.clientY < rect.top || event.clientY > rect.bottom) {
-      idle()
-      return
-    }
-    target.x = (event.clientX - rect.left) / rect.width
-    target.y = (event.clientY - rect.top) / rect.height
-    target.active = true
-    target.down = down
+    held.delete(e.pointerId)
+    if (press) endPress()
+    if (held.size || !allowed(e)) return leave()
+    inside = true
+    input.dispatchEvent(new PointerEvent('pointermove', e))
   }
 
-  function pointerDown(event: PointerEvent) {
-    held.add(event.pointerId)
-    if (event.button !== 0 || held.size > 1) return idle()
-    track(event, true)
-    if (target.down) press = { id: event.pointerId, x: event.clientX, y: event.clientY }
+  function down(e: PointerEvent) {
+    held.add(e.pointerId)
+    if (mode !== 'hyperspeed' || held.size !== 1 || e.button !== 0 || !allowed(e)) return leave()
+    // A normal click or the beginning of a marquee must not accelerate the camera.
+    inside = true
+    press = { id: e.pointerId, x: e.clientX, y: e.clientY }
+    delay = window.setTimeout(() => {
+      if (press && allowed(e)) {
+        boosted = true
+        input.dispatchEvent(new PointerEvent('pointerdown', e))
+      }
+    }, 280)
   }
 
-  function pointerMove(event: PointerEvent) {
-    if (!event.buttons) {
-      held.delete(event.pointerId)
-      press = undefined
-      if (!held.size) track(event, false)
-      return
-    }
-    // A stationary primary press can boost a scene. Once the canvas starts to
-    // pan, even returning to the starting point must not re-arm the press.
-    if (!press || event.pointerId !== press.id || event.buttons !== 1 ||
-      canvasDragExceededThreshold(press.x, press.y, event.clientX, event.clientY)) idle()
-  }
-
-  function release(event: PointerEvent) {
-    if (!held.delete(event.pointerId)) return
-    if (press?.id === event.pointerId && event.type === 'pointerup') {
-      press = undefined
-      target.down = false
-    } else idle()
+  function release(e: PointerEvent) {
+    if (!held.delete(e.pointerId)) return
+    if (e.type === 'pointerup' && press?.id === e.pointerId) endPress()
+    else leave()
   }
 
   const capture = { signal, capture: true, passive: true }
-  stage.addEventListener('pointerdown', pointerDown, capture)
-  stage.addEventListener('pointermove', pointerMove, capture)
-  stage.addEventListener('pointerleave', idle, { signal, passive: true })
+  stage.addEventListener('pointerdown', down, capture)
+  stage.addEventListener('pointermove', move, capture)
+  stage.addEventListener('pointerleave', leave, { signal, passive: true })
   window.addEventListener('pointerup', release, capture)
   window.addEventListener('pointercancel', release, capture)
-
+  window.addEventListener('blur', reset, { signal })
+  document.addEventListener('visibilitychange', reset, { signal })
+  signal.addEventListener('abort', () => window.clearTimeout(delay), { once: true })
   return {
-    reset,
+    input,
+    leave,
     blocked() {
+      if (!enabled()) leave()
       if (stage.matches(BUSY)) {
-        idle()
+        leave()
         return true
       }
       return held.size > 0 && !press
-    },
-    sample(dt: number) {
-      if (!follow()) idle()
-      const amount = 1 - Math.exp(-dt * 12)
-      point.x += (target.x - point.x) * amount
-      point.y += (target.y - point.y) * amount
-      point.active = target.active
-      point.down = target.down
-      return point
     },
   }
 }

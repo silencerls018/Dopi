@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { withProductionFixture } from './productionFixture.mjs'
+import { legacyPromptSourceThread } from './helpers/legacyPromptSourceThread.mjs'
 
 const requirements = [
   '把这个提示词改成：',
@@ -129,10 +130,15 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
     await finish('已按贴地仰拍调整。')
     console.log('PASS ' + agent + ' · resumed the delivered draft after a topic change and a tool-only error')
 
-    // A previous host-side picker did not send the actual request to the provider.
-    await fresh()
     const interrupted = '舞者的提示词改成低机位仰拍，保留天蓝色的裙摆。'
+    await fresh()
     await send(interrupted)
+    const received = await request(1)
+    assert.equal(received.message ?? received.prompt, interrupted)
+    assert.equal(await picker.count(), 0)
+    await finish('请把原词贴给我。')
+
+    await fresh(legacyPromptSourceThread(agent, interrupted))
     await picker.waitFor({ timeout: 5000 })
     assert.equal(await page.evaluate(key => nativeCanvasAudit[key].length, stream), 0)
     const correction = '只改这个提示词这是一个跟画布没关系的任务'

@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { CanvasQueuedMessage } from '../../../../electron/shared/canvasAssistantQueue'
 import type { NativeCanvasSteer } from '../../../../electron/shared/nativeCanvas'
-import type { CodexTurnSelection } from './canvasSteerSelection'
+import type { CanvasTurnSelection } from './canvasSteerSelection'
 import { useProjectTaskHistoryState } from '../../project/projectTaskHistoryState'
 import { useProjectCanvasStore } from '../../project/projectCanvasStore'
 
@@ -12,7 +12,7 @@ export type CanvasAssistantTurn = {
   roleId: string
   threadId: string
   scope: string
-  codexSelection?: CodexTurnSelection
+  turnSelection?: CanvasTurnSelection
   assetFeedback?: import('../../../../electron/shared/canvasAssetFeedback').AssetFeedbackMode
   assetCard?: { id: string; directory: readonly Pick<import('../../dramaAssets/model').DramaAsset,
     'id' | 'name' | 'canonicalName' | 'sourceName' | 'referenceAliases' | 'archived'>[] }

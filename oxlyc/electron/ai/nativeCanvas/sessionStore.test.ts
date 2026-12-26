@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { nativeCanvasSessionStore, readExistingNativeCanvasSession } from './sessionStore';
+import { nativeCanvasSessionStore, readExistingNativeCanvasSession, resolveAcpSessionId } from './sessionStore';
 import { NATIVE_CANVAS_AGENTS } from '../../shared/nativeCanvas';
 import { miniMaxAssetWriterThread } from '../../shared/dramaSkill';
 import { projectHistoryFiles } from '../../projects/projectHistoryFiles';
@@ -18,6 +18,21 @@ afterEach(() => {
   }
 });
 describe('native canvas persisted ownership', () => {
+  it('permits omitted ACP load echoes, but never a different or malformed ID', () => {
+    const store = nativeCanvasSessionStore(identity());
+    store.write('existing:chat', 'tools');
+    const saved = store.read();
+    expect(resolveAcpSessionId(saved, undefined, 'wrong session')).toBe('existing:chat');
+    expect(resolveAcpSessionId(saved, 'existing:chat', 'wrong session')).toBe('existing:chat');
+    expect(resolveAcpSessionId(null, 'new:chat', 'wrong session')).toBe('new:chat');
+    for (const malformed of [null, false, 0, {}, '', 'old/chat', 'x'.repeat(201)]) {
+      expect(() => resolveAcpSessionId(saved, malformed, 'wrong session')).toThrow('wrong session');
+      expect(() => resolveAcpSessionId(null, malformed, 'wrong session')).toThrow('未返回有效会话标识');
+    }
+    expect(() => resolveAcpSessionId(saved, 'other:chat', 'wrong session')).toThrow('wrong session');
+    expect(() => resolveAcpSessionId(null, undefined, 'wrong session')).toThrow('未返回有效会话标识');
+    expect(store.read()).toEqual(saved);
+  });
   it('resets and rolls back the project writer mapping without deleting workspace files or older independent chats', async () => {
     const data = { ...identity(), agent: 'minimax' as const, threadId: miniMaxAssetWriterThread };
     const writer = nativeCanvasSessionStore(data);

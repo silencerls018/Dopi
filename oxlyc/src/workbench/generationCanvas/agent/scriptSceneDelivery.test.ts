@@ -48,6 +48,9 @@ it('只处理剧本，普通文件、时间轴、只读或指定交付要求不�
     '读取旧稿.md中的1-1原文', '把提示词放到当前画布', '看看这份剧本合理吗？'])
     expect(scriptWork(text), text).toBeUndefined()
   expect(scriptWork('拆解剧本资产')).toBe('boards')
+  expect(scriptWork('拆资产，直接加入全剧资产库，给我一份 MD 文件')).toBe('boards')
+  expect(scriptWork('按场新建画布并导出为 MD 文件')).toBe('video')
+  expect(scriptWork(scriptCommand('拆资产\nSC01 车站 夜 内\n甲：给我一份 MD 文件。'))).toBe('boards')
   for (const request of ['请查看这些附件。', '根据下面的剧本写一首诗', '总结这段剧本', '分析一下角色关系', '把下面的剧本写成文案', ''])
     expect(scriptWork(request), request).toBeUndefined()
   expect(scriptWork('', 'readScript')).toBe('video')
@@ -83,6 +86,21 @@ describe('共享的助手交付流程', () => {
   it.each(['', '请分析角色关系', '根据下面的剧本写一首诗', '总结这段剧本', '按剧本写一条视频提示词', '教我如何按场建画布'])('阅读或创作不会预先建场 %s', async text => {
     const original = project().canvases
     expect(await prepareScriptDelivery({ ...input, text: text + '\n' + story })).toBeUndefined()
+    expect(project().canvases).toBe(original)
+  })
+
+  it.each([
+    '把附件拆资产，只要 MD 文件，不要写入资产库或改动画布', '把附件拆资产，只要 MD 文件',
+    '拆资产\n只要 MD 文件', '按场拆资产，保存为 Hunter.md', '从选中的画布节点拆资产，给我一份 MD 文件',
+    '按剧本写视频提示词，只要 MD 文件', '从附件提取资产，只要 CSV，不要入库',
+  ])('附件或粘贴的剧本仅交付文件时，不预建场次画布 %s', async text => {
+    const original = project().canvases
+    const file = { id: 'doc', kind: 'file' as const, url: 'oxlyc-local://asset/studio/script.txt', fileName: '剧本.txt', contentType: 'text/plain' }
+    const read = vi.fn(async () => new Response(story))
+    vi.stubGlobal('fetch', read)
+    expect(await prepareScriptDelivery({ ...input, text, documents: [file] })).toBeUndefined()
+    expect(read).not.toHaveBeenCalled()
+    expect(await prepareScriptDelivery({ ...input, text: text + '\n' + story + '\n甲：按场创建画布。' })).toBeUndefined()
     expect(project().canvases).toBe(original)
   })
 

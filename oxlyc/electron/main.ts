@@ -1,5 +1,6 @@
 import { startEnabledNativeTextBridges, stopNativeTextBridges } from './ai/nativeTextBridgeLifecycle';
 import { registerBotWebappPane } from './bots/botWebappPane';
+import { BotCatalogOverlay } from './bots/botCatalogOverlay';
 import { app, BrowserWindow, ipcMain, powerMonitor, protocol, screen, session } from "electron";
 import path from "node:path";
 import fs from "node:fs/promises";
@@ -71,7 +72,7 @@ import { registerProviderAdapterIpc } from "./providerAdapter/ipc";
 import { registerUpdaterIpc } from "./update/autoUpdater";
 import { registerCapabilityIpc } from "./capabilityCore/capabilityIpc";
 import { registerLocalProtocol, handleOxlycLocalRequest, setHermesRendererOrigin } from "./protocol/localProtocol";
-import { startHermesRendererServer } from './protocol/hermesRendererServer';
+import { createHermesRenderer } from './protocol/hermesRendererServer';
 import { registerMediaToolsIpc } from "./media/mediaToolsIpc";
 import {
   createWindow,
@@ -399,6 +400,7 @@ async function syncActiveRoleApiProfiles(): Promise<void> {
   scheduleHermesApiRuntimeReload();
 }
 
+let botCatalog: BotCatalogOverlay | undefined;
 let hermesApiRuntimeReloadTimer: NodeJS.Timeout | undefined;
 function scheduleHermesApiRuntimeReload(): void {
   if (!portableHermesPrepared()) return;
@@ -408,7 +410,8 @@ function scheduleHermesApiRuntimeReload(): void {
   // loaded immediately without restart storms.
   hermesApiRuntimeReloadTimer = setTimeout(() => {
     hermesApiRuntimeReloadTimer = undefined;
-    void hermesRuntimeManager.restart().catch(() => undefined);
+    // Project BOTs re-read their managed catalog without losing live sessions.
+    void hermesRuntimeManager.restart({ keepProjectBots: true }).catch(() => undefined);
   }, 300);
 }
 
@@ -595,7 +598,7 @@ async function registerIpc(): Promise<void> {
 //    -webkit-app-region: drag 命中测试全部返回 HTCLIENT，导致真实窗口无法拖动。
 // 注：只关 isolation，CSP 仍照常注入（安全基线不降）。相关 WASM/ONNX 能力在这些场景退到非 SAB 路径。
 const SKIP_CROSS_ORIGIN_ISOLATION = process.env.OXLYC_E2E === "1";
-let hermesRenderer: Awaited<ReturnType<typeof startHermesRendererServer>> | undefined;
+const hermesRenderer = createHermesRenderer(handleOxlycLocalRequest, setHermesRendererOrigin);
 const SKIP_CROSS_ORIGIN_ISOLATION_FOR_WINDOWS_FRAMELESS = process.platform === "win32";
 
 function installContentSecurityPolicy(targetSession: Electron.Session): void {
@@ -604,8 +607,17 @@ function installContentSecurityPolicy(targetSession: Electron.Session): void {
     SKIP_CROSS_ORIGIN_ISOLATION ||
     SKIP_CROSS_ORIGIN_ISOLATION_FOR_WINDOWS_FRAMELESS ||
     process.env.OXLYC_DISABLE_CROSS_ORIGIN_ISOLATION === "1";
+  // Only the live Hermes endpoint can be framed by the workbench on loopback.
+  targetSession.webRequest.onBeforeRequest({ urls: ['http://127.0.0.1/*', 'https://127.0.0.1/*'] }, (details, callback) => {
+    if (details.resourceType !== 'subFrame' || hermesRenderer.allowLoopbackFrame(details.url)) {
+      callback({}); return;
+    }
+    // External login pages sharing the session retain their own frame policy.
+    const page = details.webContents?.getURL();
+    callback({ cancel: !page || !!contentSecurityPolicyForUrl(page, isDesktopDev) });
+  });
   targetSession.webRequest.onHeadersReceived((details, callback) => {
-    const csp = contentSecurityPolicyForUrl(details.url, isDesktopDev, hermesRenderer?.url, getRendererUrl());
+    const csp = contentSecurityPolicyForUrl(details.url, isDesktopDev, hermesRenderer.frameSource, getRendererUrl());
     if (!csp) { callback({ responseHeaders: details.responseHeaders }); return; }
     const responseHeaders: Record<string, string[]> = {
       ...details.responseHeaders,
@@ -629,6 +641,8 @@ if (hasSingleInstanceLock)
     .whenReady()
     .then(async () => {
       await Promise.all([initializeCatalogKeys(true), initializeMusicKeys(), initializeLibtvMcpKeys(), initializeUpdreamIdentity(true)]);
+      botCatalog = new BotCatalogOverlay();
+      hermesRuntimeManager.projectEnvironment = home => botCatalog?.environment(home) || {};
       initializePortableHermesRuntime(async () => {
         provisionFilmCrewProfiles();
         syncGeneralApiRuntimeToMainProfile();
@@ -640,11 +654,9 @@ if (hasSingleInstanceLock)
       // The picker can retry or select a new folder if this profile is temporarily read-only.
       try { getWritingDirectory(); } catch (error) { console.warn('[writing-skills] Could not initialize the user directory', error); }
       registerLocalProtocol();
-      hermesRenderer = await startHermesRendererServer(handleOxlycLocalRequest);
-      setHermesRendererOrigin(hermesRenderer.url);
       ipcMain.handle('oxlyc:hermes:renderer-url', async () => {
         await ensurePortableHermesPrepared();
-        return hermesRenderer!.url;
+        return hermesRenderer.url();
       });
       installContentSecurityPolicy(session.defaultSession);
       // 视口度量粘滞自愈：高 DPI 缩放下睡眠唤醒/显示度量变化可能让 Chromium 布局视口
@@ -666,6 +678,7 @@ if (hasSingleInstanceLock)
       // A locked OS keyring at startup can become available later.
       powerMonitor.on("unlock-screen", () => {
         void Promise.all([initializeCatalogKeys(true), initializeMusicKeys(), initializeLibtvMcpKeys(), initializeUpdreamIdentity(true)])
+          .then(() => botCatalog?.refresh())
           .catch(() => console.warn("[oxlyc:desktop] 暂时无法重新加载系统凭据。"));
       });
       // 写入内置模型种子（Seedance 等主流模型档案）；幂等、存在即跳过，不覆盖用户已有记录。
@@ -729,7 +742,7 @@ app.on("before-quit", () => {
   stopNativeCanvasWork();
   closePortableHermesRuntime();
   desktopServices.stop();
-  hermesRenderer?.close();
+  hermesRenderer.close();
   stopSimpaiOnExit();
   try {
     const stoppedWorkers = stopAllProjectWorkersOnExit();
@@ -738,6 +751,7 @@ app.on("before-quit", () => {
     console.error("[oxlyc:desktop] failed to stop Kanban workers on quit:", error);
   }
   hermesRuntimeManager.stop();
+  try { botCatalog?.close(); } catch { console.warn('[bots] 未能清理临时模型配置。'); }
   // Qoder 本机文本后端：关监听。不动 catalog 的 enabled——下次启动仍按用户开关恢复。
   stopQoderAgentBackendOnQuit();
   stopWorkBuddyAgentBackendOnQuit();

@@ -1,5 +1,6 @@
-import { CANVAS_DELIVER_FILE_TOOL } from '../../shared/assistantFiles';
+import { CANVAS_PROCESS_VIDEO_TOOL, CANVAS_DELIVER_FILE_TOOL } from '../../shared/assistantFiles';
 import { asksForCanvasFile } from '../../shared/canvasFileRequest';
+import { WORKSPACE_TOOL, workspaceTask } from '../../shared/canvasWorkspace';
 import { isDramaAssetWritingTurn, isDramaDraftThread } from '../../shared/dramaSkill';
 import { assetPreviewTools, assetPreviewGuidance } from './assetPreviewTools';
 import { feedbackInstructionsFor } from './canvasToolPolicy';
@@ -29,7 +30,7 @@ export function acpSkillAttachments(skills: PreparedNativeCanvasSkill[], pagedIn
 export function providerCanvasTools(input: NativeCanvasTurnInput, createClient: () => CanvasMcpClient) {
   const ordinary = !input.execution && !input.scope && !isDramaDraftThread(input.threadId);
   const independent = ordinary && input.assetFeedback === 'independent';
-  const plainChat = independent && !input.skills.length && !input.attachments?.length && !input.priorDocuments?.length && !asksForCanvasFile(input.message);
+  const plainChat = independent && !input.skills.length && !input.attachments?.length && !input.priorDocuments?.length && !asksForCanvasFile(input.message) && !workspaceTask(input.message);
   const preview = !input.execution && !input.scope && isDramaAssetWritingTurn(input);
   const previewInstructions = preview ? assetPreviewGuidance(input) : undefined;
   let underlying = input.execution?.mcpClient;
@@ -75,7 +76,7 @@ export function providerCanvasTools(input: NativeCanvasTurnInput, createClient: 
     }) : scoped,
     scoped, plainChat,
     get selection() { return independent ? '' : canvasSelectionContext(input.selectedNodeIds); },
-    instructions: ordinary ? input.assetFeedback ? feedbackInstructionsFor(input.assetFeedback, asksForCanvasFile(input.message)) : canvasGuideInstructions
+    instructions: ordinary ? input.assetFeedback ? feedbackInstructionsFor(input.assetFeedback, asksForCanvasFile(input.message), !plainChat) : canvasGuideInstructions
       : previewInstructions ?? nativeCanvasTaskGuidance,
     previewInstructions,
     get entryPageCount() { return entryPageCount; },
@@ -90,7 +91,7 @@ export function providerCanvasTools(input: NativeCanvasTurnInput, createClient: 
     async acceptsLegacyHash(hash: string, format: 'json' | 'canonical') {
       if (preview) return true; // Each provider here replaces the previous tool registration on resume.
       if (!ordinary) return false;
-      const tools = (plainChat ? await getClient().listTools() : await scoped.listTools()).filter(tool => tool.name !== CANVAS_DELIVER_FILE_TOOL);
+      const tools = (plainChat ? await getClient().listTools() : await scoped.listTools()).filter(tool => tool.name !== WORKSPACE_TOOL && tool.name !== CANVAS_PROCESS_VIDEO_TOOL && tool.name !== CANVAS_DELIVER_FILE_TOOL);
       return nativeCanvasToolsHash(tools, format) === hash || isCreativeSkillCatalogUpgrade(tools, hash, format);
     },
   };

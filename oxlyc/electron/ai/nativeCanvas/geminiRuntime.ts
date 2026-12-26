@@ -9,7 +9,7 @@ import { needsFinalDramaReply } from '../../shared/dramaSkill';
 import { AcpReplyText } from './acpReplyText';
 import { createCanvasMcpClient } from './mcpClient';
 import type { NativeCanvasTurnInput } from './runtime';
-import { nativeCanvasSessionStore } from './sessionStore';
+import { nativeCanvasSessionStore, resolveAcpSessionId } from './sessionStore';
 import { nativePromptSkills, prepareNativeCanvasSkills } from './skillWorkspace';
 import { createWorkBuddyMcpRelay } from './workbuddyMcpRelay';
 import { canvasTurnInstructions } from './taskGuidance';
@@ -144,11 +144,10 @@ export async function runGeminiCanvasTurn(input: NativeCanvasTurnInput, dependen
       ...(systemAppend ? { _meta: { antigravity: { systemPrompt: { append: context } } } } : {}),
       ...(saved ? { sessionId: saved.nativeThreadId } : {}), cwd: store.workspace, mcpServers: [relay.server],
     }), controller.signal);
+    sessionId = resolveAcpSessionId(saved, session.sessionId, 'Antigravity 恢复了不同会话，本轮未发送，原记录已保留。');
     // Official agy 1.5.7 eagerly lists the session's HTTP MCP tools before session/new resolves.
     // Keep an explicit readiness gate on both new/load so a prompt cannot outrun tool discovery.
     if (tools.length) await geminiAbortable(relay.listed, controller.signal);
-    sessionId = saved?.nativeThreadId || (typeof session.sessionId === 'string' ? session.sessionId : '');
-    if (!sessionId) throw new Error('Antigravity 未返回原生会话标识');
     const models = geminiModelOptions(session);
     const requested = input.model && input.model !== 'auto' ? input.model : geminiConfig(session, 'model')?.currentValue;
     if (typeof requested !== 'string' || !models.some(model => model.value === requested)) throw new Error('请从 Antigravity ACP 实际提供的模型中选择');

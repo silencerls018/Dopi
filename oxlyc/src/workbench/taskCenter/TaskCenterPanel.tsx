@@ -10,6 +10,8 @@ import './taskCenterPanel.css'
 import { useGenerationQueueStore } from '../generationCanvas/runner/generationQueueStore'
 import { interruptTask, retryFailedTasks, retryTask, revealTaskNode } from './taskCenterActions'
 import { buildTaskCenterView, formatElapsed, type TaskCenterRow } from './taskCenterEntries'
+import { creditRefundNotice } from '../observability/creditRefundNotice'
+import { narrateCreditRefund } from '../observability/narrate'
 
 const PANEL_WIDTH = 380
 const TOP_OFFSET = 64
@@ -268,6 +270,7 @@ function TaskRow({
 }): JSX.Element {
   const { t } = useTranslation()
   const failed = row.outcome === 'error' && !row.recoverable
+  const refund = failed && creditRefundNotice(row.error)
   return (
     <div
       role="button"
@@ -285,7 +288,8 @@ function TaskRow({
       />
       <div className="flex-1 min-w-0">
         <div className={['text-body-sm truncate', failed ? 'text-oxlyc-ink' : 'text-oxlyc-ink-80'].join(' ')}>{row.title}</div>
-        <div className={['text-micro mt-0.5 truncate', failed ? 'text-oxlyc-danger' : 'text-oxlyc-ink-60'].join(' ')}>
+        <div title={refund ? row.error : undefined}
+          className={['text-micro mt-0.5', !refund && 'truncate', failed ? 'text-oxlyc-danger' : 'text-oxlyc-ink-60'].filter(Boolean).join(' ')}>
           {row.group === 'queued'
             ? row.waveIndex > 0
               ? t('taskCenter.row.waitingWave', { wave: row.waveIndex + 1 })
@@ -299,7 +303,7 @@ function TaskRow({
                 : row.recoverable
                   ? t('taskCenter.row.recoverable')
                   : failed
-                    ? row.error || t('taskCenter.row.failed')
+                    ? (refund ? narrateCreditRefund(refund).compactHint : row.error || t('taskCenter.row.failed'))
                     : t('taskCenter.row.took', { time: formatElapsed(row.elapsedMs) })}
         </div>
         {/* 只有真拿到百分比才画进度条。很多厂商不报进度，画一条永远空的槽会被读成分隔线（走查实锤），

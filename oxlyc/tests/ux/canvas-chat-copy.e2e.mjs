@@ -73,10 +73,19 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
   assert.equal(await menu.count(), 0, 'no custom copy menu without a selection')
   await page.keyboard.press('Escape')
 
-  // Explicit failures never claim success, and the user can retry either copy action.
+  // A rejected Clipboard API write should still copy verbatim on the same gesture.
   await page.evaluate(() => {
     window.originalClipboardWrite = navigator.clipboard.writeText.bind(navigator.clipboard)
     navigator.clipboard.writeText = async () => { throw new Error('Clipboard denied') }
+  })
+  await blocks.first().getByRole('button', { name: '复制框内内容' }).click()
+  await blocks.first().getByText('已复制', { exact: true }).waitFor()
+  assert.equal(await readClipboard(), prompt)
+
+  // When both writes fail, never claim success and allow retrying either action.
+  await page.evaluate(() => {
+    window.originalExecCommand = document.execCommand.bind(document)
+    document.execCommand = (command, ...args) => command === 'copy' ? false : window.originalExecCommand(command, ...args)
   })
   await blocks.first().getByRole('button', { name: '复制框内内容' }).click()
   await blocks.first().getByRole('alert').waitFor()
@@ -85,7 +94,10 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
   await menu.getByRole('menuitem').click()
   await menu.getByRole('alert').waitFor()
   assert.equal(await menu.getByText('已复制', { exact: true }).count(), 0)
-  await page.evaluate(() => { navigator.clipboard.writeText = window.originalClipboardWrite })
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = window.originalClipboardWrite
+    document.execCommand = window.originalExecCommand
+  })
   await menu.getByRole('menuitem').click()
   assert.equal(await readClipboard(), 'cinematic portrait')
   await menu.waitFor({ state: 'hidden' })

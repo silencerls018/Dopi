@@ -22,14 +22,17 @@ export function useNativeCanvasOptions(enabled: boolean, agent: NativeCanvasAgen
   const runtimes = React.useRef(new Map<NativeCanvasAgent, Runtime>())
   const lastChecked = React.useRef(new Map<NativeCanvasAgent, number>())
   const accountRevision = React.useRef(new Map<NativeCanvasAgent, number>())
-  const invalidateAccount = React.useCallback((client: NativeCanvasAgent) => {
+  const invalidateAccount = React.useCallback((client: NativeCanvasAgent, installed?: boolean) => {
     accountRevision.current.set(client, (accountRevision.current.get(client) ?? 0) + 1)
     pending.current.delete(client)
     runtimes.current.delete(client)
     lastChecked.current.delete(client)
     if (client === agent) {
       sequence.current++
-      setResult({ agent, runtime: null, refreshing: true, modelReadFailed: false, error: '' })
+      // A file picker can establish local availability, never a verified account.
+      const runtime: Runtime | null = installed === undefined ? null : { installed, loggedIn: false, models: [], message: '' }
+      if (runtime) runtimes.current.set(client, runtime)
+      setResult({ agent, runtime, refreshing: !runtime, modelReadFailed: false, error: '' })
     }
   }, [agent])
   const skillsRevision = React.useRef(0)

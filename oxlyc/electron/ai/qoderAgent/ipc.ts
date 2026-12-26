@@ -12,7 +12,7 @@ import { dialog, ipcMain } from "electron";
 import { spawn } from "node:child_process";
 
 import { buildQoderAgentEnv, resolveQoderAgentEntry, QODER_LOGIN_REQUIRED_MESSAGE } from "./workerLaunch";
-import { configureQoderAgent, getQoderAgentStatus, resolveConfiguredQoderEntry, setQoderAgentEnabled } from "./service";
+import { configureQoderAgent, discoverConfiguredQoderEntry, getQoderAgentStatus, setQoderAgentEnabled } from "./service";
 
 /** 拉起 Qoder 官方登录，等它自己结束；不读、不存它产出的任何凭据。 */
 export function runQoderAgentLogin(entry: ReturnType<typeof resolveQoderAgentEntry>): Promise<{ ok: boolean; error?: string }> {
@@ -58,7 +58,7 @@ export function registerQoderAgentIpc(): void {
 
   ipcMain.handle("oxlyc:qoder-agent:login", async () => {
     try {
-      const started = await runQoderAgentLogin(resolveConfiguredQoderEntry());
+      const started = await runQoderAgentLogin(await discoverConfiguredQoderEntry());
       return { ...started, status: await getQoderAgentStatus(undefined, true) };
     } catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
   });

@@ -17,7 +17,7 @@ export class CanvasMaterialReads {
     if (!((analysis || writing) && args.action === 'material' || writing && args.action === 'read_card'
       || method === 'canvas.skill' || method === 'canvas.attachment')) return
     const key = JSON.stringify([method, args.action, args.taskId, args.path, args.assetId, args.assetName,
-      args.version, args.promptSkill, args.name, args.resource, args.attachmentId, args.archiveEntry,
+      args.version, args.promptSkill, args.promptView, args.name, args.resource, args.attachmentId, args.archiveEntry,
       args.timeSeconds, args.offset ?? 0])
     const page = this.pages.get(key)
     if (!page || now - page.since >= 12_000) {

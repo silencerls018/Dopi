@@ -1,7 +1,7 @@
 import React from 'react'
 import './petRompArt.css'
 
-export type RompEffect = 'ruffle' | 'blast' | 'mud' | 'scrub' | 'snuggle' | 'fume'
+export type RompEffect = 'ruffle' | 'blast' | 'mud' | 'scrub' | 'snuggle' | 'fume' | 'flash' | 'print' | 'petals'
 type Props = { effect: RompEffect; animal: 'cat' | 'dog' }
 
 // The wide outer locks sit behind the actual drawing. Only loose strands
@@ -118,6 +118,17 @@ export function PetRompArt({ effect, animal }: Props) {
       {effect === 'scrub' && <Hanky />}
       {effect === 'fume' && <Steam />}
       {effect === 'snuggle' && <Hearts />}
+      {effect === 'petals' && [0, 1, 2, 3, 4].map(i => <g key={i} transform={`translate(52 52) rotate(${i * 20 - 54})`}>
+        <path className="pet-romp-petal" style={{ animationDelay: i % 2 ? '80ms' : '0ms' }}
+          fill={i % 2 ? '#ffd797' : '#ff9cbc'} stroke="#fff8ea" strokeWidth=".8" d="M0 0Q-6-6 1-6Q9-4 0 0" />
+      </g>)}
+      {effect === 'flash' && <path fill="#fffbea" stroke="#ffd698" strokeWidth=".65"
+        d="M44 24Q45 42 60 43Q46 44 44 60Q42 44 28 43Q43 42 44 24" />}
+      {effect === 'print' && <g transform="translate(70 49.2) rotate(14)">
+        <rect x="-6" y="-6" width="12" height="12" rx=".6" fill="#eedafa" />
+        <path fill="#9b6489" d="M0-1C2-1 6 4 3 4Q0 3-3 4C-6 4-2-1 0-1" />
+        {[-3.8, -1.4, 1.4, 3.8].map(x => <ellipse key={x} fill="#9b6489" cx={x} cy={Math.abs(x) - 5} rx="1" ry="1.4" />)}
+      </g>}
     </svg>
   </>
 }

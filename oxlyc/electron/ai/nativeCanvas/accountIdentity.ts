@@ -31,7 +31,7 @@ async function readAccount(rpc: CodexRpc | TraeCanvasRpc, type: 'chatgpt' | 'tra
 export async function readCanvasAccountLabel(agent: NativeCanvasAgent): Promise<string | undefined> {
   try {
     if (agent === 'workbuddy') {
-      const entry = (await import('../workbuddyAgent/service')).resolveConfiguredWorkBuddyEntry()
+      const entry = await (await import('../workbuddyAgent/service')).discoverConfiguredWorkBuddyEntry()
       if (entry) return (await import('../workbuddyAgent/officialSdk')).workBuddyLoginLabel(entry)
       return
     }

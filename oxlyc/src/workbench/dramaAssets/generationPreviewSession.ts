@@ -51,6 +51,7 @@ export function canSubmitDramaGenerationReview(
 ): boolean {
   const before = review.document
   if (review.stale || !current || current.library.title !== before.library.title || current.skillSource?.skillId !== before.skillSource?.skillId) return false
+  if (!sameSavedValue(before.library.visualProfile, current.library.visualProfile)) return false
   if ((before.imagePromptLanguage ?? 'en') !== (current.imagePromptLanguage ?? 'en')) return false
   if (review.projectPlan && (before.library !== current.library || before.skillSource !== current.skillSource)) {
     const identities = (doc: LibraryDocument) => buildCharacterGroups(doc, [])
@@ -130,7 +131,8 @@ async function reviewBasis(doc: LibraryDocument, ids: Set<string>, options: Pick
   const groups = options.projectPlan && buildCharacterGroups(doc, [])
     .filter(group => group.looks.some(look => ids.has(look.asset.id)))
     .map(group => [group.key, group.name, group.looks.map(look => look.asset.id)])
-  const bytes = new TextEncoder().encode(JSON.stringify([doc.library.title, doc.skillSource?.skillId, doc.imagePromptLanguage ?? 'en', inputs, groups]))
+  const bytes = new TextEncoder().encode(JSON.stringify([doc.library.title, doc.skillSource?.skillId, doc.imagePromptLanguage ?? 'en', inputs, groups,
+    ...(doc.library.visualProfile ? [doc.library.visualProfile] : [])]))
   const hash = await crypto.subtle.digest('SHA-256', bytes)
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
 }

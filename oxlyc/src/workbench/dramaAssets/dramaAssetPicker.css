@@ -1,3 +1,17 @@
+dialog.drama-gallery-dialog {
+  container: drama-inspector / inline-size;
+  width: min(1180px, 95vw);
+  height: min(880px, 92vh);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: var(--oxlyc-radius-lg);
+  color: var(--oxlyc-ink);
+  background: var(--oxlyc-paper);
+  box-shadow: var(--drama-shadow);
+}
+dialog.drama-gallery-dialog::backdrop { background: var(--oxlyc-scrim); }
 .drama-workspace .drama-sheet:is(.drama-inspector, .drama-manual):has(> .drama-asset-gallery) {
   width: min(1180px, 100%);
   height: min(880px, 100%);
@@ -170,9 +184,25 @@
   font-weight: 600;
   pointer-events: none;
 }
+.drama-gallery-used.is-new { background: var(--oxlyc-accent); color: var(--oxlyc-bg); }
+.drama-gallery-confirm {
+  display: flex; flex: none; align-items: center; gap: 10px;
+  padding: 12px 20px; border-top: 1px solid var(--drama-keyline);
+}
+.drama-gallery-confirm > div:first-child { display: grid; gap: 3px; margin-right: auto; }
+.drama-gallery-confirm small { font-size: 12px; color: var(--oxlyc-ink-60); }
+.drama-gallery-confirm > button { flex: none; }
+.drama-gallery-picks { min-width: 0; display: flex; flex: 1; gap: 6px; overflow-x: auto; }
+.drama-workspace .drama-gallery-picks button {
+  flex: none; max-width: 155px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px;
+}
 .drama-gallery-empty { display: grid; justify-items: center; align-content: center; gap: 8px; height: 100%; color: var(--oxlyc-ink-60); }
-.drama-asset-gallery .drama-gallery-error { padding: 6px 20px; color: var(--oxlyc-danger); }
+.drama-asset-gallery :is(.drama-gallery-error, .drama-gallery-progress) { padding: 6px 20px; overflow-wrap: anywhere; }
+.drama-asset-gallery .drama-gallery-error { color: var(--oxlyc-danger); max-height: 6em; overflow: auto; }
 @container drama-inspector (max-width: 700px) {
+  .drama-gallery-confirm { padding: 8px 12px; gap: 6px; font-size: 13px; flex-wrap: wrap; }
+  .drama-gallery-confirm .drama-gallery-picks { order: -1; flex: 0 0 100%; }
+  .drama-gallery-confirm small { display: none; }
   .drama-asset-gallery { --gallery-tile-size: 196px; }
   .drama-asset-gallery[data-large] { --gallery-tile-size: 345px; }
   .drama-gallery-grid { gap: 9px; }

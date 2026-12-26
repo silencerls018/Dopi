@@ -6,21 +6,27 @@ import type { DramaReferenceOverrides } from './generationReferences'
 type InlinePrompt = DramaWritingPreviewItem & { sourceKey: string; submission: DramaSubmissionPreview }
 type Drafts = DramaGenerationPreviewContext['directDrafts']
 
-export function GenerationPromptFields({ editableSkillRows, inlinePrompts, portraitPrompt, sending,
+export function GenerationPromptFields({ editableSkillRows, inlinePrompts, portraitPrompt, sending, readingIssue, setReadingIssue,
   directDrafts, setDirectDrafts, changeAssetPrompt, editingAssetText, batchOutfits }: {
   editableSkillRows: (InlinePrompt & { draftKey: string })[]
   inlinePrompts: InlinePrompt[]
   portraitPrompt?: InlinePrompt
   sending: boolean
+  readingIssue: string
+  setReadingIssue: (id: string) => void
   directDrafts: Drafts
   setDirectDrafts: Dispatch<SetStateAction<Drafts>>
   changeAssetPrompt: (id: string, text?: string) => void
   editingAssetText: boolean
   batchOutfits: DramaReferenceOverrides
 }) {
+  const current = editableSkillRows.find(row => row.id === readingIssue) ??
+    editableSkillRows.find(row => row.submission.issue) ?? editableSkillRows[0]
   return <>
     {!!editableSkillRows.length && <div className="drama-batch-inline-writing">
-      <DramaWritingPreview title="本次生图提示词" items={editableSkillRows} disabled={sending} onEdit={(id, change) => {
+      <DramaWritingPreview title="本次生图提示词" items={editableSkillRows} selection={{ id: current.id, select: setReadingIssue }}
+        disabled={sending} onEdit={(id, change) => {
+        setReadingIssue(id)
         const row = editableSkillRows.find(item => item.id === id)!
         setDirectDrafts(old => {
           const next = { ...old }

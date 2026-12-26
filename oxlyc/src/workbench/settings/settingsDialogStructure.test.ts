@@ -10,17 +10,19 @@ const globalStylesSource = fs.readFileSync(path.join(process.cwd(), 'src/styles/
 const taskCenterSource = fs.readFileSync(path.join(process.cwd(), 'src/workbench/taskCenter/TaskCenterPanel.tsx'), 'utf8')
 
 describe('settings dialog structure', () => {
-  it('keeps core settings grouped and gives reusable creation prompts their own tab', () => {
-    for (const id of ["'file'", "'ai'", "'presets'", "'general'", "'about'"]) {
+  it('keeps core settings grouped and places the two prompt editors next to video prompts in General', () => {
+    for (const id of ["'file'", "'ai'", "'general'", "'about'"]) {
       expect(settingsSource).toContain(`id: ${id}`)
     }
     expect(settingsSource).toContain('<AiModelsSection')
     expect(settingsSource).toContain('<NotificationSettingsSection')
-    expect(settingsSource).toContain('<CreationPresetsSection')
+    expect(settingsSource).not.toContain("id: 'presets'")
+    expect(settingsSource).toMatch(/visibleTab === 'general'[\s\S]*?<CreationPresetsSection \/>\s*<VideoPromptSectionsSection \/>/)
+    expect(creationPresetsSource).toContain('<DesignModal')
     expect(settingsSource).not.toContain('CrewAcceptanceSection')
     expect(settingsSource).toContain("'roles'")
-    expect(creationPresetsSource).toContain('translationKey="characterTurnaround"')
-    expect(creationPresetsSource).toContain('translationKey="sceneTurnaround"')
+    expect(creationPresetsSource).toContain('preset="characterTurnaround"')
+    expect(creationPresetsSource).toContain('preset="sceneTurnaround"')
     expect(creationPresetsSource).toContain('DEFAULT_SCENE_TURNAROUND_PROMPT')
   })
 

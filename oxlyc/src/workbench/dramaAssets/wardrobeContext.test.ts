@@ -133,7 +133,7 @@ describe('将剧本中的服装指代整理成画面要求', () => {
 
   it('显式编辑词也要按角色解析，并保留明确的画内文字与用户改色', () => {
     const explicit = { ...shirt, dependencies: [{ ...shirt.dependencies[0], editPrompt: '披上伊森·科尔的工装衬衫' }] }
-    expect(characterLookDraft(explicit, assets)?.prompt).toBe('披上一件男士工装衬衫')
+    expect(characterLookDraft(explicit, assets)?.prompt).toMatch(/保留图1人物的长相.*披上一件男士工装衬衫$/u)
     for (const text of ['白色的男士工装衬衫，左胸印着“伊森的衣服”', '沿用图1中的服装，把帽子摘了', '穿一套衣服，黑色西装。',
       "Men's work shirt, white cotton.", '保留图1角色原来的衣服，换上运动鞋。']) {
       expect(wardrobePromptIssue(shirt, text, assets), text).toBeUndefined()

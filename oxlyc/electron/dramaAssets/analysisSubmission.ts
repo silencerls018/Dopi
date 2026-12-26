@@ -1,6 +1,7 @@
 import { annotateModelProps } from '../shared/drama/productionRules'
 import { mergeBreakdownUnit, record, type RawProject } from '../shared/drama/originalBreakdownMerge'
 import type { BreakdownUnit } from '../shared/drama/originalBreakdownUnits'
+import { DramaSubmissionRepair } from '../shared/dramaSubmissionRepair'
 import { includeProjectReferences } from './analysisCatalog'
 import { digest, saveAnalysisTask, type AnalysisTask } from './analysisStore'
 import { renderVerifiedMasterTable } from './originalSkill'
@@ -67,9 +68,7 @@ function fieldRepairHint(revision: number) {
     ',fields:{出错的顶层字段:完整新值}}。需要草稿和原文时读取 status.recovery。'
 }
 
-export async function submitAnalysisUnit(root: string, task: AnalysisTask, unitId: unknown, input: unknown) {
-  const unit = task.units.find(unit => unit.id === unitId)
-  if (!unit) throw new Error('分段编号无效')
+function prepareSubmission(task: AnalysisTask, unit: BreakdownUnit, input: unknown) {
   const envelope = record(input, '本段工作稿')
   const repairing = Object.hasOwn(envelope, 'repairRevision')
   const fieldEdit = Object.hasOwn(envelope, 'fields')
@@ -109,9 +108,25 @@ export async function submitAnalysisUnit(root: string, task: AnalysisTask, unitI
     throw new Error('该分段已提交或顺序有变化，请先读取当前进度')
   if (!prior && task.failedFinal && digest(task.failedFinal.payload) === receipt)
     throw new Error(task.failedFinal.error + recoveryHint)
-  if (task.failedUnit && digest(task.failedUnit.payload) === receipt)
-    throw new Error(task.failedUnit.error + ' 本段工作稿已保存。' + fieldRepairHint(task.revision))
+  return { payload, pending, prior, receipt, repairDigest, repairing }
+}
 
+export async function submitAnalysisUnit(root: string, task: AnalysisTask, unitId: unknown, input: unknown) {
+  const unit = task.units.find(unit => unit.id === unitId)
+  if (!unit) throw new Error('分段编号无效')
+  const repair = (message: string, performed: DramaSubmissionRepair['performed'], cause: unknown) =>
+    new DramaSubmissionRepair(message, task.taskId, unit.id, task.revision, performed, cause)
+  let prepared
+  try {
+    prepared = prepareSubmission(task, unit, input)
+  } catch (error) {
+    // Pure input checks made no changes. Never infer recoverability from an error string.
+    if (error instanceof Error && task.status === 'collecting' && (task.failedUnit || task.failedFinal) && savedUnitDraft(task, unit.id))
+      throw repair(error.message, 'draft_retained', error)
+    throw error
+  }
+  if (!prepared) return
+  const { payload, pending, prior, receipt, repairDigest, repairing } = prepared
   const finalPayload = prior ? task.failedFinal!.payload : payload
   let before = task.raw
   let raw: RawProject | undefined
@@ -121,15 +136,22 @@ export async function submitAnalysisUnit(root: string, task: AnalysisTask, unitI
       raw = merge(task, before, pending, finalPayload)
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
+      // A draft rejected by an older checker can now be valid. Only recheck on
+      // explicit submission, and never bump the revision for an unchanged failure.
+      if (task.failedUnit && digest(task.failedUnit.payload) === receipt)
+        throw repair(reason + ' 本段工作稿已保存。' + fieldRepairHint(task.revision), 'draft_retained', error)
       // A partial probe sent as a fresh draft must not overwrite the draft being repaired.
       if (task.failedUnit && !repairing)
-        throw new Error(reason + ' 已保留上次的分段工作稿。' + fieldRepairHint(task.revision), { cause: error })
+        throw repair(reason + ' 已保留上次的分段工作稿。' + fieldRepairHint(task.revision), 'draft_retained', error)
       task.failedUnit = { unitId: pending.id, payload: finalPayload, error: reason }
       task.error = reason
       saveAnalysisTask(root, task)
-      throw new Error(reason + ' 本段工作稿已保存。' + fieldRepairHint(task.revision), { cause: error })
+      throw repair(reason + ' 本段工作稿已保存。' + fieldRepairHint(task.revision), 'draft_saved', error)
     }
   }
+  // A rejected re-merge leaves the last saved draft untouched. The renderer
+  // must independently confirm a checker rejection before issuing a repair receipt.
+  let draftOutcome: DramaSubmissionRepair['performed'] | undefined = task.failedFinal ? 'draft_retained' : undefined
   try {
     if (prior) {
       before = null
@@ -139,6 +161,7 @@ export async function submitAnalysisUnit(root: string, task: AnalysisTask, unitI
       }
     }
     raw ??= merge(task, before, pending, finalPayload)
+    draftOutcome = undefined
     const last = task.completed + 1 === task.total
     if (last && task.mode === 'full') {
       try {
@@ -155,6 +178,7 @@ export async function submitAnalysisUnit(root: string, task: AnalysisTask, unitI
         }
         task.failedFinal = { payload: finalPayload, error: error.message }
         delete task.failedUnit
+        draftOutcome = 'draft_saved'
         throw new Error(error.message + recoveryHint, { cause: error })
       }
     }
@@ -175,8 +199,10 @@ export async function submitAnalysisUnit(root: string, task: AnalysisTask, unitI
   } catch (error) {
     task.error = error instanceof Error ? error.message : String(error)
     saveAnalysisTask(root, task)
-    if (repairing && task.failedFinal)
-      throw new Error(task.error + ' 当前修订号 ' + task.revision + '，请读取 status.recovery 后按最新版本提交。', { cause: error })
+    const message = repairing && task.failedFinal
+      ? task.error + ' 当前修订号 ' + task.revision + '，请读取 status.recovery 后按最新版本提交。' : task.error
+    if (draftOutcome) throw repair(message, draftOutcome, error)
+    if (repairing && task.failedFinal) throw new Error(message, { cause: error })
     throw error
   }
   saveAnalysisTask(root, task)

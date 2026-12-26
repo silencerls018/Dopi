@@ -2,6 +2,7 @@ import { CANVAS_SETUP_CLIENTS, supportsCanvasClientUpdate, supportsZCodeInstall,
 import { installOfficialNativeCli, readNativeCliVersion } from '../nativeCliInstall'
 import { hasCanvasCliUpdate, latestCanvasCliVersion } from '../nativeCliRelease'
 import { uiText } from '../../i18n/uiText'
+import { supportsWindowsClientPath } from '../../shared/nativeCanvas'
 
 /** Use exactly the entry the canvas will launch, including the selected Node runtime for script clients. */
 export async function resolveCanvasSetupEntry(client: CanvasSetupClient, passive = false): Promise<{ hostExe: string; runtimeScript?: string } | null> {
@@ -10,26 +11,29 @@ export async function resolveCanvasSetupEntry(client: CanvasSetupClient, passive
     return entry && { hostExe: entry.desktopPath }
   }
   if (client === 'doubaocli') {
-    const hostExe = (await import('../doubaoCli/service')).findDoubaoCli()
+    const hostExe = await (await import('../doubaoCli/discovery')).discoverDoubaoCli()
     return hostExe ? { hostExe } : null
   }
   if (client === 'codex') return (await import('../codexAgent/service')).discoverCodexAgentEntry(!passive, passive)
-  if (client === 'workbuddy') return (await import('../workbuddyAgent/service')).resolveConfiguredWorkBuddyEntry()
-  if (client === 'qoder') return (await import('../qoderAgent/service')).resolveConfiguredQoderEntry()
+  if (client === 'workbuddy') return (await import('../workbuddyAgent/service')).discoverConfiguredWorkBuddyEntry()
+  if (client === 'qoder') return (await import('../qoderAgent/service')).discoverConfiguredQoderEntry()
   if (client === 'gemini') return (await import('../antigravityAgent/workerLaunch')).resolveAntigravityAgentEntry()
-  if (client === 'trae') return (await import('./traeAcp')).resolveTraeCanvasEntry()
+  if (client === 'trae') return (await import('./traeAcp')).discoverTraeCanvasEntry()
   const entry = (await import('./minimaxAcp')).resolveMiniMaxCanvasEntry()
   return entry && { hostExe: entry.executable, runtimeScript: entry.args[0] }
 }
 
 async function checkInstallLocation(client: CanvasSetupClient, updating = false) {
   let explicit: string | undefined
+  if (process.platform === 'win32' && (client === 'doubaocli' || client === 'zcode' || client === 'trae')) {
+    explicit = (await import('../clientDiscovery/clientPaths')).readClientPath(client)
+  }
   if (client === 'codex') explicit = process.env.CODEX_BIN
-  if (client === 'zcode') explicit = process.env.OXLYC_ZCODE_DESKTOP_PATH?.trim()
+  if (client === 'zcode') explicit ||= process.env.OXLYC_ZCODE_DESKTOP_PATH?.trim()
   if (client === 'minimax') explicit = process.env.OXLYC_MINIMAX_CLI
   if (client === 'qoder') explicit = (await import('../qoderAgent/service')).readQoderAgentSettings().executablePath
   if (client === 'gemini') explicit = process.env.AGY_BIN
-  if (client === 'trae') explicit = process.env.OXLYC_TRAE_CLI_PATH
+  if (client === 'trae') explicit ||= process.env.OXLYC_TRAE_CLI_PATH
   if (client === 'workbuddy') {
     explicit = (await import('../workbuddyAgent/service')).readWorkBuddySettings().executablePath
     if ((await import('../workbuddyAgent/installationDiscovery')).isLegacyWorkBuddySelection(explicit)) explicit = ''
@@ -57,8 +61,11 @@ const defaults: Dependencies = { locate: resolveCanvasSetupEntry,
   },
   updateAgy: async hostExe => (await import('../antigravityAgent/cliUpdate')).updateAgyCli(hostExe),
   install: async (client, report) => {
-    if (client === 'zcode') return (await import('./zcodeInstaller')).installZCodeDesktop(report)
-    return installOfficialNativeCli(client === 'gemini' ? 'antigravity' : client, report)
+    if (client === 'zcode') await (await import('./zcodeInstaller')).installZCodeDesktop(report)
+    else await installOfficialNativeCli(client === 'gemini' ? 'antigravity' : client, report)
+    if (process.platform === 'win32' && supportsWindowsClientPath(client)) {
+      await (await import('../clientDiscovery/windowsClients')).discoverWindowsClientPaths(client, true)
+    }
   },
   checkLocation: checkInstallLocation }
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -67,6 +74,7 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : S
 export function createCanvasClientSetup(notify: (value: CanvasSetupSnapshot) => void, deps = defaults) {
   let snapshot: CanvasSetupSnapshot = { revision: 0, clients: {} }
   const checks = new Map<CanvasSetupClient, Promise<void>>()
+  const pathRevisions = new Map<CanvasSetupClient, number>()
   const jobs = new Map<CanvasSetupClient, Promise<void>>()
   const patch = (client: CanvasSetupClient, change: Partial<CanvasClientSetupState>) => {
     snapshot = { revision: snapshot.revision + 1, clients: { ...snapshot.clients, [client]: { ...snapshot.clients[client], ...change } } }
@@ -76,9 +84,12 @@ export function createCanvasClientSetup(notify: (value: CanvasSetupSnapshot) => 
     if (jobs.has(client) || snapshot.clients[client]?.signingIn || snapshot.clients[client]?.signingOut) return Promise.resolve()
     const active = checks.get(client)
     if (active) return active
+    const revision = pathRevisions.get(client)
+    const stale = () => revision !== pathRevisions.get(client)
     patch(client, { checking: true, error: undefined, updateAvailable: false, latestVersion: undefined })
     const pending = (async () => {
       const entry = await deps.locate(client)
+      if (stale()) return
       if (!entry) {
         patch(client, { installed: false, version: undefined, loginError: undefined })
         return
@@ -87,10 +98,13 @@ export function createCanvasClientSetup(notify: (value: CanvasSetupSnapshot) => 
       // ZCode manages its own updates. Running its GUI with --version would open it.
       if (client === 'zcode' && !supportsZCodeInstall(process.platform, process.arch)) return
       const version = await deps.readVersion(entry, client)
+      if (stale()) return
       patch(client, { version })
       const latestVersion = await deps.latest(client)
+      if (stale()) return
       patch(client, { latestVersion, updateAvailable: hasCanvasCliUpdate(version, latestVersion) })
-    })().catch(error => patch(client, { error: errorText(error) })).finally(() => {
+    })().catch(error => { if (!stale()) patch(client, { error: errorText(error) }) }).finally(() => {
+      if (stale()) return
       checks.delete(client)
       patch(client, { checking: false })
     })
@@ -99,6 +113,12 @@ export function createCanvasClientSetup(notify: (value: CanvasSetupSnapshot) => 
   }
   return {
     snapshot: () => snapshot,
+    pathChanged(client: CanvasSetupClient, installed: boolean) {
+      pathRevisions.set(client, (pathRevisions.get(client) ?? 0) + 1)
+      checks.delete(client)
+      patch(client, { installed, version: undefined, updateAvailable: false, latestVersion: undefined,
+        checking: false, error: undefined, loginError: undefined, changed: undefined })
+    },
     refresh: async (client?: CanvasSetupClient) => {
       if (client) return check(client)
       await Promise.all(CANVAS_SETUP_CLIENTS.map(check))

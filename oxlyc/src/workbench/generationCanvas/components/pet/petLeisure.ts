@@ -1,12 +1,13 @@
 import type { PetFrame, PetMemory } from './petFrames'
-import { pastimeRound } from './petPastimes'
+import { pastimeReply, pastimeRound } from './petPastimes'
 import { createPlaySessions, type PlaySession } from './petPlaySession'
 import { bubbleOffset, distance, type Garden } from './petStage'
 import type { PetPoint } from './petPaths'
 import { exploreRim, roamTarget } from './petRoam'
 import { dashToCard } from './petDash'
 import type { petCardPlay } from './petCardPlay'
-import { playTogether, type PetStory } from './petStories'
+import { diversions, playTogether, type PetStory } from './petStories'
+import { createShuffleBag } from './petShuffle'
 import { planHideout, type NodeHideout, type PetHideout } from './petHideout'
 import { createSmallTalk } from './petChatter'
 
@@ -29,8 +30,11 @@ type Stage = {
 export function createLeisure(stage: Stage) {
   const { actor, memory, show, delayed, idle } = stage
   const sessions = createPlaySessions()
+  const diversion = createShuffleBag(Object.keys(diversions) as (keyof typeof diversions)[])
+  let turns = 0
   const smallTalk = createSmallTalk(memory)
   let resting: PetFrame | undefined
+  let joined = false
   let strides = 0, exploreAfter = Date.now() + 65000
   function between(step: number, pointer: PetPoint | undefined, rimAfter: number, dashAfter: number,
     lastRim: ReadonlyMap<PetHideout['edge'], number>) {
@@ -79,6 +83,15 @@ export function createLeisure(stage: Stage) {
   }
   function play(session: PlaySession, cards: ReturnType<typeof petCardPlay>) {
     const { field, feet } = stage
+    // The short classic stories repeat sooner. Insert a quiet break
+    // without skipping the next variation or restarting the session.
+    if (!session.round) turns = 0
+    if (turns >= (session.type === 'story' ? 2 : 3) && stage.canSpeak()) {
+      turns = 0
+      stage.story(diversion())
+      return
+    }
+    turns++
     const round = session.round++
     actor.dataset.petSession = session.name
     if (session.type === 'nibble' || session.type === 'toy') {
@@ -108,7 +121,16 @@ export function createLeisure(stage: Stage) {
       stage.story(session.name === 'berry' ? playTogether('berry', memory, Date.now()) : session.name)
       return
     }
-    const { kind, beats } = pastimeRound(session.name, round)
+    game(pastimeRound(session.name, round), false)
+  }
+  function join() {
+    const session = sessions.check()
+    if (joined || session?.type !== 'game' || actor.dataset.petGame !== session.name || stage.busy()) return false
+    game(pastimeReply(session.name, actor.hasAttribute('data-left')), true)
+    return true
+  }
+  function game({ kind, beats }: ReturnType<typeof pastimeRound>, together: boolean) {
+    joined = together
     resting = undefined
     function next(index: number) {
       const beat = beats[index]
@@ -119,16 +141,18 @@ export function createLeisure(stage: Stage) {
         idle()
         return
       }
-      const bubble = beat.memoryLine && Date.now() - (memory.lastAside ?? 0) > 85000
+      const bubble = beat.memoryLine && (together || Date.now() - (memory.lastAside ?? 0) > 85000) && stage.canSpeak()
         ? bubbleOffset(stage.field, stage.feet) : undefined
       if (bubble) memory.lastAside = Date.now()
-      show({ ...beat, pastime: kind, bubble })
+      // A visitor may borrow her hands between turns, never in the
+      // middle of handing a player a bubble, a flower or the kite string.
+      show({ ...beat, pastime: kind, duet: together, bubble })
       delayed(() => next(index + 1), beat.ms)
     }
     next(0)
   }
   return {
-    end, rest,
+    end, rest, join,
     pause: sessions.pause,
     resume: sessions.resume,
     get active() { return sessions.active },

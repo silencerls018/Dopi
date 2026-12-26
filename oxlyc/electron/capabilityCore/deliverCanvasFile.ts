@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto'
 import { isCanvasDeliveryFileName } from '../shared/assistantFiles'
 import { canvasFileTool, type CanvasFileInput } from '../shared/canvasFileTool'
 import { canvasFileTurn } from './canvasAssistantScope'
-import { writeCanvasDelivery } from './canvasFileDelivery'
+import { publishWorkspaceFile } from './workspace/deliveries'
 import { canvasFileContent } from './canvasSubtitleDelivery'
 
-type Receipt = ReturnType<typeof writeCanvasDelivery>
+type Receipt = ReturnType<typeof publishWorkspaceFile>
 // A model retry or a transport replay in the same turn must not create extra copies.
 const deliveries = new WeakMap<AbortSignal, Map<string, Promise<Receipt>>>()
 
@@ -14,7 +14,7 @@ async function save(params: Record<string, unknown>, input: CanvasFileInput, sig
   const { projectDirById } = await import('../projects/repository')
   const root = projectDirById(String(params.projectId))
   if (!root) throw new Error('找不到当前项目目录。')
-  return writeCanvasDelivery(root, { fileName: input.fileName, content }, () => {
+  return publishWorkspaceFile(signal, root, input.fileName, { content }, () => {
     signal.throwIfAborted()
     canvasFileTurn(params)
   })

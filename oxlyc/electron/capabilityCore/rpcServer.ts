@@ -8,7 +8,10 @@
 // （A 模式：实时应用进 store，画布即时刷新、需要确认时弹卡）；否则 → 磁盘网关（B 模式：直写盘）。
 // 注入 isProjectOpen()（renderer 经 IPC 上报）。headless host 里 isProjectOpen 恒 false → 全走磁盘网关。
 import http from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { listenCanvasRelay } from '../ai/nativeCanvas/listenCanvasRelay'
+import { InvalidRequestEncodingError, readRequestBody, RequestTooLargeError } from '../http/readRequestBody'
+import { validLocalRequest } from './mcpLocalHttp'
+import { CanvasOperationRejected } from '../shared/canvasOperationRejected'
 
 import type { FetchTaskResultFn, RunTaskFn } from './core'
 import { dispatch, RpcError } from './dispatcher'
@@ -25,25 +28,6 @@ export type RpcServerOptions = {
   isProjectOpen?: (projectId: string) => boolean
 }
 
-function readBody(req: http.IncomingMessage): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let body = ''
-    let size = 0
-    const LIMIT = 8 * 1024 * 1024 // 8MB 上限，防内存炸
-    req.on('data', (chunk) => {
-      size += chunk.length
-      if (size > LIMIT) {
-        reject(new RpcError('请求体过大', 413))
-        req.destroy()
-        return
-      }
-      body += chunk
-    })
-    req.on('end', () => resolve(body))
-    req.on('error', reject)
-  })
-}
-
 function bearerToken(req: http.IncomingMessage): string {
   const header = req.headers.authorization || ''
   const match = /^Bearer\s+(.+)$/i.exec(Array.isArray(header) ? header[0] : header)
@@ -56,7 +40,7 @@ export type RpcServerHandle = {
 }
 
 /** 启动 RPC server，监听 127.0.0.1 随机端口。返回端口与关闭句柄。 */
-export function startRpcServer(options: RpcServerOptions): Promise<RpcServerHandle> {
+export async function startRpcServer(options: RpcServerOptions): Promise<RpcServerHandle> {
   const isProjectOpen = options.isProjectOpen || (() => false)
   // 三态路由（治「外部 MCP 生成到非当前项目 → 静默黑洞」，用户拍板 A）：
   // - 项目正在前台打开 + 渲染层可达 → 渲染层网关（A：读写实时刷画布 + 弹卡）。
@@ -74,21 +58,25 @@ export function startRpcServer(options: RpcServerOptions): Promise<RpcServerHand
     void (async () => {
       const send = (status: number, payload: unknown) => {
         const body = JSON.stringify(payload)
-        res.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) })
+        res.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), 'cache-control': 'no-store' })
         res.end(body)
       }
       try {
+        if (!validLocalRequest(req)) throw new RpcError('不允许的本机请求来源', 403)
         if (req.method !== 'POST' || req.url !== '/rpc') throw new RpcError('仅支持 POST /rpc', 404)
         if (!verifyToken(bearerToken(req))) throw new RpcError('鉴权失败：token 无效', 401)
-        const raw = await readBody(req)
+        const raw = await readRequestBody(req, { replyOnOverflow: true, strictUtf8: true })
         let parsed: { method?: unknown; params?: unknown }
         try {
           parsed = JSON.parse(raw || '{}')
         } catch {
           throw new RpcError('请求体非合法 JSON', 400)
         }
-        const method = String(parsed.method || '')
-        const params = (parsed.params && typeof parsed.params === 'object' ? parsed.params : {}) as Record<string, unknown>
+        if (!parsed || typeof parsed.method !== 'string' || !parsed.method ||
+            (parsed.params !== undefined && (!parsed.params || typeof parsed.params !== 'object' || Array.isArray(parsed.params))))
+          throw new RpcError('请提供有效的方法名及参数对象。', 400)
+        const method = parsed.method
+        const params = (parsed.params || {}) as Record<string, unknown>
         // Hermes 工具桥调用：rpcServer 侧识别头，dispatch 用 Hermes 网关。
         const oxlycTools = req.headers['x-hermes-oxlyc-tools'] === '1'
         const result = await dispatch(method, params, {
@@ -99,24 +87,22 @@ export function startRpcServer(options: RpcServerOptions): Promise<RpcServerHand
         })
         send(200, { ok: true, result })
       } catch (error) {
-        const status = error instanceof RpcError ? error.httpStatus : 500
-        send(status, { ok: false, error: error instanceof Error ? error.message : String(error) })
+        if (error instanceof RequestTooLargeError) {
+          res.setHeader('connection', 'close')
+          send(413, { ok: false, error: '请求体超过 8 MiB，请分批提交。' })
+          return
+        }
+        const status = error instanceof RpcError ? error.httpStatus : error instanceof InvalidRequestEncodingError ? 400 : 500
+        send(status, {
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+          ...(error instanceof CanvasOperationRejected && { rejection: error.reason }),
+        })
       }
     })()
   })
 
-  return new Promise((resolve, reject) => {
-    server.on('error', reject)
-    // 0.0.0.0 绝不用——只 127.0.0.1，外网/局域网够不着。
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address() as AddressInfo
-      resolve({
-        port: address.port,
-        close: () =>
-          new Promise<void>((resolveClose) => {
-            server.close(() => resolveClose())
-          }),
-      })
-    })
-  })
+  // The OS ephemeral range may include ports forbidden by Fetch even on localhost.
+  const port = await listenCanvasRelay(server, new AbortController().signal)
+  return { port, close: () => new Promise<void>(resolve => server.close(() => resolve())) }
 }

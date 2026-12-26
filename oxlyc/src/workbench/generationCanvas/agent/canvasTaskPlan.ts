@@ -11,8 +11,10 @@ type Plan = {
   local?: LocalTask
   prompt?: Omit<PromptTask, 'cardImages'> & { cardImages?: PromptTask['cardImages'] }
   correctionId?: string
+  revision?: CanvasTaskAnchor
   publicationDeferred?: boolean
 }
+// Existing conversations may still have a pending regeneration confirmation.
 const correctionTool = 'canvas.imageCorrection'
 const stop: LocalTask = async () => '原图或资产卡已变化，请重新选择。本次没有重新生成。'
 
@@ -70,17 +72,9 @@ export function canvasTaskPlan(input: TaskInput, options: { layoutOnly?: boolean
   const remembered = target?.remembered
   const source = lastImage ? imageSource(input, remembered?.sourceId) : pendingOriginal(input)
   if (correction && remembered) {
-    const lastRevision = history.at(-2)
-    const correctionId = remembered.stage === 'revision' ? lastRevision?.id : remembered.correctionId
-    return { local: async ({ remember, report }) => {
-      remember({ ...remembered, stage: 'revision', correctionId })
-      if (!source) return '已记下这张成图的修改要求。还没有提交生成，请明确要用的底图和生成方式。'
-      report({ id: crypto.randomUUID(), toolName: correctionTool, kind: 'question', status: 'done', label: '确认重新生成',
-        question: { id: crypto.randomUUID(), prompt: '按新要求用原底图再生成一张吗？会消耗生成额度。',
-          options: [{ id: 'render', label: '按新要求生成一张', value: '按新要求使用原底图重新生成一张' },
-            { id: 'keep', label: '保留现图', value: '保留现图，暂不生成' }] } })
-      return '已记下修改要求，其他细节沿用原设定。'
-    } }
+    // Context for the assistant, never authorization to regenerate the image.
+    const correctionId = remembered.stage === 'revision' ? history.at(-2)?.id : remembered.correctionId
+    return { revision: { ...remembered, stage: 'revision', correctionId }, prompt: { instruction: text } }
   }
   if (!authorize || !source) return regenerate || authorize && lastImage?.cardId && !remembered ? { local: stop } : {}
   if (regenerate && remembered?.stage !== 'revision') return { local: stop }
@@ -94,5 +88,5 @@ export function canvasTaskPlan(input: TaskInput, options: { layoutOnly?: boolean
   const edits = corrections(input, remembered && { ...remembered, correctionId })
   return { correctionId, prompt: { ...prompt, instruction: source.content, cardImages: source.attachments,
     parentUserId: source.id, feedback: { ...prompt.feedback, requests,
-      reference: edits.length ? '用户对同一张图的最新修改要求，按先后顺序执行，保留未指定部分。' + JSON.stringify(edits) : '' } } }
+      reference: edits.length ? '以下是出图后的对话。仅采纳用户明确针对这张图的修改，保留未指定部分。' + JSON.stringify(edits) : '' } } }
 }

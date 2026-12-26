@@ -8,24 +8,29 @@ import { accountApi, nativeAccountName, type NativeAccountId, type NativeAccount
 import { AccountDetectionProgress } from './AccountDetectionProgress'
 import { NativeMediaSettings } from './NativeMediaSettings'
 import { NativeAccountNetworkSwitch } from './NativeAccountNetworkSwitch'
+import { CanvasClientPathControls, type PathChanged } from './CanvasClientPathControls'
+import { canChooseClientPath, canvasAgentDownloadUrl } from './canvasAgentSetup'
 
 type Props = {
   id: NativeAccountId
   connection: NativeAccountState
   isDefault: boolean
   onRefresh: () => void
+  onDoubaoPath: PathChanged
   onOpenRoles: () => void
   onAction: (action: NativeAccountAction, value?: string | boolean) => void
 }
 export const accountButton = 'inline-flex min-h-8 items-center justify-center gap-1.5 rounded-oxlyc-sm border border-oxlyc-line bg-oxlyc-paper px-3 py-1.5 text-caption font-medium text-oxlyc-ink hover:bg-oxlyc-ink-05 focus-visible:outline focus-visible:outline-2 focus-visible:outline-oxlyc-accent disabled:cursor-not-allowed disabled:opacity-50'
 
-export function NativeAccountPanel({ id, connection, isDefault, onRefresh, onOpenRoles, onAction }: Props): JSX.Element {
+export function NativeAccountPanel({ id, connection, isDefault, onRefresh, onOpenRoles, onAction, onDoubaoPath }: Props): JSX.Element {
   const { t } = useTranslation()
   const name = nativeAccountName(id)
   // Codex 与 Antigravity 都用空串表示「交给客户端自己的默认模型」；Qoder/WorkBuddy 有各自的 auto 字面量。
   const cliOwnsDefault = id === 'codex' || id === 'antigravity'
   const { status, busy, message, error, operation } = connection
   const api = accountApi(id)
+  const doubaoPicker = id === 'doubao' && canChooseClientPath(id) && status && <CanvasClientPathControls client={id} disabled={busy}
+    resolved={status.resolvedPath} configured={status.executablePath} onChanged={onDoubaoPath} />
   const ready = status?.loggedIn === true
   const modelWarning = status && 'modelWarning' in status ? status.modelWarning : ''
   const state = error || (status && 'checkState' in status && status.checkState === 'error') ? 'error'
@@ -68,15 +73,19 @@ export function NativeAccountPanel({ id, connection, isDefault, onRefresh, onOpe
     </div>
     <p className="mt-2 text-caption leading-relaxed text-oxlyc-ink-60">{t(id === 'doubao' ? 'settings.textApi.doubao.hint' : id === 'workbuddy' ? 'settings.textApi.workbuddy.hint' : id === 'antigravity' ? 'settings.textApi.accounts.antigravityHint' : id === 'codex' ? 'settings.textApi.accounts.codexHint' : 'settings.textApi.accounts.nativeHint', { name })}</p>
     <div data-account-actions className="mt-3 flex flex-wrap items-center gap-2">
-        <button type="button" className={accountButton} disabled={busy || !api} onClick={onRefresh}>
+        {doubaoPicker && !status?.installed ? <>
+          {doubaoPicker}
+          <a className={accountButton} href={canvasAgentDownloadUrl('doubao')} target="_blank" rel="noreferrer">{t('settings.connections.canvasAgents.download')}</a>
+        </> : <button type="button" className={accountButton} disabled={busy || !api} onClick={onRefresh}>
           <IconRefresh size={14} stroke={1.5} className={connection.checking ? 'animate-spin motion-reduce:animate-none' : ''} aria-hidden="true" />{t(`settings.textApi.${id}.refresh`)}
-        </button>
+        </button>}
         {status && !ready && (status.installed || id !== 'doubao') ? <button type="button" className={cn(accountButton, 'border-oxlyc-accent text-oxlyc-accent')} disabled={busy || !api} onClick={() => onAction('login')}>{t(status.installed ? `settings.textApi.${id}.loginAction` : 'settings.textApi.accounts.installAndLogin')}</button> : null}
         {status && !status.installed && api && 'chooseExecutable' in api ? <button type="button" className={accountButton} disabled={busy} onClick={() => onAction('choose-path')}>{t(`settings.textApi.${id}.choosePath`)}</button> : null}
         <button type="button" className="inline-flex min-h-8 items-center gap-1 rounded-oxlyc-sm px-2 text-caption text-oxlyc-accent hover:bg-oxlyc-accent/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-oxlyc-accent" title={t('settings.textApi.accounts.codexRoleScope')} onClick={onOpenRoles}>
           {t('settings.textApi.accounts.openRoles')}<IconArrowRight size={14} stroke={1.5} aria-hidden="true" />
         </button>
     </div>
+    {doubaoPicker && status?.installed && !ready && <p className="mt-2 text-caption text-oxlyc-ink-60">{t('settings.connections.canvasAgents.doubaoConnectHint')}</p>}
     <div className="mt-4 flex flex-wrap gap-3">
       <div className="min-w-0 flex-[2_1_260px]">
       <label htmlFor={`${id}-model-select`} className="mb-2 block text-caption font-medium text-oxlyc-ink">{t(`settings.textApi.${id}.model`)}</label>
@@ -118,10 +127,11 @@ export function NativeAccountPanel({ id, connection, isDefault, onRefresh, onOpe
         <p className="text-caption leading-relaxed text-oxlyc-ink-60">{t(`settings.textApi.${id}.modelHint`)}</p>
         <p className="text-caption leading-relaxed text-oxlyc-ink-60">{t(id === 'codex' ? 'settings.textApi.accounts.reasoningHint' : 'settings.textApi.accounts.nativeReasoningHint')}</p>
         <div className="text-caption text-oxlyc-ink-60">{t(`settings.textApi.${id}.installation`)}</div>
-        <div className="break-all text-caption text-oxlyc-ink">{status?.resolvedPath || status?.executablePath || t(`settings.textApi.${id}.pathMissing`)}</div>
+        {doubaoPicker && status?.installed ? <div className="flex flex-wrap gap-2">{doubaoPicker}</div> :
+          <div className="break-all text-caption text-oxlyc-ink">{status?.resolvedPath || status?.executablePath || t(`settings.textApi.${id}.pathMissing`)}</div>}
         <div className="flex flex-wrap gap-2">
           {api && 'chooseExecutable' in api ? <button type="button" className={accountButton} disabled={busy || !api.chooseExecutable} onClick={() => onAction('choose-path')}>{t(`settings.textApi.${id}.choosePath`)}</button> : null}
-          {status?.executablePath ? <button type="button" className={accountButton} disabled={busy || !api?.configure} onClick={() => onAction('auto-path')}>{t(`settings.textApi.${id}.autoPath`)}</button> : null}
+          {!doubaoPicker && status?.executablePath ? <button type="button" className={accountButton} disabled={busy || !api?.configure} onClick={() => onAction('auto-path')}>{t(`settings.textApi.${id}.autoPath`)}</button> : null}
         </div>
         {status?.running && status.baseUrl ? <div className="break-all font-mono text-micro text-oxlyc-ink-40">{status.baseUrl}</div> : null}
       </div> : null}

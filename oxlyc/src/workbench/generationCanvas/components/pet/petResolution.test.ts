@@ -29,7 +29,7 @@ describe('pet artwork at different display sizes', () => {
     const grid = new Float32Array((GRID + 1) ** 2 * 2)
     const motion = createPetMotion()(100, 'idle', {}, {})
     const eyes = faceTexture('idle', pixels, size)
-    const texture = eyes({ ...motion, dizzy: true })
+    const texture = eyes.sample({ ...motion, dizzy: true })
     const at = (x: number, y: number) => 4 * (Math.floor(y * size / CELL) * size + Math.floor(x * size / CELL))
     // A fixed 9px patch misses the outer iris at high resolution.
     const i = at(135, 124)
@@ -41,6 +41,24 @@ describe('pet artwork at different display sizes', () => {
     expect(frame[at(282, 278) + 3]).toBe(180)
     expect(texture[at(154, 287) + 3]).toBe(180)
   })
+
+  it.each(['idle', 'wave', 'carry', 'pinch', 'surprise', 'wink', 'pucker', 'think'] as const)(
+    'covers every changing pixel in the %s eye region', pose => {
+      const motion = createPetMotion()(100, 'idle', {}, {})
+      for (let size = RIG_SIZE; size <= MAX_DETAIL; size += GRID) {
+        const art = new Uint8ClampedArray(size * size * 4).fill(180)
+        const face = faceTexture(pose, art, size)
+        const [x, y, w, h] = face.bounds!
+        expect(w * h).toBeLessThan(size * size * .04)
+        const before = face.sample({ ...motion, gazeX: -1 }).slice()
+        const after = face.sample({ ...motion, dizzy: true })
+        for (let row = y; row < y + h; row++) {
+          const start = 4 * (row * size + x)
+          before.set(after.subarray(start, start + 4 * w), start)
+        }
+        expect(before.every((value, i) => value === after[i])).toBe(true)
+      }
+    })
 
   it('keeps the face, clothes and feet fixed during a wave and settles the wrist afterwards', () => {
     const move = createPetMotion()

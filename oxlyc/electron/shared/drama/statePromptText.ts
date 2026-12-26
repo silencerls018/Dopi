@@ -1,5 +1,5 @@
 import type { DramaAsset, DramaStatePrompt } from './model'
-import { dramaHeadingLanguage, inspectDramaPromptText } from './promptLanguage'
+import { builtinPortraitText, dramaHeadingLanguage, inspectDramaPromptText } from './promptLanguage'
 
 export const dramaCardNegative = /\r?\n[ \t]*(?:negative prompt|负向提示词|反向提示词|负面提示词)[：:][ \t]*/giu
 
@@ -30,7 +30,10 @@ export function inspectDramaCardPrompt(text: string) {
 }
 
 export function getDramaStatePromptText(asset: DramaAsset, state: DramaStatePrompt, isDefault: boolean): DramaStatePrompt {
-  if (!isDefault || asset.prompt === asset.sourcePrompt) return state
+  if (!isDefault || asset.prompt === asset.sourcePrompt) {
+    const prompt = builtinPortraitText(asset, state.prompt)
+    return prompt === state.prompt ? state : { ...state, prompt }
+  }
   // A manual replacement owns the complete default prompt, including removal of exclusions.
   return { label: state.label, prompt: asset.prompt, editPrompt: state.editPrompt }
 }

@@ -170,3 +170,16 @@ export async function generationTask(scope: Scope, input: Record<string, unknown
   }
   return receipt
 }
+
+/** A public read may inspect only a receipt tied to this project's current canvas.
+ * No provider handle or supplier input enters the returned view. */
+export async function localGenerationStatus(projectId: string, gateway: ProjectGateway, params: Record<string, unknown>) {
+  const request = generationTaskRequest.parse({ action: 'status', taskId: params.taskId, nodeId: params.nodeId })
+  const snapshot = await gateway.readDoc()
+  const canvasId = snapshot.capabilityCanvasId || 'legacy'
+  const record = scopedDelivery({ projectId, gateway, canvasId }, request, snapshot)
+  const { actions, ...view } = taskView(record, snapshot, true)
+  return { ...view, source: 'local', ...(actions.length && {
+    instruction: actions.includes('status') ? '稍后再核对本地记录。' : '请在原画布助手中续查或补交原任务，勿重复生成。',
+  }) }
+}

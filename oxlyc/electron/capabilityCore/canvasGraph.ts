@@ -24,6 +24,8 @@ import { shotBlockingUsagesForNode, type ShotBlockingUsage } from '../shared/sho
 
 /** 画布快照（project.json payload.generationCanvas 的纯 JSON 形状）。 */
 export type CanvasSnapshot = {
+  /** Live, read-only session state, never part of the document or its revision. */
+  capabilitySession?: { selectedNodeIds: string[]; canUndo: boolean; canRedo: boolean }
   /** Transient, only requested for layout. Never part of a saved project. */
   capabilityLayout?: { sizes: Record<string, { width: number; height: number }>; busyNodeIds: string[] }
   capabilityCanvasId?: string
@@ -183,16 +185,38 @@ function storedGenerationParams(meta: CanvasNode['meta']) {
   return Object.keys(params).length ? params : undefined
 }
 
+// A video can have more incoming pictures than fit on one detailed link page.
+// Include their complete titles in wire order without exposing URLs or implying
+// that the order is a title. For a larger set use the paged graph as usual.
+function connectedImageTitles(snapshot: CanvasSnapshot, nodeId: string) {
+  const byId = new Map(snapshot.nodes.map(node => [node.id, node]))
+  if (byId.get(nodeId)?.kind !== 'video') return
+  const names: string[] = []
+  const inputs = snapshot.edges.filter(edge => edge.target === nodeId)
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+  for (const edge of inputs) {
+    const source = byId.get(edge.source)
+    const result = source?.result as { type?: string; url?: string } | undefined
+    if (result?.type !== 'image' || !result.url) continue
+    const title = source?.title?.trim()
+    if (!title || title.length > 200 || names.length >= 32) return
+    names.push(title)
+  }
+  if (names.length && JSON.stringify(names).length <= 1000) return names
+}
+
 /** 读画布：返回精简到「外部 agent 需要据此决策」的字段，不灌完整 raw（R2 极简）。 */
 export function readCanvas(snapshot: CanvasSnapshot, inspectNodeId?: string, linkOffset = 0): {
   focus?: CanvasFocus
+  connectedImageTitles?: string[]
   shotBlocking?: {nodeId:string; usages:ShotBlockingUsage[]}
   nodes: Array<{ id: string; kind: string; title: string; prompt: string; status: string; position: { x: number; y: number }; size?: { width: number; height: number }; locked: boolean; references?: string[]; modelKey?: string; params?: Record<string, string | number>; hasResult: boolean; categoryId: string; groupId: string }>
   edges: Array<{ id: string; source: string; target: string; mode: string }>
   groups: Array<{ id: string; name: string; categoryId: string; nodeIds: string[]; groupKey: string }>
 } {
   return {
-    ...(inspectNodeId && { focus: canvasFocus(snapshot, [inspectNodeId], 'selection', linkOffset), shotBlocking:{nodeId:inspectNodeId,
+    ...(inspectNodeId && { focus: canvasFocus(snapshot, [inspectNodeId], 'selection', linkOffset),
+      connectedImageTitles: connectedImageTitles(snapshot, inspectNodeId), shotBlocking:{nodeId:inspectNodeId,
       usages:shotBlockingUsagesForNode(inspectNodeId,snapshot.nodes,snapshot.edges)} }),
     nodes: snapshot.nodes.map((node) => ({
       id: node.id,

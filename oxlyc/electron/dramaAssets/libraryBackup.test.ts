@@ -13,6 +13,8 @@ import type { LibraryDocument } from '../../src/workbench/dramaAssets/librarySes
 import { readDramaVideoAssets } from './videoAssetDirectory'
 import { addManualAsset } from '../shared/drama/sceneSupplements'
 import { importDramaMasterTable } from '../shared/drama/model'
+import { chooseStudioText } from '../shared/drama/studioPrompt'
+import { builtInDramaPalettes } from '../shared/drama/palette'
 
 let root: string, source: string, target: string
 beforeEach(() => {
@@ -22,6 +24,23 @@ beforeEach(() => {
   fs.mkdirSync(source); fs.mkdirSync(target)
 })
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
+
+it('恢复全剧与局部配色、锁定依据、自定义纯文本和空白 Skill 选择，不依赖原电脑所装 Skill', () => {
+  const { library } = addManualAsset({ version: 1, title: '城市', assets: [], scenes: [] },
+    { category: 'character', name: 'Elena Ross' }, [], '原卡')
+  library.visualProfile = { fields: { era: { value: '现代', source: 'manual', locked: true } }, palette: builtInDramaPalettes[0] }
+  const asset = library.assets[0]
+  asset.visualProfile = { palette: builtInDramaPalettes[1] }
+  asset.studio = chooseStudioText(undefined, '', 'user', { state: '', skill: 'user', label: '用户规则',
+    structured: false, text: 'Only the exact subject.', negative: 'duplicate' })
+  asset.studio = chooseStudioText(asset.studio, '', '')
+  writeDramaDocument(source, 'old-project', 0, { version: 1, layout: {}, library, generation: {} })
+  restoreDramaBackup(target, 'new-project', buildDramaBackup(source, 'old-project'))
+  const loaded = readDramaDocument(target, 'new-project').document as LibraryDocument
+  expect(loaded.library.visualProfile).toEqual(library.visualProfile)
+  expect(loaded.library.assets[0].visualProfile).toEqual(asset.visualProfile)
+  expect(loaded.library.assets[0].studio).toEqual(asset.studio)
+})
 
 it('keeps user-entered scenes, their assignments and private production notes through backup and later script import', () => {
   const typed = { id: '2-3', name: '雨夜' }

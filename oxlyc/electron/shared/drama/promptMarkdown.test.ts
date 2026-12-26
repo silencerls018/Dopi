@@ -17,9 +17,10 @@ it('exports the visible card names, reference image and exact multiline prompts 
   const variant = library.assets.find(a => a.dependencies.length)!
   const draft = { ...library, assets: [{ ...variant, prompt: '', sourcePrompt: '' }] }
   expect(renderDramaPromptMarkdown(draft)).toContain('待写词')
-  expect(renderDramaPromptMarkdown(draft)).toContain('```text\n给图1换上警服。\n```')
+  const change = '```text\n保留图1人物的长相、发型、体型和构图，仅调整衣装。给图1换上警服。\n```'
+  expect(renderDramaPromptMarkdown(draft)).toContain(change)
   expect(md).toContain('## 人物\n')
-  expect(md).toContain('参考底图 · 阿青\n\n```text\n给图1换上警服。\n```')
+  expect(md).toContain('参考底图 · 阿青\n\n' + change)
   expect(md).toContain('````text\n清晨街道\n```\n保留 *号 和 <原文>\n````')
   expect(md).toContain('## 道具\n\n### 车票\n\n```text\n白纸红字\n```')
   const edited = { ...library, assets: library.assets.map(a => a.canonicalName === '阿青'

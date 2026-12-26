@@ -4,8 +4,9 @@ import { useTranslation } from 'react-i18next'
 import { getDesktopBridge } from '../../desktop/bridge'
 import type { NativeCanvasAgent } from '../../../electron/shared/nativeCanvas'
 import { supportsDoubaoDesktop, supportsCanvasClientUpdate, type CanvasSetupClient } from '../../../electron/shared/canvasClientSetup'
-import { canInstallCanvasClient, canvasAgentDownloadUrl, canvasAgentSetup } from './canvasAgentSetup'
+import { canChooseClientPath, canInstallCanvasClient, canvasAgentDownloadUrl, canvasAgentSetup } from './canvasAgentSetup'
 import { accountButton } from './accountStyles'
+import { CanvasClientPathControls } from './CanvasClientPathControls'
 import type { CanvasClientSetup } from './useCanvasClientSetup'
 
 export function CanvasVersionAction({ client, setup, disabled }: { client: CanvasSetupClient; setup: CanvasClientSetup; disabled?: boolean }) {
@@ -19,14 +20,16 @@ export function CanvasVersionAction({ client, setup, disabled }: { client: Canva
     title={`${state.version} → ${state.latestVersion}`} onClick={() => void setup.run(client, 'update')}>{t('settings.connections.canvasAgents.update')}</button> : null
 }
 
-export function CanvasClientSetupActions({ client, setup, installed, signedIn, checking, emptyCatalog, onRefresh, showVersion = true, inComposer = false }: {
+export function CanvasClientSetupActions({ client, setup, installed, configured, signedIn, checking, emptyCatalog, onRefresh, showVersion = true, inComposer = false }: {
   client: NativeCanvasAgent; setup: CanvasClientSetup; installed?: boolean; signedIn?: boolean; checking?: boolean; emptyCatalog?: boolean; onRefresh: () => void; showVersion?: boolean; inComposer?: boolean
+  configured?: string
 }) {
   const { t } = useTranslation()
   const [region, setRegion] = React.useState<'cn' | 'global'>('cn')
   const managed = canInstallCanvasClient(client)
   const state = managed ? setup.clients[client] : undefined
   const present = installed ?? state?.installed
+  const pickPath = present === false && canChooseClientPath(client)
   const desktopDoubao = client === 'doubao'
   const connecting = desktopDoubao && setup.connectingDoubao
   const opening = connecting || state?.signingIn
@@ -71,9 +74,10 @@ export function CanvasClientSetupActions({ client, setup, installed, signedIn, c
       <progress aria-label={t(key + progress.phase)} value={ratio} max={1} className="h-2 w-24" />
       {ratio !== undefined ? <span>{Math.round(ratio * 100)}%</span> : progress.bytes ? <span>{(progress.bytes / 1048576).toFixed(1)} MiB</span> : null}
     </div> : <>
+      {pickPath && <CanvasClientPathControls client={client} configured={configured} disabled={checking || opening || state?.signingOut} />}
       {present === false && (managed
         ? <button type="button" className={accountButton} onClick={() => void setup.run(client, 'install')}>{t(key + (retryInstall ? 'retryInstall' : 'install'))}</button>
-        : <a className={accountButton} href={canvasAgentDownloadUrl(client)} target="_blank" rel="noreferrer" onClick={() => setHandoff(true)}>{t(key + 'download')}</a>)}
+        : <a className={accountButton} href={canvasAgentDownloadUrl(client)} target="_blank" rel="noreferrer" onClick={() => setHandoff(!pickPath)}>{t(key + 'download')}</a>)}
       {present && (!signedIn || loginError || opening) ? <>
         {client === 'minimax' ? <select className={accountButton} aria-label={t(key + 'region')} value={region} disabled={state?.signingIn || state?.signingOut}
           onChange={event => setRegion(event.target.value === 'global' ? 'global' : 'cn')}>
@@ -91,14 +95,14 @@ export function CanvasClientSetupActions({ client, setup, installed, signedIn, c
       </> : null}
       {showVersion && managed && present && <CanvasVersionAction client={client} setup={setup} />}
     </>}
-    {!progress && !signedIn && (handoff || present || !managed) ? <button type="button" className={accountButton} data-setup-action="verify"
+    {!progress && !pickPath && !signedIn && (handoff || present || !managed) ? <button type="button" className={accountButton} data-setup-action="verify"
       disabled={connecting || state?.signingOut || (inComposer && checking)} title={t(key + (present ? 'verify' : 'refresh'))}
       aria-label={t(key + (present ? 'verify' : 'refresh'))} aria-busy={inComposer && checking || undefined}
       onClick={() => { setHandoff(false); onRefresh() }}>
       {inComposer && <IconRefresh size={15} aria-hidden="true" />}
       {inComposer ? <span>{t(key + (present ? 'verify' : 'refresh'))}</span> : t(key + (present ? 'verify' : 'refresh'))}
     </button> : null}
-    {error && !loginError && managed && client !== 'zcode' ? <a className={accountButton} href={canvasAgentSetup[client].docsUrl} target="_blank" rel="noreferrer" onClick={() => setHandoff(true)}>{t(key + 'installGuide')}</a> : null}
+    {error && !loginError && managed && client !== 'zcode' ? <a className={accountButton} href={canvasAgentSetup[client].docsUrl} target="_blank" rel="noreferrer" onClick={() => setHandoff(!pickPath)}>{t(key + 'installGuide')}</a> : null}
     {showVersion && present && state?.version && !progress && (!inComposer || state.updateAvailable)
       ? <span className="text-caption text-oxlyc-ink-60">{state.version}{state.updateAvailable && ` → ${state.latestVersion}`}</span> : null}
     {desktopDoubao && present && !signedIn && !connecting && !error ? <p className="w-full text-caption text-oxlyc-ink-60">{t(key + 'doubaoConnectHint')}</p> : null}

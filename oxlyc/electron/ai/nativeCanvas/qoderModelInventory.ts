@@ -1,6 +1,6 @@
 import os from 'node:os';
 import { query, type ModelInfo, type Query } from '@qoder-ai/qoder-agent-sdk';
-import { resolveConfiguredQoderEntry } from '../qoderAgent/service';
+import { discoverConfiguredQoderEntry, resolveConfiguredQoderEntry } from '../qoderAgent/service';
 import { buildQoderSdkOptions, type QoderQueryFactory } from '../qoderAgent/workerLaunch';
 import { nativeAccountNetworkKey } from '../nativeAccountNetwork';
 import { accountDisplayLabel } from '../accountDisplayLabel';
@@ -38,7 +38,7 @@ export function createQoderCanvasModelInventory(deps: { resolveEntry?: typeof re
     if (entry && cache.key === JSON.stringify([entry, nativeAccountNetworkKey('qoder')])) return cache.label
   }
   const read = async (force: boolean): Promise<NativeCanvasModels> => {
-    const entry = resolveEntry();
+    const entry = deps.resolveEntry ? resolveEntry() : await discoverConfiguredQoderEntry();
     if (!entry) { cache = undefined; return { installed: false, loggedIn: false, message: '未找到本机 Qoder，请在账号设置中安装并登录', models: [] }; }
     const key = JSON.stringify([entry, nativeAccountNetworkKey('qoder')]);
     if (!force && cache?.key === key && cache.until > Date.now()) return cache.result;

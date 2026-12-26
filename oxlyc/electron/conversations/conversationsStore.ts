@@ -52,7 +52,7 @@ export function sanitizeCommittedProposal(value: unknown): unknown {
   return typeof proposalId === 'string' && proposalId ? value : null
 }
 
-export function sanitizeMessages(value: unknown, hasCanvasQueue = false): PersistedMessage[] {
+export function sanitizeMessages(value: unknown): PersistedMessage[] {
   if (!Array.isArray(value)) return []
   const out: PersistedMessage[] = []
   for (const item of value.slice(-MAX_MESSAGES)) {
@@ -72,8 +72,8 @@ export function sanitizeMessages(value: unknown, hasCanvasQueue = false): Persis
     const canvasChoice = rec.role === 'user' ? sanitizeCanvasChoiceReply(rec.canvasChoice) : undefined
     const attachments = rec.role === 'user' ? sanitizePersistedCanvasAttachments(rec.attachments) : []
     const canvasReferences = rec.role === 'assistant' ? sanitizeCanvasChatReferences(rec.canvasReferences) : []
-    const canvasStatus = rec.role === 'assistant' && (hasCanvasQueue || rec.status === 'error' || canvasActivity.length || canvasReferences.length)
-      && ['pending', 'streaming', 'done', 'error', 'cancelled'].includes(String(rec.status)) ? rec.status as PersistedMessage['status'] : undefined
+    const canvasStatus = rec.role === 'assistant' && typeof rec.status === 'string'
+      && ['pending', 'streaming', 'done', 'error', 'cancelled'].includes(rec.status) ? rec.status as PersistedMessage['status'] : undefined
     out.push({
       id: rec.id,
       role: rec.role,
@@ -115,7 +115,7 @@ function sanitizeThread(value: unknown, doubao: boolean, creation: boolean): Per
     title: typeof rec.title === 'string' ? rec.title : '',
     createdAt,
     updatedAt,
-    messages: sanitizeMessages(rec.messages, !!canvasQueue?.length),
+    messages: sanitizeMessages(rec.messages),
     ...(canvasQueue ? { canvasQueue } : {}),
     ...(canvasWires.length ? { canvasWires } : {}),
     ...(doubao && isDoubaoAccountKey(rec.doubaoAccountKey) ? { doubaoAccountKey: rec.doubaoAccountKey } : {}),
@@ -134,8 +134,9 @@ export function sanitizeArea(value: unknown, doubao = false, creation = false): 
     }
   }
   threads.sort((a, b) => b.updatedAt - a.updatedAt)
-  const kept = doubao ? retainDoubaoAccountThreads(threads, MAX_THREADS, thread => thread.id === rec.activeId || !!thread.canvasQueue?.length
-    || thread.messages.some(message => message.status === 'pending' || message.status === 'streaming')) : threads.slice(0, MAX_THREADS)
+  // Match renderer retention. Non-Doubao chats share the undefined account bucket.
+  const kept = retainDoubaoAccountThreads(threads, MAX_THREADS, thread => thread.id === rec.activeId || !!thread.canvasQueue?.length
+    || thread.messages.some(message => message.status === 'pending' || message.status === 'streaming'))
   const activeId = typeof rec.activeId === 'string' && kept.some((t) => t.id === rec.activeId) ? rec.activeId : null
   return { activeId, threads: kept }
 }

@@ -2,6 +2,8 @@ import { useRef, useState, type ReactNode } from 'react'
 import { IconBox, IconBuildingSkyscraper, IconChevronUp, IconStack2, IconUser, IconX } from '@tabler/icons-react'
 import { CharacterReferenceStage, type BatchReferenceProps } from './BatchAssetReferences'
 import { DramaPreviewImage } from './DramaPreviewImage'
+import { PendingCardPrompt } from './PendingWritingNotice'
+import { AssetPromptReader } from './AssetPromptReader'
 import { regenerationImage } from './imageRegeneration'
 import type { DramaGenerationPlan } from './generation'
 import type { LibraryDocument } from './librarySession'
@@ -63,6 +65,7 @@ export function StudioBody({ asset, references, linkedCount, reviewModel, imageE
   outfitPreview?: ReactNode
 }) {
   const [host, setHost] = useState<HTMLDivElement | null>(null)
+  const [reading, setReading] = useState(false)
   const character = asset.category === 'character'
   const review = reviewModel !== undefined
   return <div className="drama-batch-body studio-body" role={character ? 'group' : undefined}
@@ -73,6 +76,7 @@ export function StudioBody({ asset, references, linkedCount, reviewModel, imageE
           mediaKey={references.currentVersion} editing={!!references.overrides[asset.id]?.ownVersion} />}
     </div>
     <div className="studio-controls" key={review ? 'review' : 'setup'}>
+      {!review && <PendingCardPrompt assetId={asset.id} />}
       {imageEditor}
       {character && !review && <div className="studio-outfit" ref={setHost} />}
       {!character && !review && references.directionHint && <div className="studio-outfit studio-description">
@@ -92,7 +96,11 @@ export function StudioBody({ asset, references, linkedCount, reviewModel, imageE
         <OutfitWriting>{writing}{outfitPreview}</OutfitWriting>
         {settings}
       </> : <>
-        <div className="studio-writing">{!imageEditor && <h3>提示词</h3>}{writing}{prompts}</div>
+        <div className="studio-writing">{!imageEditor && <h3>提示词
+          {(asset.prompt.trim() || asset.sourcePrompt.trim() || references.doc.preparedImageWritingBySkill?.[asset.id]) &&
+            <button className="studio-prompt-sources" type="button" aria-haspopup="dialog" onClick={() => setReading(true)}>查看提示词来源</button>}
+        </h3>}{writing}{prompts}</div>
+        {reading && <AssetPromptReader asset={asset} doc={references.doc} close={() => setReading(false)} />}
         {settings}
       </>}
       {warnings}

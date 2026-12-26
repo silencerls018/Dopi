@@ -1,12 +1,15 @@
 import { applyIdentityRules, type IdentityRule } from './identity'
 import { readCharacterRelations, type CharacterRelation } from './characterRelations'
 import { ensureCharacterBases } from './characterBases'
+import { importedPromptProfile, isUserPromptTemplate } from './importedPromptProfile'
 import { continuityLabel } from './characterLook'
 import { readPropProduction, type PropProduction } from './productionRules'
-import { wardrobeEditPrompt } from './wardrobeEdit'
+import { assetCardPrompt, wardrobeEditPrompt } from './wardrobeEdit'
 import { restoreSceneSupplements, type SceneSupplement } from './sceneSupplements'
 import { inspectDramaPromptText, type DramaPromptLanguage } from './promptLanguage'
 import { arrayField as list, objectField as object } from './draftFields'
+import { importedVisualProfile, updateVisualAnalysis } from './visualAnalysis'
+import type { DramaVisualProfile } from './visualProfile'
 
 export type DramaAssetCategory = 'character' | 'scene' | 'prop'
 
@@ -44,7 +47,11 @@ export interface DramaAsset {
   name: string
   prompt: string
   sourcePrompt: string
+  /** Explicit edits are kept by writer and state, separate from the imported card and generation history. */
+  studio?: import('./studioPrompt').StudioBook
   writingProfile?: import('./originalBreakdownMerge').PromptProfile
+  /** Source of the imported text, distinct from a later accepted rewrite. */
+  importedWritingProfile?: import('./originalBreakdownMerge').PromptProfile
   sourceName: string
   subject: string
   subjectId: string
@@ -65,6 +72,9 @@ export interface DramaAsset {
   userDeleted?: true
   /** User-authored production notes are separate from prompts and image edits. */
   productionNote?: string
+  visualProfile?: DramaVisualProfile
+  ageStage?: string
+  identityFeatures?: string
 }
 
 export interface DramaScene {
@@ -81,7 +91,18 @@ export function assetNeedsWriting(asset: DramaAsset) {
 
 /** Read from the current editable body so imports, legacy projects and subsequent edits agree. */
 export function dramaAssetPromptVersions(asset: DramaAsset) {
-  return inspectDramaPromptText(wardrobeEditPrompt(asset) ?? asset.prompt)
+  return inspectDramaPromptText(assetCardPrompt(asset))
+}
+
+export interface DramaCastRole {
+  key: string
+  name: string
+  type: string
+  intro?: string
+  occupation?: string
+  faction?: string
+  ageStage?: string
+  identityFeatures?: string
 }
 
 export interface DramaLibrary {
@@ -93,8 +114,9 @@ export interface DramaLibrary {
   identityRules?: IdentityRule[]
   identityIssues?: string[]
   supplements?: SceneSupplement[]
-  cast?: { key: string; name: string; type: string; intro?: string; occupation?: string }[]
+  cast?: DramaCastRole[]
   characterRelations?: CharacterRelation[]
+  visualProfile?: DramaVisualProfile
 }
 
 const categories = { character: '人物资产', scene: '场景资产', prop: '道具资产' } as const
@@ -195,7 +217,7 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
     }
   }
 
-  const roles = new Map<string, { name: string; type: string; reference: string; intro?: string; occupation?: string }>()
+  const roles = new Map<string, Omit<DramaCastRole, 'key'> & { reference: string }>()
   const excerpt = (value: unknown) => typeof value === 'string' ? value.trim().slice(0, 240) : ''
   for (const entry of list(data.roles, 'roles')) {
     const role = object(entry, 'roles')
@@ -203,7 +225,11 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
     check(!roles.has(key), '角色编号重复：' + key)
     const intro = excerpt(role.intro)
     const occupation = excerpt(role.occupation) || excerpt(role.profession) || excerpt(role.job)
+    const faction = excerpt(role.faction)
+    const identityFeatures = excerpt(role.identity_features)
+    const ageStage = excerpt(role.age_stage)
     roles.set(key, { name: text(role.name, 'role.name'), type: optionalText(role.type, 'role.type'),
+      ...(faction && { faction }), ...(identityFeatures && { identityFeatures }), ...(ageStage && { ageStage }),
       reference: optionalText(role.reference_image, 'reference_image'), ...(intro && { intro }), ...(occupation && { occupation }) })
   }
 
@@ -257,10 +283,12 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
       const spec = object(Object.prototype.hasOwnProperty.call(versionMap, name) ? versionMap[name] : {}, name + ' 版本')
       const parts = displayParts(name)
       const family = optionalText(spec.family, name + '.family')
+      const writer = prompt.trim() ? importedPromptProfile(meta, category, name) : undefined
       const referenceAliases = [...aliases].flatMap(([typed, canonical]) =>
         typed.startsWith(kind + ':') && canonical === name && typed !== key ? [typed.slice(kind.length + 1)] : [])
       const asset: DramaAsset = {
         id, category: kind, canonicalName: name, scope, prompt, sourcePrompt: prompt, name, sourceName: name,
+        ...(writer?.mode === 'external' && { importedWritingProfile: writer }),
         ...(spec.state_prompts !== undefined && { statePrompts: readStatePrompts(spec.state_prompts, name) }),
         ...(referenceAliases.length ? { referenceAliases } : {}),
         subject: family || parts.subject, subjectId: assetKey(kind, family || parts.subject),
@@ -381,6 +409,10 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
     }
     if (a.category !== 'character') continue
     const spec = versionById.get(a.id)!
+    const stage = excerpt(spec.age_stage)
+    const features = excerpt(spec.identity_features)
+    if (stage) a.ageStage = stage
+    if (features) a.identityFeatures = features
     const owners = new Set(a.usages.map(u => u.roleKey))
     if (spec.role_key !== undefined) {
       const key = text(spec.role_key, 'asset_versions.role_key')
@@ -394,6 +426,8 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
       a.subject = optionalText(spec.family, 'family') || role.name
       a.subjectId = 'role:' + key
       a.isLead = role.type === '主角'
+      if (!a.ageStage && role.ageStage) a.ageStage = role.ageStage
+      if (!a.identityFeatures && role.identityFeatures) a.identityFeatures = role.identityFeatures
     }
   }
 
@@ -412,6 +446,11 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
     check(owners.size === 1 && (source
       ? ownersById.get(source.id)?.size === 1 && ownersById.get(source.id)?.has(key)
       : roles.get(key)?.reference === sourceName), name + ' 找不到同一角色的参考图：' + sourceName)
+    if (source) {
+      const targetVersion = versionById.get(target.id)
+      if (source.ageStage && !excerpt(targetVersion?.age_stage)) target.ageStage = source.ageStage
+      if (source.identityFeatures && !excerpt(targetVersion?.identity_features)) target.identityFeatures = source.identityFeatures
+    }
     const pending = analysisOnly && !target.sourcePrompt &&
       (spec.edit_prompt == null || typeof spec.edit_prompt === 'string' && !spec.edit_prompt.trim())
     const changes = pending ? inventoryLookChanges(spec.changes, name)
@@ -429,7 +468,8 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
       if (outfit) {
         if (target.dependencies[0].editPrompt !== outfit) target.dependencies[0].editKind = 'wardrobe'
         target.dependencies[0].editPrompt = outfit
-        target.prompt = target.sourcePrompt = outfit
+        if (!isUserPromptTemplate(target.importedWritingProfile) || !target.prompt.trim())
+          target.prompt = target.sourcePrompt = outfit
       }
     }
   }
@@ -464,17 +504,19 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
     if (old.userDeleted) return old
     const dependencies = old.writingProfile ? a.dependencies.map(dep => {
       const previousDep = old.dependencies.find(d => d.sourceId === dep.sourceId && d.sourceName === dep.sourceName)
-      return previousDep ? { ...dep, editPrompt: previousDep.editPrompt } : dep
+      return previousDep ? { ...dep, editPrompt: previousDep.editPrompt, ...(previousDep.editKind && { editKind: previousDep.editKind }) } : dep
     }) : a.dependencies
     // A previously generated wardrobe edit can still have the legacy portrait as
     // both prompt fields. Keep the approved outfit, without marking the legacy portrait as a manual override.
-    const retainedOutfit = old.writingProfile && old.prompt === old.sourcePrompt
+    const retainedOutfit = old.writingProfile && !isUserPromptTemplate(old.writingProfile) && old.prompt === old.sourcePrompt
       ? wardrobeEditPrompt({ ...old, dependencies }) : undefined
     const name = old.name === old.sourceName ? a.name : old.name
     const referenceAliases = [...new Set([...(a.referenceAliases ?? []), ...(old.referenceAliases ?? []), old.name, old.canonicalName, old.sourceName]
       .filter(alias => !!alias && alias !== name && alias !== a.canonicalName && alias !== a.sourceName))]
     const result = { ...old, ...a, dependencies, name, statePrompts: old.writingProfile ? old.statePrompts : a.statePrompts, ...(referenceAliases.length ? { referenceAliases } : {}),
-      prompt: old.writingProfile || old.prompt !== old.sourcePrompt ? old.prompt : a.prompt }
+      prompt: old.writingProfile || old.prompt !== old.sourcePrompt ? old.prompt : a.prompt,
+      sourcePrompt: old.writingProfile ? old.sourcePrompt : a.sourcePrompt }
+    if (!a.importedWritingProfile) delete result.importedWritingProfile
     if (retainedOutfit) {
       result.prompt = result.sourcePrompt = retainedOutfit
       result.dependencies = [{ ...dependencies[0], editKind: 'wardrobe', editPrompt: retainedOutfit }]
@@ -482,10 +524,11 @@ export function importDramaMasterTable(input: unknown, previous?: DramaLibrary |
     return result
   })
   for (const old of prior) if (!byId.has(old.id)) merged.push({ ...old, archived: true })
+  const visualProfile = updateVisualAnalysis(previous?.visualProfile, importedVisualProfile(meta.visual_profile))
   return ensureCharacterBases(applyIdentityRules(restoreSceneSupplements({
     version: 1, title: optionalText(meta.title, 'meta.title') || previous?.title || '全剧资产',
-    cast: [...roles].map(([key, { name, type, intro, occupation }]) => ({ key, name, type,
-      ...(intro && { intro }), ...(occupation && { occupation }) })),
+    cast: [...roles].map(([key, { reference: _reference, ...role }]) => ({ key, ...role })),
+    ...(visualProfile && { visualProfile }),
     ...(characterRelations.length ? { characterRelations } : {}),
     assets: merged, scenes, todos: words(meta.todos ?? [], 'meta.todos'), identityRules: previous?.identityRules,
   }, previous?.supplements, data.dopi_asset_supplements)), previous, analysisOnly)

@@ -27,7 +27,7 @@ export const canvasIntentTool = {
     userQuote: { type: 'string', description: '支持这项操作的本轮用户原话节选。简短续接可引用本轮答复，结合上文理解。' },
     target: { type: 'string', description: '用作品中的名称说明实际对象及范围。' },
     effects: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'string', enum: [...effects] },
-      description: '仅列任务需要的动作。layout 排版分组，create 新建或复制，edit 修改或保存，connect 连线，delete 删除，generate 正式生成媒体，install 安装。仅切换分类、选中节点、调整视野时用 navigate，已核对的任务无需另加 navigate。' },
+      description: '仅列任务需要的动作。layout 排版分组，create 新建或复制，edit 修改或保存，connect 连线，delete 删除，generate 正式生成媒体，install 安装。剧本拆解 start、submit、publish 统一核对 edit；已按 create 确认新建拆解时直接 start 并沿用其 taskId 提交，不再询问。仅切换分类、选中节点、调整视野时用 navigate，已核对的任务无需另加 navigate。' },
     nodeIds: { type: 'array', items: { type: 'string' }, description: '仅操作指定已有节点时传已核实的全部节点 ID。整画布、子项目、资产卡或需要后续新建节点的任务可省略。' },
   }, required: ['userQuote', 'target', 'effects'] },
   build: ({ projectId, ...args }: Record<string, unknown>) => ({ projectId, ...intent.parse(args) }),
@@ -135,16 +135,15 @@ export function assertReviewedCanvasAction(plan: CanvasRequestIntent | undefined
   assertReviewedCanvasTargets(plan, existingCanvasTargets(method, params))
 }
 
-export function canvasIntentConflict(plan: CanvasRequestIntent | undefined, needed: CanvasEffect[]) {
+export function canvasIntentConflict(plan: CanvasRequestIntent, needed: CanvasEffect[]) {
   const proposed = needed.map(effect => effectLabels[effect]).join('、')
-  const target = plan?.target.slice(0, 90)
-  const original = plan?.effects.map(effect => effectLabels[effect]).join('、')
-  const differentAction = plan && needed.some(effect => !plan.effects.includes(effect))
+  const target = plan.target.slice(0, 90)
+  const original = plan.effects.map(effect => effectLabels[effect]).join('、')
+  const differentAction = needed.some(effect => !plan.effects.includes(effect))
   const prompt = differentAction ? `关于「${target}」，接下来是继续${original}，还是要另外${proposed}？`
-    : target ? `接下来仍只处理「${target}」，还是重新选择作用范围？` : `在${proposed}之前，你希望先看方案，还是先选作用范围？`
+    : `接下来仍只处理「${target}」，还是重新选择作用范围？`
   return { prompt, options: [
-    plan ? { id: 'original', label: `继续${original}`, value: `继续原任务：只对「${target}」${original}。` }
-      : { id: 'preview', label: '先看方案', value: `先在聊天列出${proposed}的具体方案，等我选择。` },
+    { id: 'original', label: `继续${original}`, value: `继续原任务：只对「${target}」${original}。` },
     differentAction ? { id: 'additional', label: `另外${proposed}`, value: `这次也需要对「${target}」${proposed}。` }
       : { id: 'targets', label: '重新选择作用范围', value: '请列出画布上实际可选的对象，让我指定这次的范围。' },
   ] }

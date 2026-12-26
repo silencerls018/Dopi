@@ -3,6 +3,7 @@ import type { DramaPromptLanguage } from '../../../electron/shared/drama/promptL
 import { characterLookDraft, isUnwrittenLook } from '../../../electron/shared/drama/characterLook'
 import { PromptLanguageButtons } from './AssetPromptLanguages'
 import { PromptText } from './DramaWritingPreview'
+import { PromptTextActions } from './PromptTextActions'
 import { imagePromptBody } from './imagePromptBody'
 import type { ImagePromptText } from './generationWriting'
 import type { DramaSubmissionPreview } from './generationPreviewSession'
@@ -43,18 +44,21 @@ export function SavedGenerationPrompts({ assets, doc, source, drafts, submission
 
   const fieldKey = savedGenerationPromptKey(asset.id, source)
   const automatic = submissions?.get(asset.id)?.writing
-  const language = reading[fieldKey] ?? (submissions ? doc.imagePromptLanguage ?? 'en' : 'zh')
-  const row = readSavedGenerationPrompt(doc, asset, source, language)
+  const requested = reading[fieldKey] ?? (submissions ? doc.imagePromptLanguage ?? 'en' : 'zh')
+  const initial = readSavedGenerationPrompt(doc, asset, source, requested)
   const record = doc.generation[asset.id]
   const locked = !!record?.runId && (record.status === 'running' || record.status === 'recoverable')
   const currentDrafts = locked ? {} : drafts
+  const explicit = activeSavedGenerationPromptLanguage(initial, currentDrafts)
+  const language = reading[fieldKey] ?? (submissions && explicit) ?? requested
+  const row = language === requested ? initial : readSavedGenerationPrompt(doc, asset, source, language)
   const text = savedGenerationPromptText(row, currentDrafts)
-  const explicit = activeSavedGenerationPromptLanguage(row, currentDrafts)
   const activeLanguage = explicit ?? (automatic ? doc.imagePromptLanguage ?? 'en' : undefined)
   // Preview the resolved submission in the same editor. A different language tab,
   // a hand-written draft and an explicit selection each keep their own text.
   const useAutomatic = automatic && !explicit && !text.modified && !usingDirection && activeLanguage === language
   const body = imagePromptBody(useAutomatic ? automatic : text)
+  const reference = source.kind === 'template' && asset.dependencies.length === 1 ? asset.dependencies[0].editPrompt : ''
   const edit = disabled || locked || usingDirection ? undefined : (change?: Partial<ImagePromptText>) =>
     onDraftsChange(previous => updateSavedGenerationPromptDraft(previous, row, change))
 
@@ -87,6 +91,12 @@ export function SavedGenerationPrompts({ assets, doc, source, drafts, submission
       </div>}
       <PromptText key={fieldKey + language} revisionKey={fieldKey + language} label="已保存的提示词" text={body} clearable
         onChange={edit && (prompt => edit({ prompt, negativePrompt: undefined }))} />
+      {reference && reference !== asset.sourcePrompt && reference !== body && <details className="studio-reference-instruction">
+        <summary>另存的参考图编辑词</summary>
+        <div className="drama-writing-field-heading"><small>与模板正文分开保存</small>
+          <PromptTextActions label="参考图编辑词" text={reference} /></div>
+        <p>{reference}</p>
+      </details>}
       {!usingDirection && text.modified && !text.prompt.trim() && <p role="alert">请填写提示词，或恢复原文后生成。</p>}
     </> : <p role="status">{locked ? '原任务沿用提交时的用词' : emptyPromptMessage(asset, source)}</p>}
   </section>

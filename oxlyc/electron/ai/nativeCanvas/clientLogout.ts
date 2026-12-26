@@ -39,7 +39,7 @@ function run(command: string, args: string[], env: NodeJS.ProcessEnv, verbatim =
 
 async function resolveCli(agent: Exclude<CanvasLogoutClient, 'codex' | 'workbuddy'>) {
   if (agent === 'qoder') {
-    const entry = (await import('../qoderAgent/service')).resolveConfiguredQoderEntry()
+    const entry = await (await import('../qoderAgent/service')).discoverConfiguredQoderEntry()
     if (!entry) return null
     const env = (await import('../qoderAgent/workerLaunch')).buildQoderAgentEnv(entry)
     return { ...entry, env }
@@ -58,7 +58,7 @@ type LogoutAction = 'missing' | 'unsupported' | (() => Promise<unknown>)
 async function resolveLogout(agent: CanvasLogoutClient): Promise<LogoutAction> {
   if (!isCanvasLogoutClient(agent)) return 'unsupported'
   if (agent === 'workbuddy') {
-    const entry = (await import('../workbuddyAgent/service')).resolveConfiguredWorkBuddyEntry()
+    const entry = await (await import('../workbuddyAgent/service')).discoverConfiguredWorkBuddyEntry()
     if (!entry) return 'missing'
     return async () => (await import('../workbuddyAgent/officialSdk')).logoutOfficialCodeBuddy(entry)
   }

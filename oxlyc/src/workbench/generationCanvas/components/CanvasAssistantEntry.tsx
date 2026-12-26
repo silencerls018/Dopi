@@ -34,7 +34,7 @@ type CanvasAssistantEntryProps = {
 
 function selectedRole(projectId: string, canvasId: string) {
   const { mode, agent } = readCanvasAssistantPreferences(projectId, canvasId)
-  return mode === 'native' ? canvasNativeAssistantRoleId(canvasId, agent) : CANVAS_ASSISTANT_ID
+  return mode === 'hermes' ? CANVAS_ASSISTANT_ID : canvasNativeAssistantRoleId(canvasId, mode === 'direct' ? 'dopi' : agent)
 }
 
 function CanvasAssistantLauncher({ onOpen }: { onOpen: (files?: File[]) => void }): JSX.Element {

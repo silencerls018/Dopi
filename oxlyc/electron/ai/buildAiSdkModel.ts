@@ -18,6 +18,7 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import type { LanguageModelV1 } from "ai";
 import { applyProfileToRequestBody, getModelProfile } from "./modelProfiles";
 import { modelProviderKind } from './astraPolicy';
+import type { ResponsesToolContext } from './responsesToolContext';
 // 单一真相源：provider-kind 联合定义在 catalog/types，这里只 re-export，避免并行定义漂移（规则 1）。
 import type { AiSdkProviderKind } from "../catalog/types";
 export type { AiSdkProviderKind };
@@ -33,6 +34,9 @@ export interface BuildAiSdkModelInput {
    * custom gateway token) without us hardcoding per-provider knowledge.
    */
   headers?: Record<string, string>;
+  /** Suppress upstream bodies, request dumps and URLs that can contain user data or credentials. */
+  redactDiagnostics?: boolean;
+  responsesToolContext?: ResponsesToolContext;
 }
 
 /**
@@ -41,9 +45,9 @@ export interface BuildAiSdkModelInput {
  *
  * Optional debug: set LAB_DEBUG_REQUESTS=1 to dump each request body to /tmp.
  */
-function buildProfiledFetch(modelId: string): typeof fetch {
+function buildProfiledFetch(modelId: string, redactDiagnostics = false, context?: ResponsesToolContext): typeof fetch {
   const profile = getModelProfile(modelId);
-  const debug = process.env.LAB_DEBUG_REQUESTS === "1";
+  const debug = !redactDiagnostics && process.env.LAB_DEBUG_REQUESTS === "1";
 
   return async (url, init) => {
     if (init?.body && typeof init.body === "string") {
@@ -51,6 +55,7 @@ function buildProfiledFetch(modelId: string): typeof fetch {
       try { body = JSON.parse(init.body) as Record<string, unknown>; } catch { /* non-JSON passthrough */ }
       if (body) {
         const adjusted = applyProfileToRequestBody(body, profile);
+        if (context && redactDiagnostics) return context.send(url, init, adjusted);
         if (debug) {
           const fs = await import("node:fs");
           fs.writeFileSync(
@@ -61,6 +66,7 @@ function buildProfiledFetch(modelId: string): typeof fetch {
         init = { ...init, body: JSON.stringify(adjusted) };
       }
     }
+    if (redactDiagnostics) return fetch(url, init);
     // 可观测：vendor HTTP **失败时**打实际 URL + 状态 + 上游返回体片段（诊断 502/超时/路由错的根因，别靠猜——
     // 见 docs/workflow/2026-06-06-real-generation-e2e-loop.md「主进程埋点」）。成功不打，避免噪音。
     const urlStr = typeof url === "string" ? url : ((url as { url?: string })?.url || String(url));
@@ -126,7 +132,7 @@ export function buildAiSdkModel(input: BuildAiSdkModelInput): LanguageModelV1 {
       apiKey,
       baseURL,
       ...(headers ? { headers } : {}),
-      fetch: buildProfiledFetch(modelId),
+      fetch: buildProfiledFetch(modelId, input.redactDiagnostics, input.responsesToolContext),
     });
     return provider.responses(modelId);
   }
@@ -139,7 +145,7 @@ export function buildAiSdkModel(input: BuildAiSdkModelInput): LanguageModelV1 {
     baseURL,
     apiKey,
     ...(headers ? { headers } : {}),
-    fetch: buildProfiledFetch(modelId),
+    fetch: buildProfiledFetch(modelId, input.redactDiagnostics),
   });
   return provider.chatModel(modelId);
 }

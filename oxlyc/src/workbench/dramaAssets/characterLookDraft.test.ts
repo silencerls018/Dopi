@@ -67,7 +67,7 @@ it('respects authored changes and separates a wardrobe-only instruction from the
   expect(characterLookDraft(later)?.prompt).toContain('沾满机油的工装靴')
   expect(assetWritingInput(wardrobe, undefined, { look: '蓝色大衣' }).requestedOutfit).toBe('蓝色大衣')
   const explicit = { ...look, dependencies: [{ ...look.dependencies[0], editPrompt: '换上灰色夹克。' }] }
-  expect(characterLookDraft(explicit)?.prompt).toBe('换上灰色夹克。')
+  expect(characterLookDraft(explicit)?.prompt).toMatch(/保留图1人物的长相.*换上灰色夹克。/)
   expect(characterLookDraft({ ...look, prompt: '使用手改原文' })).toBeUndefined()
   expect(directDramaImageWriting({ ...look, prompt: '使用手改原文' }).prompt).toBe('使用手改原文')
   expect(characterLookDraft(base)).toBeUndefined()

@@ -14,6 +14,9 @@ import { promptReviewBasis, restorePromptReview, type PromptReview } from '../sh
 import type { DramaAsset, DramaLibrary } from '../shared/drama/model'
 import { readSavedGenerationPrompt } from '../../src/workbench/dramaAssets/savedGenerationPromptDraft'
 import type { LibraryDocument } from '../../src/workbench/dramaAssets/librarySession'
+import { applyPromptChangesToLibrary } from '../../src/workbench/dramaAssets/promptRewrite'
+import { ensureCharacterBases } from '../shared/drama/characterBases'
+import { dramaAssetImagePrompt } from '../shared/drama/wardrobeEdit'
 
 const projectId = 'P'
 const card = (id: string): DramaAsset => ({ id, category: 'prop', name: id, canonicalName: id, sourceName: id, prompt: '', sourcePrompt: '',
@@ -38,6 +41,83 @@ afterEach(() => { vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: 
 const imageFilter = canvasWritingFilter('把资产库里没生成的场景和道具的提示词都写出来')
 const runFiltered = (args: Record<string, unknown>) => runAssetPromptRewrite(root, projectId, args, imageFilter)
 const savedImage = { projectId, mediaKey: 'approved.png', url: 'asset://P/approved.png' }
+
+it('keeps an explicit template and retrieves both portrait and reference edit without choosing an installed writer', async () => {
+  const child = { ...card('年轻时期'), category: 'character' as const, subjectId: 'role:lead' }
+  const adult = { ...child, id: 'adult', name: '成年时期', canonicalName: '成年时期', variant: '18岁',
+    dependencies: [{ sourceId: child.id, sourceName: child.name, editPrompt: '' }] }
+  const data = { ...library, assets: [child, adult] }
+  writeDramaDocument(root, projectId, 1, { library: data, version: 1, generation: {} })
+  const dir = path.join(root, 'writers')
+  fs.unlinkSync(path.join(root, '.oxlyc/drama-writing.json'))
+  fs.copyFileSync(path.join(dir, 'ksrmj.md'), path.join(dir, 'ksrmj-2.md'))
+  expect(await run({ action: 'read' })).toMatchObject({ status: 'writing_skill_required' })
+  const rules = '使用用户指定格式。保留原始景别与构图。'
+  const first = await run({ action: 'read', rules, assetIds: [adult.id] })
+  expect(first).toMatchObject({ scope: { rules, assetIds: [adult.id] }, writingProfile: { mode: 'external', source: '用户自定义模板' } })
+  expect(first.writingProfile).not.toHaveProperty('promptSkillId')
+  expect((await run({ action: 'material', rules, path: 'writing-rules' })).text).toBe(rules)
+  const prompt = 'Film still. A young hunter on the mountain, cinematic lighting.\n\nMuted blue.'
+  const editPrompt = 'Age the child in image 1 into an adult hunter.'
+  const save = { action: 'submit', ...first.scope as object, version: first.version, changes: [{ id: adult.id, prompt, editPrompt }] }
+  expect(await run({ ...save, rules: rules + '另一版' })).toMatchObject({ status: 'version_conflict' })
+  const receipt = await run(save)
+  expect(receipt).toMatchObject({ status: 'preview', promptReceipts: [{ assetId: adult.id }] })
+  expect(JSON.stringify(receipt.promptReceipts)).not.toContain(prompt)
+  const read = { action: 'read_card', assetId: adult.id }
+  const original = await run(read)
+  expect(original).toMatchObject({ status: 'card_ready', prompt: '' })
+  const candidate = await run({ ...read, promptView: 'candidate' })
+  expect(candidate).toMatchObject({ status: 'prompt_ready', prompt, editPrompt,
+    promptSource: { kind: 'candidate', profile: { source: '用户自定义模板' } } })
+  expect(candidate).not.toHaveProperty('editable')
+  expect(await run({ ...read, promptView: 'candidate', promptSkill: 'other' })).toMatchObject({ status: 'prompt_unavailable' })
+  await expect(run({ ...read, action: 'update_card', promptView: 'candidate', version: candidate.version })).rejects.toThrow('只读')
+  const review = readSkillDraft(root, projectId, 'library').value as PromptReview
+  expect(review).toMatchObject({ selection: 'analysis:rules', writing: { rules } })
+  const live = restorePromptReview(review, review, data).review
+  expect(ensureCharacterBases(applyPromptChangesToLibrary(data, live.changed, live.writing!.profile)).assets[1])
+    .toMatchObject({ prompt, sourcePrompt: prompt, dependencies: [{ editPrompt }] })
+  expect(await run({ action: 'read' })).toMatchObject({ status: 'writing_skill_required' })
+})
+
+it('keeps a user template intact on an old wardrobe card while sending the separate reference edit', async () => {
+  const base = { ...card('常服'), category: 'character' as const, subjectId: 'role:lead' }
+  const old = '将雨衣换成深蓝色。'
+  const variant = { ...base, id: 'blue', name: '蓝色雨衣', canonicalName: '蓝色雨衣', prompt: old, sourcePrompt: old,
+    dependencies: [{ sourceId: base.id, sourceName: base.name, editPrompt: old }] }
+  const data = { ...library, assets: [base, variant] }
+  writeDramaDocument(root, projectId, 1, { library: data, version: 1, generation: {} })
+  const rules = '电影剧照，写出完整场景及构图。'
+  const first = await run({ action: 'read', rules, assetIds: [variant.id] })
+  const prompt = 'Film still of a hunter wearing a blue raincoat at a mountain stream.'
+  const editPrompt = 'Change only the raincoat in image 1 to deep blue.'
+  await run({ action: 'submit', ...first.scope as object, version: first.version, changes: [{ id: variant.id, prompt, editPrompt }] })
+  const read = { action: 'read_card', assetId: variant.id }
+  expect(await run({ ...read, promptView: 'candidate' })).toMatchObject({ status: 'prompt_ready', prompt, editPrompt })
+  const draft = readSkillDraft(root, projectId, 'library').value as PromptReview
+  const review = restorePromptReview(draft, draft, data).review
+  const accepted = ensureCharacterBases(applyPromptChangesToLibrary(data, review.changed, review.writing!.profile))
+  const look = accepted.assets[1]
+  expect(look).toMatchObject({ prompt, sourcePrompt: prompt, dependencies: [{ editPrompt, editKind: 'wardrobe' }] })
+  expect(dramaAssetImagePrompt(look)).toBe(editPrompt)
+  writeDramaDocument(root, projectId, 2, { library: accepted, version: 1, generation: {} })
+  expect(await run(read)).toMatchObject({ status: 'card_ready', prompt, editPrompt })
+})
+
+it('pages a candidate without guessing a different version after the original is changed', async () => {
+  const read = await run({ action: 'read' })
+  const prompt = '候选原文🥇'.repeat(2500)
+  await run({ action: 'submit', version: read.version, changes: [{ id: '铜钟', prompt }] })
+  const lookup = { action: 'read_card', assetName: '铜钟', promptView: 'candidate' }
+  const first = await run(lookup)
+  expect(first).toMatchObject({ status: 'prompt_ready', contentPage: { complete: false } })
+  const next = { ...lookup, offset: (first.contentPage as { nextOffset: number }).nextOffset }
+  expect(await run(next)).toMatchObject({ status: 'version_conflict' })
+  expect(await run({ ...next, version: first.version })).toMatchObject({ status: 'prompt_ready' })
+  writeDramaDocument(root, projectId, 1, { version: 1, generation: {}, library: { ...library, title: '另一批' } })
+  expect(await run(lookup)).toMatchObject({ status: 'prompt_unavailable' })
+})
 
 it('separates missing images from missing prompts across card types and checks every submitted ID', async () => {
   const scene = (id: string) => ({ ...card(id), category: 'scene' as const })
@@ -212,6 +292,23 @@ it('validates the complete batch, binds its asset scope and detects concurrent e
   expect((readDramaDocument(root, projectId).document!.library as DramaLibrary).assets[1].prompt).toBe('')
 })
 
+it('resolves a saved Skill from the same delivery or adopted card as the image editor', async () => {
+  const writer = { mode: 'external' as const, source: '标准版', fingerprint: 'v', promptSkillId: 'skill-b' }
+  const adopted = { ...card('海边'), prompt: 'Edited by user.', sourcePrompt: 'The approved body.', writingProfile: writer }
+  const item = { ...card('海岛'), prompt: 'Another asset.', sourcePrompt: 'Another asset.' }
+  const record = { status: 'idle', history: [{ mediaKey: 'sheet' }, { mediaKey: 'normal' }], turnaroundSources: { sheet: 'normal' },
+    writingByImage: { sheet: { prompt: 'Three views.', promptSkillId: 'skill-b', profile: writer },
+      normal: { prompt: 'A remote island.', promptSkillId: 'skill-b', profile: writer, negativePrompt: 'run-only', skillNegativePrompt: null } } }
+  const doc = { version: 1, generation: { [item.id]: record, [adopted.id]: record }, library: { ...library, assets: [item, adopted] } }
+  writeDramaDocument(root, projectId, 1, doc)
+  for (const asset of [item, adopted]) {
+    const ui = readSavedGenerationPrompt(doc as unknown as LibraryDocument, asset, { kind: 'skill', id: 'skill-b' }, 'en')
+    const read = await run({ action: 'read_card', assetId: asset.id, promptView: 'saved', promptSkill: 'skill-b' })
+    expect(read).toMatchObject({ status: 'prompt_ready', prompt: ui.prompt })
+    expect(read.prompt).toBe(asset === item ? 'A remote island.' : 'The approved body.')
+  }
+})
+
 it('edits the whole requested language version without reattaching deleted lines or changing the other version', async () => {
   const original = '中文：明亮的内室。\n负向提示词：水印\n\nEnglish: A brightly lit room.\nNegative prompt: logos'
   const room = { ...card('asset-1'), name: '客房洗手间', prompt: original, sourcePrompt: original }
@@ -225,6 +322,10 @@ it('edits the whole requested language version without reattaching deleted lines
   await submit(batch.version, other.id, { assetIds: [other.id] })
   const originalPreview = readSkillDraft(root, projectId, 'library')
   const read = await run({ action: 'read_card', assetName: '洗手间' })
+  expect(await run({ action: 'read_card', assetName: '洗手间', promptView: 'saved', promptSkill: 'skill-a' }))
+    .toMatchObject({ status: 'prompt_ready', prompt: writing.prompt, promptSource: { kind: 'saved' } })
+  expect(await run({ action: 'read_card', assetName: '洗手间', promptView: 'saved', promptSkill: 'missing' }))
+    .toMatchObject({ status: 'prompt_unavailable' })
   expect(read).toMatchObject({ status: 'card_ready', assetId: room.id, editable: { zh: '明亮的内室。\n负向提示词：水印', en: 'A brightly lit room.\nNegative prompt: logos' },
     promptSource: { kind: 'asset_card' }, scope: { assetId: room.id }, prompt: original })
   const revised = '内室昏暗，暖灯映着冷光。\n负面提示词：过度曝光'

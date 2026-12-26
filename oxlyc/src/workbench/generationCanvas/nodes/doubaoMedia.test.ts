@@ -72,7 +72,7 @@ describe('Doubao desktop canvas generation', () => {
     expect(node.meta).toMatchObject({ native_aspect_ratio: 'auto', native_background: 'keep' })
     expect(controls.map(c => c.key)).toEqual(['native_aspect_ratio', 'native_background'])
     expect(controls[0].options.map(o => typeof o === 'string' ? o : o.value))
-      .toEqual(['auto', '9:21', '9:16', '2:3', '3:4', '1:1', '4:3', '3:2', '16:9', '21:9'])
+      .toEqual(['auto', '9:21', '9:16', '2:3', '3:4', '1:1', '4:3', '3:2', '16:9', '21:9', '1:2', '6:11'])
     const meta = { ...node.meta, ...generationControlPatch(controls[0], '9:21'), ...generationControlPatch(controls[1], 'transparent') }
     expect(inlineParameterPresentation({ ...node, meta })).toMatchObject({ parts: ['9:21', '透明背景'], advanced: false })
     const { vendor, request } = buildCatalogTaskRequest({ ...node, meta })
@@ -81,6 +81,21 @@ describe('Doubao desktop canvas generation', () => {
     expect(nativeParameterValues(model.parameters!.text_to_image!, taskTemplateParams(request)))
       .toEqual({ aspect_ratio: '9:21', background: 'transparent' })
     expect(isSlowLaneBackend(request.kind, vendor)).toBe(true)
+  })
+
+  it.each(['1:2', '6:11'])('sends native auto and only one prompt instruction for %s', ratio => {
+    const { model, node, controls } = setup('image')
+    const meta = { ...node.meta, ...generationControlPatch(controls[0], ratio) }
+    const saved = JSON.parse(JSON.stringify({ ...node, meta }))
+    for (let pass = 0; pass < 2; pass++) {
+      const { request } = buildCatalogTaskRequest(saved)
+      expect(request.prompt?.split(ratio)).toHaveLength(2)
+      expect(request.extras).not.toHaveProperty('imageRatioGuide')
+      expect(nativeParameterValues(model.parameters!.text_to_image!, taskTemplateParams(request)))
+        .toMatchObject({ aspect_ratio: 'auto' })
+      expect(saved.meta.native_aspect_ratio).toBe(ratio)
+      expect(saved.prompt).toBe(node.prompt)
+    }
   })
 
   it('enables Seedance without a frame, starts on automatic / 15s and passes numeric durations', () => {

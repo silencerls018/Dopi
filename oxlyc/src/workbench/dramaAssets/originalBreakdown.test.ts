@@ -219,6 +219,8 @@ describe('原技能分段拆解', () => {
     const requested = await runOriginalBreakdown({ draft: override, materials: bound, generatePrompt: generate, onCheckpoint: checkpoint() })
     expect(requested.raw?.meta).toMatchObject({ prompt_profile: { mode: 'external', source: '本次写词规则', fingerprint: expect.not.stringMatching(/^e+$/) } })
     expect(generate.mock.calls[2][0]).not.toContain(bound.packagePrompt)
+    expect(generate.mock.calls[2][0]).toContain('按用户模板保留完整成品正文，另在 edit_prompt')
+    expect(generate.mock.calls[2][0]).not.toContain('同一句换装指令')
   })
   it('extends the original synthetic 20-scene legacy work draft without duplicating a reused prop or losing prompts', async () => {
     const zip = unzipSync(readFileSync('resources/drama-master-table/drama-master-table.zip'))

@@ -21,7 +21,8 @@ afterEach(() => { vi.unstubAllEnvs(); for (const root of roots.splice(0)) fs.rmS
 const tools = [{ name: 'oxlyc_read_canvas', inputSchema: { type: 'object' } }, { name: 'oxlyc_edit_canvas', inputSchema: { type: 'object' } }];
 type Send = (frame: GeminiFrame) => void;
 function fixture(prompt: (frame: GeminiFrame, send: Send) => void, options: { rejectEffort?: boolean; rejectModel?: string; emptyConfig?: string; driftAfterMode?: boolean;
-  deferDiscovery?: boolean; systemAppend?: boolean; history?: Map<string, string>; reply?: (frame: GeminiFrame, send: Send) => void } = {}) {
+  deferDiscovery?: boolean; systemAppend?: boolean; history?: Map<string, string>; loadedSessionId?: string;
+  reply?: (frame: GeminiFrame, send: Send) => void } = {}) {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
     exitCode: null, signalCode: null, kill: vi.fn(() => { child.emit('close', 0); return true; }) }) as unknown as RpcChild;
   const requests: GeminiFrame[] = [], send: Send = frame => { child.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n'); };
@@ -51,7 +52,7 @@ function fixture(prompt: (frame: GeminiFrame, send: Send) => void, options: { re
             body: JSON.stringify({ jsonrpc: '2.0', id: 'discover', method: 'tools/list' }) });
           if (frame.method === 'session/load') send({ method: 'session/update', params: { sessionId: 'gemini:native', update: {
             sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'OLD HISTORY' } } } });
-          const sessionId = String(frame.params?.sessionId || (options.history ? 'probe-' + options.history.size : 'gemini:native'));
+          const sessionId = String(options.loadedSessionId || frame.params?.sessionId || (options.history ? 'probe-' + options.history.size : 'gemini:native'));
           if (options.history && frame.method === 'session/new') options.history.set(sessionId, String(frame.params?.cwd));
           send({ id: frame.id, result: { sessionId, configOptions: configs() } });
         } else if (frame.method === 'session/set_config_option') {
@@ -82,6 +83,14 @@ const deps = (fake: ReturnType<typeof fixture>, overrides = {}) => ({ resolveEnt
   timeoutMs: 2000, createMcpClient: () => ({ listTools: async () => tools, callTool: vi.fn(async () => ({ content: [{ type: 'text', text: 'actual receipt' }] })) }), ...overrides });
 
 describe('Gemini via official Antigravity ACP canvas', () => {
+  it('rejects a mismatched load before sending a prompt or replacing the original mapping', async () => {
+    const data = input(), store = nativeCanvasSessionStore(data);
+    store.write('gemini:native', 'before');
+    const original = store.read(), fake = fixture(done, { loadedSessionId: 'foreign' });
+    await expect(runGeminiCanvasTurn(data, deps(fake))).rejects.toThrow('不同会话');
+    expect(fake.requests.some(frame => frame.method === 'session/new' || frame.method === 'session/prompt')).toBe(false);
+    expect(store.read()).toEqual(original);
+  });
   it.each([['drama-draft-aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa', 'AB'], ['breakdown', 'AB'], ['chat', '读取规则。AB']])(
     'selects the appropriate ACP assistant message (%s)', async (threadId, expected) => {
       const data = { ...input(), threadId };

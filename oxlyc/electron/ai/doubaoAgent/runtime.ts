@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app } from 'electron';
-import { supportsDoubaoDesktop } from '../../shared/canvasClientSetup';
+import { findDoubaoLocation } from './discovery';
+export { validateDoubaoExecutable } from './discovery';
 import type { DoubaoMediaInput, DoubaoMediaReceipt, DoubaoResumeOptions } from './media';
 import type { DoubaoMediaTurn } from './projectChat';
 import type { DoubaoMediaOptions } from '../nativeMedia/doubaoModels';
@@ -27,11 +28,8 @@ type Bridge = {
 };
 let loaded: Promise<Bridge> | undefined;
 const nativeImport = new Function('url', 'return import(url)') as (url: string) => Promise<Bridge>;
-export function resolveDoubaoLocation(): DoubaoLocation | null {
-  if (!supportsDoubaoDesktop(process.platform) || !process.env.LOCALAPPDATA) return null;
-  const root = path.join(process.env.LOCALAPPDATA, 'Doubao');
-  const executablePath = path.join(root, 'Application', 'app', 'Doubao.exe');
-  return fs.existsSync(executablePath) ? { executablePath, dataDir: path.join(root, 'User Data') } : null;
+export async function discoverDoubaoLocation(force = false): Promise<DoubaoLocation | null> {
+  return findDoubaoLocation(force);
 }
 function bridge(): Promise<Bridge> {
   if (!loaded) {
@@ -53,17 +51,17 @@ export async function probeDoubaoMedia(location: DoubaoLocation) {
   return (await bridge()).probeMedia(location);
 }
 export async function submitDoubaoMedia({ signal, onSubmitted, ...input }: DoubaoMediaInput) {
-  const location = resolveDoubaoLocation();
+  const location = await discoverDoubaoLocation();
   if (!location) throw new Error('请先安装豆包桌面客户端');
   return (await bridge()).runMedia({ ...location, ...input }, signal, onSubmitted);
 }
 export async function reviewDoubaoMedia(receipt: DoubaoMediaReceipt, signal: AbortSignal) {
-  const location = resolveDoubaoLocation();
+  const location = await discoverDoubaoLocation();
   if (!location) throw new Error('请先安装豆包桌面客户端。');
   return (await bridge()).reviewMedia({ ...location, ...receipt }, signal);
 }
 export async function resumeDoubaoMedia(input: ResumeInput, signal: AbortSignal) {
-  const location = resolveDoubaoLocation();
+  const location = await discoverDoubaoLocation();
   if (!location) throw Object.assign(new Error('请先安装豆包桌面客户端，再重新拉取原任务。'), { code: 'DOUBAO_MEDIA_PENDING' });
   return (await bridge()).resumeMedia({ ...location, ...input }, signal);
 }

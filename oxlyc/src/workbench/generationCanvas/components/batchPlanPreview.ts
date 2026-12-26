@@ -9,6 +9,8 @@ import { chargeableBatchIds } from '../runner/pendingShotBatch'
 import { captureGenerationOrigin, isOriginActive, originDocument, type GenerationOrigin } from '../runner/generationOwner'
 import { useGenerationQueueStore } from '../runner/generationQueueStore'
 import { verifyShotsAndReport } from '../agent/shotVerifyStore'
+import { creditRefundNotice } from '../../observability/creditRefundNotice'
+import { confirmRefundRetry } from './confirmRefundRetry'
 import i18n from '../../../i18n'
 
 export const BATCH_RUN_TOAST_ID = 'canvas-batch-run'
@@ -185,7 +187,8 @@ export async function runPlanWithToasts(
         type: okCount === 0 ? 'error' : 'warning',
         ttl: 12_000,
         actionLabel: i18n.t('generationCommon.batchPlan.retryFailed', { count: failCount }),
-        onAction: () => {
+        onAction: async () => {
+          if (result.failures.some(({ error }) => creditRefundNotice(error.message)) && !(await confirmRefundRetry())) return
           const doc = originDocument(origin)
           if (!doc) return
           const retryIds = failureIds.filter(id => doc.nodes.some(node => node.id === id &&

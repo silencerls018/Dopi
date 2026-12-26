@@ -67,6 +67,7 @@ export async function verifyAssetGallery(page, temp) {
   const search = gallery.getByRole('searchbox')
   const record = () => page.evaluate(async ({ id, assetId }) =>
     (await window.oxlycDesktop.dramaAssets.read(id)).document.generation[assetId], { id: projectId, assetId: asset.id })
+  await library.getByRole('button', { name: '资产列表', exact: true }).click()
   await inspect.click()
   await add.click()
   await tiles.first().waitFor()
@@ -120,6 +121,7 @@ export async function verifyAssetGallery(page, temp) {
   await add.click()
   await search.fill('场地参考-14')
   await tiles.first().click()
+  await gallery.getByRole('button', { name: '添加 1 张候选图', exact: true }).click()
   await gallery.waitFor({ state: 'hidden' })
   assert.equal((await record()).history.length, 1)
   const versions = library.locator('.inspector-history')

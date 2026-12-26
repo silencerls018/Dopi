@@ -4,7 +4,7 @@ import { query, type ModelInfo, type Options, type Query, type SDKUserMessage } 
 import { beginCanvasAssistantTurn } from '../../capabilityCore/canvasAssistantScope';
 import type { NativeCanvasResult } from '../../shared/nativeCanvas';
 import { buildQoderSdkOptions, parseQoderMessage, type QoderQueryFactory } from '../qoderAgent/workerLaunch';
-import { resolveConfiguredQoderEntry } from '../qoderAgent/service';
+import { discoverConfiguredQoderEntry, type resolveConfiguredQoderEntry } from '../qoderAgent/service';
 import { replyWaitNotice } from './replyWaitNotice';
 import { createCanvasMcpClient } from './mcpClient';
 import { createWorkBuddyMcpRelay } from './workbuddyMcpRelay';
@@ -51,7 +51,8 @@ async function waitForShutdown(operations: Promise<unknown>[]): Promise<void> {
 export async function runQoderCanvasTurn(input: NativeCanvasTurnInput, deps: Dependencies = {}): Promise<NativeCanvasResult> {
   input.signal.throwIfAborted();
   if (!input.message.trim()) throw new Error('请输入消息');
-  const entry = (deps.resolveEntry || resolveConfiguredQoderEntry)();
+  const entry = deps.resolveEntry ? deps.resolveEntry() : await discoverConfiguredQoderEntry();
+  input.signal.throwIfAborted();
   if (!entry) throw new Error('未找到本机 Qoder，请先安装并登录');
   const controller = new AbortController();
   const releaseLease = input.execution?.beginTurn() || (deps.beginTurn || beginCanvasAssistantTurn)(input,
@@ -90,11 +91,14 @@ export async function runQoderCanvasTurn(input: NativeCanvasTurnInput, deps: Dep
     status(saved ? '正在恢复 Qoder 对话' : '正在连接本机 Qoder');
     const hostTools = providerCanvasTools(input, () => (deps.createMcpClient || createCanvasMcpClient)(input, controller.signal));
     const mcp = hostTools.client;
-    const tools = await abortable(mcp.listTools(), controller.signal);
-    const toolsHash = nativeCanvasToolsHash(tools);
+    // The persisted fingerprint describes the session's stable directory. Plain writing
+    // can omit its relay for one turn without invalidating the next canvas request.
+    const catalog = await abortable(mcp.listTools(), controller.signal);
+    const toolsHash = nativeCanvasToolsHash(catalog);
     if (saved && saved.toolsHash !== toolsHash && !await abortable(hostTools.acceptsLegacyHash(saved.toolsHash, 'canonical'), controller.signal))
       throw new Error('画布工具已更新，请新建 Qoder 对话；原记录已保留');
-    relay = await createWorkBuddyMcpRelay(mcp, tools, controller.signal, (name, running) => {
+    const tools = hostTools.plainChat ? [] : catalog;
+    if (!hostTools.plainChat) relay = await createWorkBuddyMcpRelay(mcp, tools, controller.signal, (name, running) => {
       wait(running); if (running) status(`Qoder 正在使用画布工具：${name}`);
     });
     controller.signal.throwIfAborted();
@@ -119,10 +123,10 @@ export async function runQoderCanvasTurn(input: NativeCanvasTurnInput, deps: Dep
       tools: builtins, skills: [], plugins: [], settingSources: [], memory: {}, evolution: {},
       settings: { mcp: { lazyLoad: false }, disableAllHooks: true, enabledPlugins: {},
         permissions: { ...(restricted ? {} : { ask: ['Bash', 'Write', 'Edit'] }), defaultMode: 'default' } },
-      strictMcpConfig: true, allowedMcpServerNames: ['oxlyc_canvas'], allowedTools: allowed,
-      mcpServers: { oxlyc_canvas: { type: 'http', url: relay.server.url,
+      strictMcpConfig: true, allowedMcpServerNames: relay ? ['oxlyc_canvas'] : [], allowedTools: allowed,
+      mcpServers: relay ? { oxlyc_canvas: { type: 'http', url: relay.server.url,
         headers: Object.fromEntries(relay.server.headers.map(header => [header.name, header.value])),
-        tools: tools.map(tool => ({ name: tool.name, alwaysLoad: true, permission_policy: 'always_allow' })) } },
+        tools: tools.map(tool => ({ name: tool.name, alwaysLoad: true, permission_policy: 'always_allow' })) } } : {},
       systemPrompt: [input.execution?.instructions ?? hostTools.previewInstructions ?? (restricted ? hostTools.instructions : [
         'You are the native Qoder agent working in the current Dopi project.', hostTools.instructions,
         'Use canvas tools for canvas changes and media generation. The canvas host applies the current task authorization and cost notices; never bypass its tools with commands or external services.',
@@ -151,6 +155,9 @@ export async function runQoderCanvasTurn(input: NativeCanvasTurnInput, deps: Dep
       },
       resolveModel: context => {
         controller.signal.throwIfAborted();
+        if (context.purpose === 'main' && context.sessionId !== nativeId) {
+          throw new Error('Qoder 请求了不同会话的模型，已停止以保护聊天归属。');
+        }
         const model = selectedModel(context.availableModels, input.model);
         if (input.reasoningEffort) assertNativeReasoning(qoderCanvasModel(model), input.reasoningEffort);
         const metadata = qoderCanvasModel(model);
@@ -174,7 +181,7 @@ export async function runQoderCanvasTurn(input: NativeCanvasTurnInput, deps: Dep
     const initialized = await abortable(session.initializationResult(), controller.signal);
     if (input.reasoningEffort) assertNativeReasoning(qoderCanvasModel(selectedModel(initialized.models, input.model)), input.reasoningEffort);
     assertCanvasContextWindow(qoderCanvasModel(selectedModel(initialized.models, input.model)), input.contextWindow);
-    if (tools.length) await abortable(relay.listed, controller.signal);
+    if (relay && tools.length) await abortable(relay.listed, controller.signal);
     controller.signal.throwIfAborted();
     active = true; clearTimeout(setupTimer); restartDeadline(); status('Qoder 正在准备回复'); submit();
     let completed = false, usage: NativeCanvasResult['usage'];
@@ -195,16 +202,25 @@ export async function runQoderCanvasTurn(input: NativeCanvasTurnInput, deps: Dep
         if (input.onSteerReady && (frame.capabilities ?? initialized.capabilities)?.includes('msg_lifecycle_v1')) {
           input.onSteerReady(async (messageId, text) => {
             if (!active || controller.signal.aborted) throw new Error('Qoder 本轮已结束');
-            const delivered = new Promise<boolean>(resolve => steerReceipts.set(messageId, resolve));
             try {
-              await running.streamInput((async function* (): AsyncGenerator<SDKUserMessage> {
-                yield { type: 'user', session_id: nativeId, uuid: messageId, parent_tool_use_id: null,
-                  priority: 'next', shouldQuery: false, client_composed: true, message: { role: 'user', content: text } };
-              })());
-              if (!await delivered) throw new Error('Qoder 未在本轮接收这条补充');
+              const delivered = await new Promise<boolean>((resolve, reject) => {
+                steerReceipts.set(messageId, resolve);
+                // A matching lifecycle receipt, write failure or turn teardown settles the
+                // queue item. The SDK's write promise can still be pending after shutdown.
+                void running.streamInput((async function* (): AsyncGenerator<SDKUserMessage> {
+                  yield { type: 'user', session_id: nativeId, uuid: messageId, parent_tool_use_id: null,
+                    priority: 'next', shouldQuery: false, client_composed: true, message: { role: 'user', content: text } };
+                })()).catch(reject);
+              });
+              if (!delivered) throw new Error('Qoder 未在本轮接收这条补充');
             } finally { steerReceipts.delete(messageId); }
           });
         }
+      } else if (frame.type === 'result' && frame.session_id !== nativeId) {
+        throw new Error('Qoder 返回了不匹配的会话结果');
+      } else if ('session_id' in frame && frame.session_id !== undefined && frame.session_id !== nativeId) {
+        // Discard unrelated updates before parsing their text or accepting a queued message.
+        continue;
       } else if (frame.type === 'command_lifecycle' && frame.session_id === nativeId && frame.state !== 'queued') {
         const consumed = frame.state === 'started' || frame.state === 'completed';
         if (consumed && frame.command_uuid === initialMessageId) markPromptAccepted();
@@ -230,7 +246,6 @@ export async function runQoderCanvasTurn(input: NativeCanvasTurnInput, deps: Dep
       if (text.length > 8 * 1024 * 1024) throw new Error('Qoder 回复过大');
       if (frame.type === 'result') {
         if (frame.subtype !== 'success' || frame.is_error) throw new Error('Qoder 未完成本轮，请检查连接后重试');
-        if (frame.session_id !== nativeId) throw new Error('Qoder 返回了不匹配的会话结果');
         // The verified success frame carries the final answer. Earlier messages can announce a Skill read.
         const finalText = frame.result || '';
         if (finalText.length > 8 * 1024 * 1024) throw new Error('Qoder 回复过大');

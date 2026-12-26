@@ -1,12 +1,13 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
-import type { NativeCanvasAgent } from '../../../electron/shared/nativeCanvas'
+import type { ClientPathStatus, NativeCanvasAgent } from '../../../electron/shared/nativeCanvas'
+import { onCanvasClientPath } from './canvasClientPathEvents'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { CANVAS_SETUP_CLIENTS, type CanvasSetupClient, type CanvasSetupSnapshot } from '../../../electron/shared/canvasClientSetup'
 
 const empty: CanvasSetupSnapshot = { revision: -1, clients: {} }
 type ActionError = { action: 'setup' | 'login'; message: string }
-export function useCanvasClientSetup(active: boolean, onChange: (client: NativeCanvasAgent, verify: boolean, accountChanged?: boolean) => void) {
+export function useCanvasClientSetup(active: boolean, onChange: (client: NativeCanvasAgent, verify: boolean, accountChanged?: boolean, path?: ClientPathStatus) => void) {
   const { t } = useTranslation()
   const api = getDesktopBridge()?.nativeCanvas
   const [snapshot, setSnapshot] = React.useState(empty)
@@ -16,6 +17,10 @@ export function useCanvasClientSetup(active: boolean, onChange: (client: NativeC
   const last = React.useRef(empty)
   const changed = React.useRef(onChange)
   changed.current = onChange
+  React.useEffect(() => onCanvasClientPath((client, path, reset) => {
+    setErrors(previous => previous[client] ? { ...previous, [client]: undefined } : previous)
+    changed.current(client, false, reset, path)
+  }), [])
   React.useEffect(() => {
     if (!active || !api?.onClientSetupChanged) return
     let alive = true

@@ -1,7 +1,10 @@
 /** Persisted display records from actual canvas tool receipts. No raw transcripts, paths or credentials. */
 import { DRAMA_ANALYSIS_TOOL, isDramaTaskId } from './dramaAnalysisTool'
 import { ASSET_PROMPT_REWRITE_TOOL } from './assetPromptRewriteTool'
-import { CANVAS_DELIVER_FILE_TOOL, isCanvasDeliveryFileName } from './assistantFiles'
+import { readPromptReceipts, type PromptReceipt } from './drama/promptReceipt'
+import { WORKSPACE_TOOL } from './canvasWorkspace'
+import type { PendingAssistantFile } from './assistantFiles'
+import { isCanvasArchiveName, CANVAS_PROCESS_VIDEO_TOOL, isCanvasVideoFileName, CANVAS_DELIVER_FILE_TOOL, isCanvasDeliveryFileName } from './assistantFiles'
 import { sanitizeShotBlockingChatPlan, type ShotBlockingChatPlan } from './shotBlockingChatPlan'
 import { matchesShotModelVendor, readShotModelPicker, shotModelSnapshotChars, shotModelSnapshotLimit, type ShotModelPickerSpec } from './shotModelPicker'
 import { parseShotBlockingModelChoice } from './shotBlockingModelChoice'
@@ -17,6 +20,12 @@ export type CanvasChatReference = {
   delivery?: { type: 'image' | 'other'; resultId: string; cardId?: string } | { type: 'unavailable' }
 }
 
+/** Write evidence is separate from the tool's completion state. Deleted nodes
+ * are never made into clickable references or used as future write targets. */
+export type CanvasChatMutation =
+  | { state: 'preview' | 'unchanged' }
+  | { state: 'applied'; canvasId: string; deleted?: string[]; edited?: string[]; created?: string[]; layout?: true; disconnected?: true }
+
 export type CanvasChatActivity = {
   id: string
   /** Host-authored notice shown directly in chat, rather than inside collapsed operation details. */
@@ -27,8 +36,10 @@ export type CanvasChatActivity = {
   dramaTaskId?: string
   dramaPublished?: true
   promptPreview?: true
+  promptReceipts?: PromptReceipt[]
   cardPromptSaved?: true
   deliveredFile?: { projectId: string; fileName: string; bytes: number }
+  pendingFile?: PendingAssistantFile
   /** Canvas on which the host located a formal asset card or asked for its name. */
   feedbackCanvasId?: string
   cardNameRequested?: true
@@ -41,6 +52,7 @@ export type CanvasChatActivity = {
   toolName: string
   label: string
   status: 'running' | 'done' | 'error' | 'cancelled'
+  mutation?: CanvasChatMutation
   /** The host rejected this operation before execution. Never inferred from provider prose. */
   blockedByDopi?: true
   startedAt?: number
@@ -65,6 +77,8 @@ export type CanvasChatQuestion = {
   shotModelCanvasId?: string
   directionCanvasId?: string
   directionNodeId?: string
+  /** Context for an ordinary clarification, never a write destination. */
+  referenceNodeId?: string
   promptTarget?: true
 }
 
@@ -145,6 +159,8 @@ export function sanitizeCanvasChatQuestion(value: unknown): CanvasChatQuestion |
   if (picker && (options.at(-1)?.id !== 'later' || options.slice(0, -1).reduce((n, o) => n + o.label.length + o.value.length, 0) > shotModelSnapshotChars)) return undefined
   return { id: value.id, prompt, options, ...(identity(value.directionCanvasId) && { directionCanvasId: value.directionCanvasId }),
     ...(identity(value.originCanvasId) && { originCanvasId: value.originCanvasId }),
+    ...(identity(value.originCanvasId) && !value.directionCanvasId && !writers && !picker &&
+      identity(value.referenceNodeId) && { referenceNodeId: value.referenceNodeId }),
     ...(writers && { writingSkillPicker: true as const }),
     ...(sourceTitle && { sourceTitle }),
     ...(promptTarget && { promptTarget: true as const }),
@@ -178,12 +194,47 @@ export function sanitizeCanvasChatReferences(value: unknown): CanvasChatReferenc
 
 /** Rebuild file actions only from a completed export, never from the model's prose or a saved path. */
 export function deliveredCanvasFile(activity: unknown): CanvasChatActivity['deliveredFile'] {
-  if (!record(activity) || activity.toolName !== CANVAS_DELIVER_FILE_TOOL || activity.kind || activity.status !== 'done') return
+  if (!record(activity) || activity.kind || activity.status !== 'done') return
   const file = activity.deliveredFile
-  if (record(file) && identity(file.projectId) && isCanvasDeliveryFileName(file.fileName, true) &&
+  if (record(file) && identity(file.projectId) && typeof file.fileName === 'string' &&
+      (activity.toolName === CANVAS_PROCESS_VIDEO_TOOL ? isCanvasVideoFileName(file.fileName)
+        : activity.toolName === WORKSPACE_TOOL ? isCanvasArchiveName(file.fileName, true) || isCanvasDeliveryFileName(file.fileName, true)
+        : activity.toolName === CANVAS_DELIVER_FILE_TOOL && isCanvasDeliveryFileName(file.fileName, true)) &&
       typeof file.bytes === 'number' && Number.isSafeInteger(file.bytes) && file.bytes > 0) {
     return { projectId: file.projectId, fileName: file.fileName, bytes: file.bytes }
   }
+}
+
+export function pendingCanvasFile(activity: unknown): PendingAssistantFile | undefined {
+  if (!record(activity) || activity.kind || activity.status !== 'error' ||
+      (activity.toolName !== WORKSPACE_TOOL && activity.toolName !== CANVAS_DELIVER_FILE_TOOL)) return
+  const file = activity.pendingFile
+  if (!record(file) || !identity(file.projectId) || !identity(file.canvasId) ||
+      !identity(file.id) || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(file.id) ||
+      !(isCanvasDeliveryFileName(file.fileName) || activity.toolName === WORKSPACE_TOOL && isCanvasArchiveName(file.fileName)) ||
+      !timestamp(file.expiresAt) || !timestamp(file.bytes) || !file.bytes || file.bytes > 32 * 1024 * 1024) return
+  return { id: file.id, projectId: file.projectId, canvasId: file.canvasId,
+    fileName: file.fileName, bytes: file.bytes, expiresAt: file.expiresAt }
+}
+
+export function sanitizeCanvasChatMutation(toolName: string, value: unknown): CanvasChatMutation | undefined {
+  if (!record(value)) return
+  const deletion = toolName === 'oxlyc_delete_nodes'
+  if (toolName === 'oxlyc_organize_canvas' && value.state === 'unchanged') return { state: 'unchanged' }
+  if (!deletion && toolName !== 'oxlyc_edit_canvas') return
+  if (value.state === 'preview' || value.state === 'unchanged') return { state: value.state }
+  if (value.state !== 'applied' || !identity(value.canvasId)) return
+  const ids = (input: unknown) => Array.isArray(input) ? [...new Set(input.slice(0, 500).filter(identity))] : []
+  if (deletion) {
+    const deleted = ids(value.deleted)
+    if (deleted.length) return { state: 'applied', canvasId: value.canvasId, deleted }
+    return
+  }
+  const edited = ids(value.edited), created = ids(value.created)
+  if (!edited.length && !created.length && value.layout !== true && value.disconnected !== true) return
+  return { state: 'applied', canvasId: value.canvasId,
+    ...(edited.length && { edited }), ...(created.length && { created }),
+    ...(value.layout === true && { layout: true }), ...(value.disconnected === true && { disconnected: true }) }
 }
 
 export function sanitizeCanvasChatActivities(value: unknown): CanvasChatActivity[] {
@@ -191,9 +242,12 @@ export function sanitizeCanvasChatActivities(value: unknown): CanvasChatActivity
   const output = new Map<string, CanvasChatActivity>()
   for (const row of value.slice(-500)) {
     if (!record(row) || !identity(row.id) || !identity(row.toolName) || !['running', 'done', 'error', 'cancelled'].includes(String(row.status))) continue
+    const prior = output.get(row.id)
+    if (row.status === 'running' && prior && prior.status !== 'running') continue
     const label = display(row.label, 160)
     if (!label) continue
     const message = display(row.message, 500), references = sanitizeCanvasChatReferences(row.references)
+    const mutation = row.status === 'done' && !row.kind && sanitizeCanvasChatMutation(row.toolName, row.mutation)
     const pendingGeneration = (row.toolName === 'oxlyc_generate' || row.toolName === 'oxlyc_generation_task') &&
       !row.kind && !references.length && (row.status === 'done' || row.status === 'error') && generationPointer(row.pendingGeneration)
     const writingCard = record(row.question) && row.question.writingSkillPicker === true
@@ -203,18 +257,23 @@ export function sanitizeCanvasChatActivities(value: unknown): CanvasChatActivity
     const shotBlockingPlan = row.kind === 'notice' && row.toolName === 'oxlyc_generate' && row.status === 'done'
       ? sanitizeShotBlockingChatPlan(row.shotBlockingPlan) : undefined
     const receipt = row.scriptReceipt
+    const promptReceipts = row.toolName === ASSET_PROMPT_REWRITE_TOOL && row.status === 'done' && !row.kind &&
+      (row.promptPreview === true || row.cardPromptSaved === true) && readPromptReceipts(row.promptReceipts)
     const deliveredFile = deliveredCanvasFile(row)
+    const pendingFile = pendingCanvasFile(row)
     const scriptReceipt = row.kind === 'notice' && row.toolName === scriptReadNotice && row.status === 'done' &&
       record(receipt) && identity(receipt.projectId) && identity(receipt.code) && identity(receipt.version)
       ? { projectId: receipt.projectId, code: receipt.code, version: receipt.version } : undefined
     output.set(row.id, {
       id: row.id, toolName: row.toolName, label, status: row.status as CanvasChatActivity['status'],
+      ...(mutation && { mutation }),
       ...(row.status === 'error' && row.blockedByDopi === true && message && !row.kind && { blockedByDopi: true as const }),
       ...(row.toolName === DRAMA_ANALYSIS_TOOL && isDramaTaskId(row.dramaTaskId) && { dramaTaskId: row.dramaTaskId }),
       ...(pendingGeneration && { pendingGeneration }),
       ...(row.toolName === DRAMA_ANALYSIS_TOOL && row.status === 'done' && isDramaTaskId(row.dramaTaskId)
         && row.dramaPublished === true && { dramaPublished: true }),
       ...(row.toolName === ASSET_PROMPT_REWRITE_TOOL && row.status === 'done' && row.promptPreview === true && { promptPreview: true }),
+      ...(promptReceipts && { promptReceipts }),
       ...(row.toolName === ASSET_PROMPT_REWRITE_TOOL && row.status === 'done' && row.cardPromptSaved === true && { cardPromptSaved: true }),
       ...(row.toolName === 'canvas.feedbackCard' && identity(row.feedbackCanvasId) && { feedbackCanvasId: row.feedbackCanvasId }),
       ...(row.toolName === 'canvas.feedbackCard' && identity(row.feedbackCanvasId) && row.cardNameRequested === true && {cardNameRequested:true}),
@@ -230,6 +289,7 @@ export function sanitizeCanvasChatActivities(value: unknown): CanvasChatActivity
       ...(shotBlockingPlan && { shotBlockingPlan }),
       ...(scriptReceipt && { scriptReceipt }),
       ...(deliveredFile && { deliveredFile }),
+      ...(pendingFile && { pendingFile }),
       ...(question ? { kind: 'question' as const, question } : {}),
       ...(timestamp(row.startedAt) ? { startedAt: row.startedAt } : {}),
       ...(timestamp(row.finishedAt) ? { finishedAt: row.finishedAt } : {}),

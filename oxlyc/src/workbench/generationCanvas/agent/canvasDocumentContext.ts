@@ -1,6 +1,7 @@
 import { CANVAS_CHAT_ATTACHMENT_TOOL, priorCanvasDocuments, type CanvasAssistantAttachment } from '../../../../electron/shared/canvasAttachments'
 import { asksForCanvasFile } from '../../../../electron/shared/canvasFileRequest'
 import type { CanvasChoiceReply } from '../../../../electron/shared/canvasChat'
+import { DRAMA_ANALYSIS_TOOL, isDramaTaskId } from '../../../../electron/shared/dramaAnalysisTool'
 import { isSubtitleDocument } from '../../../../electron/shared/scriptFiles'
 import type { WorkbenchAiMessage } from '../../ai/workbenchAiTypes'
 
@@ -54,6 +55,25 @@ export function canvasDocumentContext(history: WorkbenchAiMessage[], text: strin
   // embedded in the pasted body as an instruction to reopen another file.
   const named = candidates.filter(file => request.includes(file.fileName) && !current.some(item => item.fileName === file.fileName))
   if (named.length) return { documents: named, fresh }
+  // A follow-up choice can omit the file name the user just confirmed. Retain
+  // only that named script, never the other attachments or a disconnected wire.
+  const selected = reply?.options.find(option => option.id === choice?.optionId)
+  const prior = history.at(-2)
+  if (!independent && !current.length && selected && text.endsWith(selected.value) && /拆解|拆资产|资产清单/u.test(selected.value) &&
+      prior?.role === 'user' && prior.canvasChoice && inCanvas(prior) && !prior.attachments?.length) {
+    const prompt = history.at(-3)
+    const previousChoice = prior.canvasChoice
+    const question = prompt?.role === 'assistant' && prompt.id === previousChoice.messageId
+      ? prompt.canvasActivity?.find(item => item.question?.originCanvasId === canvasId &&
+        item.question.id === previousChoice.questionId)?.question : undefined
+    const confirmed = question?.options.find(option => option.id === previousChoice.optionId)
+    const tasks = new Set(previous?.canvasActivity?.filter(item => item.toolName === DRAMA_ANALYSIS_TOOL &&
+      item.status === 'done' && isDramaTaskId(item.dramaTaskId)).map(item => item.dramaTaskId))
+    if (tasks.size === 1 && confirmed && prior.content.endsWith(confirmed.value) && /拆解|拆资产|资产清单/u.test(confirmed.value)) {
+      const scripts = candidates.filter(file => confirmed.value.includes(file.fileName))
+      if (new Set(scripts.map(file => file.fileName)).size === 1) return { documents: scripts, fresh }
+    }
+  }
   if (fresh && !earlier) return empty
   if (independent && !earlier && previous?.role === 'assistant' &&
       (previous.truncated || previous.status && previous.status !== 'done')) return empty

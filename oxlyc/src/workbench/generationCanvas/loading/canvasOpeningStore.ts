@@ -16,11 +16,13 @@ export function nextCanvasLoadingStyle(): number {
 }
 
 // Ephemeral UI state: never persisted into a project or its undo history.
-export const useCanvasOpeningStore = create(() => ({ reading: false, request: 0, style: 0, projectId: '' }))
+export const useCanvasOpeningStore = create(() => ({ reading: false, request: 0, style: 0, projectId: '', deferProgress: false }))
 
-export function beginCanvasProjectOpening(projectId: string): () => void {
+export function beginCanvasProjectOpening(projectId: string, currentProjectId?: string | null): () => void {
   const request = useCanvasOpeningStore.getState().request + 1
-  useCanvasOpeningStore.setState({ reading: true, request, projectId, style: nextCanvasLoadingStyle() })
+  // Capture this before hydration replaces the live project id. Only the visual is deferred.
+  const deferProgress = Boolean(currentProjectId && currentProjectId !== projectId)
+  useCanvasOpeningStore.setState({ reading: true, request, projectId, style: nextCanvasLoadingStyle(), deferProgress })
   return () => {
     if (useCanvasOpeningStore.getState().request === request) useCanvasOpeningStore.setState({ reading: false })
   }

@@ -11,6 +11,7 @@
 // 不变量（paramConsistency.test.ts）靠 consumedCanonicalKeys + bodyReferencedParamKeys 机器校验
 // 「档案每个 canonical 参数都被 codec 覆盖或显式 drop」，把从前全人肉的对齐变成 CI 看门狗。
 import { isJsonRecord, type JsonRecord } from "../jsonUtils";
+import { isImagePortraitRatio } from "../shared/imagePortraitRatios";
 
 /** 一条翻译规则：产出一个 wire 字段。三种形态（可序列化）。 */
 export type ParamMapRule =
@@ -33,6 +34,7 @@ function roundTo16(n: number): number {
 // OpenAI gpt-image-2 像素约束（web + 官方核实 2026-06）：长边 ≤ 3840、两边为 16 倍数、
 // 长短比 ≤ 3:1、像素总数 655360 ~ 8294400。1:1 不能真 4K（会超像素预算 → 自动降）。
 const OPENAI_MAX_PIXELS = 8294400;
+const OPENAI_MIN_PIXELS = 655360;
 const TIER_LONG_EDGE: Record<string, number> = { "1k": 1024, "2k": 2048, "4k": 3840 };
 
 /**
@@ -54,6 +56,12 @@ export function ratioResToOpenAiSize(values: Array<string | undefined>): string 
   let height = a >= b ? Math.round(longEdge * ratioMinOverMax) : longEdge;
   width = roundTo16(width);
   height = roundTo16(height);
+  // At 1K these narrow portraits fall below the image endpoint's pixel floor.
+  // Scale both sides in whole blocks so the preset survives alignment to 16 px.
+  if (isImagePortraitRatio(ratio) && width * height < OPENAI_MIN_PIXELS) {
+    const block = 16 * Math.ceil(Math.sqrt(OPENAI_MIN_PIXELS / (a * b)) / 16);
+    return `${a * block}x${b * block}`;
+  }
   // 像素预算夹取：超了就等比缩长边再算，最多几轮收敛。
   let guard = 0;
   while (width * height > OPENAI_MAX_PIXELS && guard < 12) {

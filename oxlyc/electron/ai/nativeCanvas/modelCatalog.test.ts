@@ -23,6 +23,7 @@ describe('WorkBuddy scoped model catalog view', () => {
     const firstResult = await f.client.callTool(name, {}), first = parsed(firstResult);
     expect(first).toEqual({ models: extended.slice(0, 20), total: 237, offset: 0, nextOffset: 20 });
     expect(firstResult.content![0].text).toBe(JSON.stringify(first));
+    expect(firstResult).not.toHaveProperty('structuredContent');
     const all = [...first.models];
     for (let offset = first.nextOffset; offset !== null;) {
       const next = parsed(await f.client.callTool(name, { offset, limit: 100 }));
@@ -32,6 +33,20 @@ describe('WorkBuddy scoped model catalog view', () => {
     expect(JSON.stringify(f.result)).toBe(before);
     expect(f.base.callTool).toHaveBeenCalledWith(name, {});
     expect(parsed(await f.client.callTool(name, { offset: 500 }))).toEqual({ models: [], total: 237, offset: 500, nextOffset: null });
+  });
+
+  it('returns the same filtered page in text and structured receipts without leaking the full catalog', async () => {
+    const catalog = { models: models.slice(0, 15), shotBlockingModelPreferences: { image: 'preferred' } };
+    const f = fixture({ ...success(catalog), structuredContent: catalog });
+    const matches = catalog.models.filter(model => model.kind === 'video');
+    for (const offset of [0, 2, 4, 6]) {
+      const result = await f.client.callTool(name, { kind: 'video', offset, limit: 2 });
+      expect(parsed(result)).toEqual({ ...catalog, models: matches.slice(offset, offset + 2),
+        total: matches.length, offset, nextOffset: offset + 2 < matches.length ? offset + 2 : null });
+      expect(result.structuredContent).toEqual(parsed(result));
+    }
+    expect(f.result.structuredContent).toBe(catalog);
+    expect(catalog.models).toEqual(models.slice(0, 15));
   });
 
   it('searches the whole catalog before paging and finds a precise modelKey beyond the initial page', async () => {

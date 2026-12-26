@@ -55,6 +55,10 @@ export const zhModelConnections = {
     unavailable: '当前桌面版本尚未提供本机智能体管理，请更新并重新启动应用。', loginFailed: '未能打开官方登录，请查看安装说明后重试。',
     loginOpened: '请在官方客户端完成登录，然后点击“验证连接”。', chatSelection: '连接后，在画布聊天右上角选择智能体；模型与推理强度在聊天输入区选择。',
     desktopVerify: '验证 TRAE CN 连接时可能打开专用画布工作窗口。', installationDetails: '检测到的安装位置', network: '网络设置',
+    clientPath: {
+      location: '安装位置', refresh: '重新检测', checking: '正在检测…', choose: '选择程序', change: '更换程序', auto: '恢复自动检测',
+      hint: '请在安装目录中选择 {{files}}。', configured: '手动指定：{{path}}', current: '当前使用：{{path}}', failed: '无法读取安装位置，请重新检测。',
+    },
     compatibilityDisabledTextApi: '旧版账号接入兼容模式当前关闭。可为 Hermes 改选普通 API，或在高级设置中开启兼容模式；原选择与账号信息已保留。',
     states: { unchecked: '未检测', notInstalled: '未检测到', installed: '已安装 · 待验证', needLogin: '需登录', modelsPending: '已登录 · 待模型', noModels: '已连接 · 暂无可用模型', ready: '可用', error: '连接异常', checking: '正在检测', openingLogin: '正在打开登录' },
     instructions: {
@@ -133,6 +137,10 @@ export const enModelConnections = {
     unavailable: 'This desktop version does not support local agent management. Update and restart the app.', loginFailed: 'Could not open the official sign-in. Review the setup guide and try again.',
     loginOpened: 'Finish signing in with the official client, then select Verify connection.', chatSelection: 'Select the agent at the top right of canvas chat. Choose its model and reasoning effort in the chat composer.',
     desktopVerify: 'Verifying TRAE CN may open a dedicated canvas workspace window.', installationDetails: 'Detected installation', network: 'Network settings',
+    clientPath: {
+      location: 'Installation path', refresh: 'Scan again', checking: 'Scanning…', choose: 'Choose program', change: 'Change program', auto: 'Use automatic detection',
+      hint: 'Select {{files}} in the installation folder.', configured: 'Selected: {{path}}', current: 'In use: {{path}}', failed: 'Could not read the installation path. Scan again.',
+    },
     compatibilityDisabledTextApi: 'Legacy account compatibility is off. Choose a regular API for Hermes or enable compatibility in Advanced settings. Your previous selection and account information are preserved.',
     states: { unchecked: 'Not checked', notInstalled: 'Not detected', installed: 'Installed · Not verified', needLogin: 'Sign-in required', modelsPending: 'Signed in · Models pending', noModels: 'Connected · No available models', ready: 'Ready', error: 'Connection error', checking: 'Checking', openingLogin: 'Opening sign-in' },
     instructions: {

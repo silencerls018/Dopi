@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { CANVAS_FILE_PREFIX, isCanvasDeliveryFileName } from '../shared/assistantFiles'
+import { CANVAS_FILE_PREFIX, isCanvasArchiveName, isCanvasDeliveryFileName } from '../shared/assistantFiles'
 
 const maxBytes = 1024 * 1024
 type Delivery = { fileName: string; content: string }
@@ -27,7 +27,7 @@ export function parseCanvasSrt(text: string) {
   })
 }
 
-function validate({ fileName, content }: Delivery) {
+function encodeCanvasDelivery({ fileName, content }: Delivery) {
   if (!isCanvasDeliveryFileName(fileName)) throw new Error('请使用支持的文本文件名，不要包含目录或特殊路径。')
   if (typeof content !== 'string' || !content.trim()) throw new Error('文件内容不能为空。')
   if (Buffer.byteLength(content, 'utf8') > maxBytes) throw new Error('单个文件不能超过 1 MiB。')
@@ -40,7 +40,7 @@ function validate({ fileName, content }: Delivery) {
   return Buffer.from(content, 'utf8')
 }
 
-function deliveryDirectory(root: string) {
+export function deliveryDirectory(root: string) {
   if (!path.isAbsolute(root) || !fs.lstatSync(root).isDirectory()) throw new Error('找不到当前项目目录。')
   let dir = fs.realpathSync.native(root)
   // Do not create a child through a redirected exports directory, even temporarily.
@@ -80,14 +80,33 @@ function createExclusive(file: string, bytes: Buffer) {
 }
 
 export function writeCanvasDelivery(root: string, input: Delivery, assertActive: () => void) {
-  const bytes = validate(input)
+  return publish(root, input.fileName, encodeCanvasDelivery(input), assertActive, isCanvasDeliveryFileName)
+}
+
+export type WorkspaceOutput = { content: string } | { zipped: Buffer; skillName?: string }
+
+// Validate before issuing a draft card. The same bytes are hashed, counted
+// and written, including on manual recovery after the turn has ended.
+export function prepareWorkspaceDelivery(root: string, name: string, output: WorkspaceOutput) {
+  if ('zipped' in output) {
+    const { zipped, skillName } = output
+    if (!isCanvasArchiveName(name) || !zipped.length || zipped.length > 32 * 1024 * 1024)
+      throw new Error('需要有效的 ZIP 文件名及不超过 32 MB 的包。')
+    return { bytes: zipped, save: (active: () => void) =>
+      ({ ...publish(root, name, zipped, active, isCanvasArchiveName), skillName }) }
+  }
+  const bytes = encodeCanvasDelivery({ fileName: name, content: output.content })
+  return { bytes, save: (active: () => void) => publish(root, name, bytes, active, isCanvasDeliveryFileName) }
+}
+
+function publish(root: string, leaf: string, bytes: Buffer, assertActive: () => void, allowed: (name:string, numbered:boolean) => boolean) {
   assertActive()
   try {
     const dir = deliveryDirectory(root)
-    const { name, ext } = path.parse(input.fileName)
+    const { name, ext } = path.parse(leaf)
     for (let i = 1; i <= 1000; i++) {
-      const fileName = i === 1 ? input.fileName : name + ' (' + i + ')' + ext
-      if (!isCanvasDeliveryFileName(fileName, true)) throw new Error('导出文件名无效。')
+      const fileName = i === 1 ? leaf : name + ' (' + i + ')' + ext
+      if (!allowed(fileName, true)) throw new Error('导出文件名无效。')
       assertActive()
       if (createExclusive(path.join(dir, fileName), bytes)) {
         return { ok: true as const, fileName, path: CANVAS_FILE_PREFIX + fileName, bytes: bytes.length }
@@ -96,6 +115,9 @@ export function writeCanvasDelivery(root: string, input: Delivery, assertActive:
     throw new Error('同名文件过多，请换一个文件名。')
   } catch (error) {
     if (!(error instanceof Error) || !('code' in error && 'syscall' in error)) throw error
-    throw new Error('无法保存文件，请检查当前项目导出目录的写入权限和可用空间。', { cause: error })
+    const message = error.code === 'ENOSPC' || error.code === 'EDQUOT' ? '项目所在磁盘的可用空间不足。'
+      : error.code === 'EACCES' || error.code === 'EPERM' || error.code === 'EROFS' ? '当前项目的导出目录没有写入权限。'
+      : '无法保存文件，请检查当前项目导出目录的写入权限和可用空间。'
+    throw new Error(message, { cause: error })
   }
 }

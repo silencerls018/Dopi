@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { DramaLibraryRequest } from '../../../electron/shared/dramaAnalysisTool'
 import { includedProps, isProductionAsset } from '../../../electron/shared/drama/productionRules'
 import { reviewedWritingProfile } from '../../../electron/shared/drama/assetPromptReview'
+import { afterPromptAdoption } from './assetPromptSources'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { readCanvasAssistantPreferences } from '../generationCanvas/agent/canvasAssistantPreferences'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
@@ -146,6 +147,7 @@ export function usePromptRewrite({ session, doc, draft, onClose, enabled = true,
       run.signal.throwIfAborted()
       const promptSkillId = selection === followProject ? await api.getWritingDefault(projectId) || '' : selection
       await generateAssetPromptChanges({ projectId, canvasId, preferences, libraryAssets: library?.assets, skillId: draft?.skillId || doc?.skillSource?.skillId, promptSkillId,
+        visualProfile: library?.visualProfile,
         title: library.title, assets: remaining, previouslyCompleted: changed.length, signal: run.signal, onStatus: setStatus,
         writing: current.current.writing ?? (selection === followAnalysis ? draft?.writing : undefined),
         onRules: writing => {
@@ -157,7 +159,7 @@ export function usePromptRewrite({ session, doc, draft, onClose, enabled = true,
         onBatch: async batch => {
           const previous = current.current
           const candidates = batch.map(change => ({ ...change, included: includedProps(change.asset.id, library.assets) }))
-          await persist({ changed: [...previous.changed, ...candidates], accepted: [...new Set([...previous.accepted,
+          await persist({ visualProfile: library.visualProfile, changed: [...previous.changed, ...candidates], accepted: [...new Set([...previous.accepted,
             ...batch.filter(c => c.asset.prompt === c.asset.sourcePrompt).map(c => c.asset.id)])] })
         } })
       setStatus('')
@@ -191,7 +193,8 @@ export function usePromptRewrite({ session, doc, draft, onClose, enabled = true,
         }
         await session.update(latest => {
           if (!latest || latest.skillSource !== current.skillSource) throw new Error('校核期间总表已更新，请重新预览。')
-          return { ...latest, skillSource: source, library: applyPromptChangesToLibrary(latest.library, checked(latest.library), using) }
+          const updated = afterPromptAdoption(latest, picked.map(c => c.asset.id), using.promptSkillId)
+          return { ...updated, skillSource: source, library: applyPromptChangesToLibrary(latest.library, checked(latest.library), using) }
         })
       }
       const adopted = new Set(picked.map(c => c.asset.id))
@@ -214,7 +217,8 @@ export function usePromptRewrite({ session, doc, draft, onClose, enabled = true,
   const pickerProps = {
     projectId, value: selection, projectDefault, onInventoryDefault: setProjectDefault, disabled: locked,
     onChange: (id: string) => edit({ selection: id, writing: undefined, started: false }),
-    draftRuleName: draft?.writing?.profile.mode === 'builtin' ? '总表内置规范' : draft?.writing?.profile.source,
+    draftRuleName: draft?.writing?.profile.mode === 'builtin' ? '总表内置规范' : draft?.writing?.profile.source ??
+      (selection === followAnalysis ? review.writing?.profile.source : undefined),
     onImportingChange: setImporting, onSelectionUnavailable: setUnavailable,
   }
   return { review, accepted, wanted, all, remaining, pickerProps, locked, ready, busy,

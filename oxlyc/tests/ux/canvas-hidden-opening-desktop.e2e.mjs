@@ -60,7 +60,7 @@ try {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960))
-  await page.waitForLoadState('domcontentloaded')
+  await page.waitForURL(/index\.html/, { waitUntil: 'load' })
   await page.evaluate(() => {
     const stamp = Date.now()
     const doc = (text) => ({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] })
@@ -156,12 +156,15 @@ try {
     await page.getByRole('button', { name: '项目库', exact: true }).click()
     await page.getByRole('button', { name, exact: true }).click()
     await page.waitForFunction((id) => location.hash.includes(id), id)
-    await page.waitForTimeout(1000)
-    assert.equal(
-      await page.locator('.generation-canvas-v2').getAttribute('data-viewport-ready'),
-      null,
-      'opening behind BOT must wait for the visible stage',
-    )
+    // BOT keeps the canvas laid out but inert. Zero-size workspaces are covered by
+    // canvas-hidden-opening.e2e.mjs and must still wait for a measurable stage.
+    const backgroundStage = page.locator('.generation-canvas-v2[data-viewport-ready=true] .generation-canvas-v2__stage')
+    await backgroundStage.waitFor({ state: 'attached' })
+    assert.deepEqual(await backgroundStage.evaluate(stage => ({
+      measured: stage.clientWidth > 0 && stage.clientHeight > 0,
+      hidden: getComputedStyle(stage).visibility === 'hidden',
+      inert: !!stage.closest('.workbench-shell__workspace[inert][aria-hidden=true]'),
+    })), { measured: true, hidden: true, inert: true })
     switches.push({ id, ...(await assertCanvas()) })
     const outgoing = await page.evaluate(async () => window.oxlycDesktop.projects.readAsync('canvas-open-a'))
     assert.equal(outgoing.payload.generationCanvas.nodes.find(node => node.id === 'canvas-open-a-0')?.title, '切换前未防抖保存的修改', `pending edit must survive switch to ${id}`)
@@ -189,7 +192,7 @@ try {
   app = await launch()
   page = await app.firstWindow()
   page.on('pageerror', (error) => errors.push(error.message))
-  await page.waitForLoadState('domcontentloaded')
+  await page.waitForURL(/index\.html/, { waitUntil: 'load' })
   await page.evaluate(() => { location.hash = '/studio?projectId=canvas-open-a' })
   await page.reload()
   const restart = await assertCanvas()

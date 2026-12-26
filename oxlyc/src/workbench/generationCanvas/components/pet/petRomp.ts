@@ -3,7 +3,7 @@ import type { RompEffect } from './PetRompArt'
 import type { PetPoint } from './petPaths'
 import type { PuppyFriend } from './puppyBond'
 import type { PetPose } from './PetSprite'
-import { bubbleOffset, distance, type Garden } from './petStage'
+import { bubbleOffset, distance, petPanels, type Garden } from './petStage'
 import { rompMovement, type Animal } from './petRompPartner'
 import { rompGap, rompStage, type RompStage } from './petRompPath'
 import './petRomp.css'
@@ -11,7 +11,11 @@ import './petRomp.css'
 type Cast = Pick<PetElements, 'actor' | 'layer' | 'show' | 'puppy' | 'kittenScene'>
 type Line = NonNullable<PetFrame['memoryLine']>
 export type RompFrame = { animal: Animal; beat: string; effect?: RompEffect }
-type Story = 'hat' | 'mess' | 'tag' | 'nap' | 'kiss' | 'wrestle'
+const greetings = {
+  cat: ['peekaboo', 'copycat', 'pollen'],
+  dog: ['snapshot', 'twins', 'audition'],
+} as const
+type Story = 'hat' | 'mess' | 'tag' | 'nap' | 'kiss' | 'wrestle' | typeof greetings[Animal][number]
 type Target = { animal: Animal; element: HTMLElement; feet: PetPoint }
 const cancelled = Symbol('romp-ended')
 
@@ -35,9 +39,8 @@ export function nearFriend(pointer: PetPoint, center: PetPoint, targets: (Target
   return best
 }
 
-function pickTarget(layer: HTMLElement, field: Garden, feet: PetPoint, event: PointerEvent, overNode: boolean) {
+function candidates(layer: HTMLElement, field: Garden, feet: PetPoint, event: PointerEvent | undefined, overNode: boolean): Target[] {
   const { viewport, scale, size } = field
-  const pointer = { x: (event.clientX - viewport.left) / scale, y: (event.clientY - viewport.top) / scale }
   const targets = []
   for (const animal of ['cat', 'dog'] as const) {
     const element = layer.querySelector<HTMLElement>(animal === 'cat' ? '[data-kitten]' : 'button[data-puppy]')
@@ -46,25 +49,31 @@ function pickTarget(layer: HTMLElement, field: Garden, feet: PetPoint, event: Po
     if (box.width < 1 || box.height < 1) continue
     const center = (box.left + box.width / 2 - viewport.left) / scale
     const bottom = (box.bottom - viewport.top) / scale
+    if (!event && Math.hypot(center - feet.x, bottom - feet.y) > rompGap(size) + 180) continue
     targets.push({ animal, element, feet: { x: center, y: bottom }, half: box.width / scale / 2, height: box.height / scale })
   }
-  return nearFriend(pointer, { x: feet.x, y: feet.y - size / 2 }, targets, overNode, size)
+  if (!event) return targets.sort((a, b) => distance(a.feet, feet) - distance(b.feet, feet))
+  const pointer = { x: (event.clientX - viewport.left) / scale, y: (event.clientY - viewport.top) / scale }
+  const hit = nearFriend(pointer, { x: feet.x, y: feet.y - size / 2 }, targets, overNode, size)
+  return hit ? [hit] : []
 }
 
 // Keep the two repertoires independent. Save the hat prank for a landing
 // with headroom, and draw each subsequent game once before reshuffling.
-export function rompStories() {
+export function rompStories(animal: Animal) {
   let first = true, previous: Story | undefined
-  const all: Story[] = ['hat', 'nap', 'tag', 'mess', 'kiss', 'wrestle']
+  const short: readonly Story[] = greetings[animal]
+  const all: Story[] = ['hat', 'nap', 'tag', 'mess', 'kiss', 'wrestle', ...short]
   let rest = [...all]
-  return (stage: RompStage) => {
-    const possible = (s: Story) => (s !== 'hat' || stage.head) && (s !== 'tag' || stage.chase)
+  return (stage: RompStage, spontaneous = false) => {
+    const possible = (s: Story) => spontaneous ? short.includes(s) : (s !== 'hat' || stage.head) && (s !== 'tag' || stage.chase)
     let pool = rest.filter(possible)
     if (!pool.length) {
-      rest = [...all]
+      if (spontaneous) rest.push(...short)
+      else rest = [...all]
       pool = rest.filter(s => s !== previous && possible(s))
     }
-    const choice = first && stage.head ? 'hat' : pool[Math.floor(Math.random() * pool.length)]
+    const choice = !spontaneous && first && stage.head ? 'hat' : pool[Math.floor(Math.random() * pool.length)]
     if (choice === 'hat') first = false
     rest.splice(rest.indexOf(choice), 1)
     previous = choice
@@ -73,19 +82,28 @@ export function rompStories() {
 }
 
 export function createPetRomp({ actor, layer, show, puppy, kittenScene }: Cast) {
-  const games = { cat: rompStories(), dog: rompStories() }
-  return (friend: PuppyFriend, event: PointerEvent, overNode: boolean, still: boolean) => {
+  const games = { cat: rompStories('cat'), dog: rompStories('dog') }
+  let meetAfter = Date.now() + 30000
+  return (friend: PuppyFriend, event?: PointerEvent, overNode = false, still = false) => {
+    const spontaneous = !event
+    if (spontaneous && (Date.now() < meetAfter || still || layer.dataset.lightweight ||
+        !friend.available || layer.dataset.holding || layer.dataset.wiring || layer.dataset.offered ||
+        layer.parentElement?.querySelector(petPanels))) return false
     const { field } = friend
-    const target = pickTarget(layer, field, friend.feet, event, overNode)
-    if (!target) return false
-    const { element, animal } = target
-    const stage = rompStage(field, friend.feet, target.feet)
-    if (!stage) return false
+    function meet() {
+      for (const target of candidates(layer, field, friend.feet, event, overNode)) {
+        const stage = rompStage(field, friend.feet, target.feet, spontaneous)
+        if (!stage) continue
+        const partner = target.animal === 'cat' ? kittenScene?.current : puppy?.current
+        const handle = partner?.romp(finish, spontaneous)
+        if (handle) return { target, stage, handle }
+      }
+    }
+    const meeting = meet()
+    if (!meeting) return false
+    const { stage, target, handle } = meeting
+    const { animal, element } = target
     const cat = animal === 'cat'
-    const partner = cat ? kittenScene?.current : puppy?.current
-    if (!partner) return false
-    const handle = partner.romp(() => finish())
-    if (!handle) return false
     const { feet, side, chase } = stage
     const beside = { x: feet.x + side * rompGap(field.size), y: feet.y }
     const home = !cat && element.dataset.tethered === 'true' ? target.feet : beside
@@ -107,10 +125,11 @@ export function createPetRomp({ actor, layer, show, puppy, kittenScene }: Cast) 
       release()
       turn?.done()
     }
-    const turn = friend.invite(true, release)
+    const turn = friend.invite(!spontaneous, release)
     if (!turn) { release(); return false }
+    meetAfter = Date.now() + 90000
     const duo = turn
-    const game = still ? 'nap' : games[animal](stage)
+    const game = still ? 'nap' : games[animal](stage, spontaneous)
     actor.dataset.romp = animal
     actor.dataset.rompGame = game
     const valid = () => !closed && duo.active && element.isConnected && !layer.hidden
@@ -134,12 +153,75 @@ export function createPetRomp({ actor, layer, show, puppy, kittenScene }: Cast) 
     const look = (mood: Parameters<typeof companion.act>[0]) => companion.act(mood, facing < 0)
     const hop = (to: PetPoint, ms = 460, lift = 27) => wait(companion.move(to, ms, lift))
     const lap = { x: feet.x + side * (field.size * .22 + 13), y: feet.y - field.size * .045 }
+    const cue = (beat: string, pose: PetPose, mood: Parameters<typeof look>[0], ms: number, effect?: RompEffect, line?: Line) => {
+      look(mood)
+      face(beat, pose, effect, line)
+      return wait(ms)
+    }
     const cuddle = async (beat: string) => {
       await hop(lap, 320, 9)
-      look('nuzzle')
-      face(beat, 'giggle', 'snuggle')
-      await wait(1490)
+      await cue(beat, 'giggle', 'nuzzle', 1490, 'snuggle')
       await hop(beside, 340, 12)
+    }
+    // Short, ground-level games also fit an unplanned meeting. Let a
+    // single gesture (the cat stretching or the pup rolling) play through
+    // across several of her poses rather than restarting it on each cut.
+    const greeting = {
+      async peekaboo() {
+        await cue('count', 'hide', 'sniff', 840)
+        await hop(lap, 390, 10)
+        await cue('peek', 'peek', 'watch', 650)
+        await cue('hideAgain', 'hide', 'reach', 780)
+        await cue('found', 'giggle', 'nuzzle', 1600, 'snuggle', ['好吧，算你先找到我。', 'You found me first!'])
+        await hop(beside, 360, 9)
+      },
+      async copycat() {
+        await cue('lesson', 'nose', 'play', 740)
+        face('yawn', 'yawn')
+        await wait(760)
+        face('copy', 'stretch')
+        await wait(1600)
+        await cue('paws', 'nuzzle', 'prank', 1600, undefined, ['踩奶这步我还没学会。', 'How do you knead like that?'])
+      },
+      async pollen() {
+        await cue('flowers', 'bouquet', 'watch', 760)
+        await hop(lap, 380, 15)
+        await cue('itch', 'inhale', 'sniff', 830)
+        face('achoo', 'sneeze', 'petals')
+        await hop(beside, 430, 19)
+        await cue('flurry', 'blink', 'surprise', 720, 'petals')
+        await cue('crown', 'crown', 'reach', 1560, undefined, ['咦，吹成花环了。', 'Achoo! A flower crown!'])
+      },
+      async snapshot() {
+        await cue('focus', 'camera', 'watch', 850)
+        await hop(lap, 360, 16)
+        await cue('shutter', 'snap', 'reach', 540, 'flash')
+        face('develop', 'print')
+        await hop(beside, 360, 10)
+        look('sniff')
+        await wait(530)
+        await cue('pawPrint', 'photoShow', 'prank', 1680, 'print', ['怎么只有一只爪？', 'All I got was a paw!'])
+      },
+      async twins() {
+        await cue('readySet', 'twirl', 'prank', 590)
+        look('play')
+        for (const pose of ['spinRight', 'spinBack', 'spinLeft', 'twirl'] as const) {
+          face('waltz', pose)
+          await wait(195)
+        }
+        face('dizzy', 'dazed')
+        await wait(820)
+        await cue('encore', 'giggle', 'shake', 1580, 'snuggle', ['你横着转也算呀！', 'Sideways spins count too!'])
+      },
+      async audition() {
+        await cue('action', 'clap', 'watch', 860)
+        await cue('pretend', 'think', 'curl', 950)
+        await cue('check', 'nose', 'sleep', 760)
+        face('surprise', 'flail')
+        await hop(lap, 380, 20)
+        await cue('takeTwo', 'giggle', 'nuzzle', 1760, 'snuggle', ['喊停之前不许舔导演！', 'No kisses until I yell cut!'])
+        await hop(beside, 360, 10)
+      },
     }
     const run = async () => {
       if (!chase) {
@@ -236,7 +318,7 @@ export function createPetRomp({ actor, layer, show, puppy, kittenScene }: Cast) 
         await wait(870)
         await run()
         await cuddle('truce')
-      } else {
+      } else if (game === 'mess' || game === 'wrestle') {
         face('ready', 'reachOut')
         look('prank')
         await wait(690)
@@ -259,7 +341,7 @@ export function createPetRomp({ actor, layer, show, puppy, kittenScene }: Cast) 
         }
         await wait(1680)
         await wash()
-      }
+      } else await greeting[game]()
       if (distance(home, beside) > 2) await hop(home, 420, 16)
     }
     void play().catch(error => {

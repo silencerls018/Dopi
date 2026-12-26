@@ -24,6 +24,7 @@ let lastProgressAt = 0;
 let afterPrepared: (() => void | Promise<void>) | undefined;
 let accountGeneration = 0;
 let hostClosed = false;
+let initializationIssue: RuntimeProgress | undefined;
 let startupFailure: RuntimeProgress | undefined;
 let retiredPreparation: Promise<void> = Promise.resolve();
 let cleanupInProgress = false;
@@ -38,13 +39,13 @@ let pendingPreparation: { generation: number; startRequested: boolean; promise: 
 let pendingUpdate: { generation: number; channel: HermesUpdateChannel; startRequested: boolean; promise: Promise<PreparationResult & { version?: string }> } | undefined;
 let pendingCheck: { generation: number; startRequested: false; promise: Promise<HermesRuntimeUpdateCheck> } | undefined;
 
-export function portableHermesEnabled(): boolean { return Boolean(coordinator); }
+export function portableHermesEnabled(): boolean { return Boolean(coordinator || initializationIssue); }
 
 export function portableHermesStatus(): PortableRuntimeStatus {
   const stored = storageProgress || (pendingUpdate?.channel === 'stable' ? coordinator?.snapshot() : official?.snapshot() || coordinator?.snapshot()) || { phase: 'missing' as const };
   // A verified package is not a running backend. Keep startup failures visible
   // when the user leaves this page and later requests status again.
-  const status = startupFailure || ((pendingPreparation || pendingUpdate) && ['ready', 'missing'].includes(stored.phase)
+  const status = initializationIssue || startupFailure || ((pendingPreparation || pendingUpdate) && ['ready', 'missing'].includes(stored.phase)
     ? { phase: 'starting' as const, releaseId: stored.releaseId }
     : pendingCheck && stored.phase === 'ready' ? { phase: 'checking' as const, releaseId: stored.releaseId } : stored);
   const current = official?.current() || coordinator?.current();
@@ -71,6 +72,31 @@ export function initializePortableHermesRuntime(prepared?: () => void | Promise<
   if (coordinator || !app.isPackaged) return;
   if (process.platform !== 'win32' || process.arch !== 'x64') return;
   afterPrepared = prepared;
+  // A rejected installation path must not allow fallback to another Python
+  // installation or stop the desktop from opening.
+  configurePortableRuntimeBinding({ required: true,
+    assertInvocationAllowed: () => hermesRuntimeManager.assertPortableInvocationAllowed(),
+    ensureReady: async () => {
+      // A cancelled start may reach this hook after awaiting desktop readiness.
+      // It must not wait for a cleanup promise which includes that same start.
+      if (cleanupInProgress) throw Error('RUNTIME_OPERATION_CANCELLED');
+      await ensurePortableHermesPrepared();
+    } });
+  initializeControllers();
+}
+
+function initializeControllers(): void {
+  try {
+    configureControllers();
+    initializationIssue = undefined;
+  } catch (error) {
+    initializationIssue = { phase: 'error',
+      error: sanitizePortableRuntimeDiagnosticText(error instanceof Error ? error.message : String(error)),
+      details: formatPortableRuntimeError(error), occurredAt: new Date().toISOString() };
+  }
+}
+
+function configureControllers(): void {
   // Only the public Windows installer can provide this fixed, signed first-use bundle.
   const bundle = process.resourcesPath && app.getName() === 'oxlyc'
     ? path.join(process.resourcesPath, 'hermes-bundle') : undefined;
@@ -81,7 +107,7 @@ export function initializePortableHermesRuntime(prepared?: () => void | Promise<
   if (['oxlyc', 'oxlyc-v8'].includes(app.getName())) storagePaths = resolveHermesRuntimeStorage(
     app.getPath('exe'), app.getPath('userData'), app.getName() === 'oxlyc-v8' ? 'com.oxlyc.v8' : 'com.oxlyc.app');
   const downloads = portableDownloadConfiguration(downloadSource);
-  coordinator = new PortableRuntimeCoordinator({
+  const stable = new PortableRuntimeCoordinator({
     directory: storagePaths?.stable || path.join(app.getPath('userData'), 'hermes-runtime'),
     policy: portableReleasePolicy(app.getVersion()),
     bootstrapUrl: downloads.bootstrapUrl, bootstrapReleaseId: downloads.bootstrapReleaseId, updateUrl: downloads.updateUrl,
@@ -109,15 +135,8 @@ export function initializePortableHermesRuntime(prepared?: () => void | Promise<
   official = new OfficialRuntimeController({ directory: storagePaths?.official || path.join(app.getPath('userData'), 'hermes-runtime-official'),
     buildTemporaryDirectory: storagePaths?.build,
     manager: hermesRuntimeManager, assertAccount: () => {}, assertUpdateAccess: () => {},
-    toolchain: allowDownload => coordinator!.toolchain(allowDownload), progress: emitProgress });
-  configurePortableRuntimeBinding({ required: true,
-    assertInvocationAllowed: () => hermesRuntimeManager.assertPortableInvocationAllowed(),
-    ensureReady: async () => {
-      // A cancelled start may reach this hook after awaiting desktop readiness.
-      // It must not wait for a cleanup promise which includes that same start.
-      if (cleanupInProgress) throw Error('RUNTIME_OPERATION_CANCELLED');
-      await ensurePortableHermesPrepared();
-    } });
+    toolchain: allowDownload => stable.toolchain(allowDownload), progress: emitProgress });
+  coordinator = stable;
 }
 
 async function ensureRuntimeStorage(): Promise<void> {
@@ -212,6 +231,7 @@ export function cancelPortableHermesPreparation(): void { retireAccountPreparati
 export function closePortableHermesRuntime(): void { hostClosed = true; retireAccountPreparation(true); }
 
 export async function ensurePortableHermesPrepared(): Promise<void> {
+  if (initializationIssue) throw Error(initializationIssue.error);
   if (!coordinator) return;
   const generation = accountGeneration;
   await retiredPreparation;
@@ -223,16 +243,22 @@ export async function ensurePortableHermesPrepared(): Promise<void> {
   if (hostClosed || generation !== accountGeneration) throw Error('RUNTIME_OPERATION_CANCELLED');
 }
 
-export function portableHermesPrepared(): boolean { return !coordinator || Boolean(official?.current() || coordinator.current()); }
+export function portableHermesPrepared(): boolean {
+  return !initializationIssue && (!coordinator || Boolean(official?.current() || coordinator.current()));
+}
 export async function warmExistingPortableHermes(): Promise<void> {
   try { await ensurePortableHermesPrepared(); }
   catch (error) { if ((error as { code?: string }).code !== 'RUNTIME_DOWNLOAD_REQUIRED') throw error; }
 }
 
 export async function preparePortableHermesRuntime(repair = false): Promise<PreparationResult> {
+  if (hostClosed) return { ok: false, error: explainPortableRuntimeError(Error('RUNTIME_HOST_CLOSED')) };
+  if (initializationIssue) {
+    initializeControllers();
+    if (initializationIssue) return { ok: false, error: explainPortableRuntimeError(Error(initializationIssue.error)), details: initializationIssue.details };
+  }
   const active = coordinator;
   if (!active) return { ok: false, error: '此版本使用现有 Agent。' };
-  if (hostClosed) return { ok: false, error: explainPortableRuntimeError(Error('RUNTIME_HOST_CLOSED')) };
   if (pendingUpdate || pendingCheck) return { ok: false, error: explainPortableRuntimeError(Error('RUNTIME_OPERATION_IN_PROGRESS')) };
   if (pendingPreparation?.generation === accountGeneration) return pendingPreparation.promise;
   // A failed backend startup did not damage the signed package. A normal retry

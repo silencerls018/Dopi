@@ -6,7 +6,7 @@ export const LIGHT_SCENES = [
 ] as const
 export type LightScene = typeof LIGHT_SCENES[number]
 export type LightSettings = { brightness: number; follow: boolean }
-const defaults: LightSettings = { brightness: 45, follow: true }
+const defaults: LightSettings = { brightness: 45, follow: false }
 
 export function isLightScene(mode: string): mode is LightScene {
   return LIGHT_SCENES.some(value => value === mode)

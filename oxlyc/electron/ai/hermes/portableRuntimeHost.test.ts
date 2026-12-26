@@ -103,6 +103,30 @@ beforeEach(() => {
   state.officialStored.mockImplementation(async () => Boolean(state.official)); state.hasRunning.mockReturnValue(false);
 });
 
+it('keeps the desktop available and the verified runtime mandatory after an unsafe install path, then retries on request', async () => {
+  const storage = await import('./runtimeStorage');
+  const fail = () => { throw Error('HERMES_RUNTIME_STORAGE_INVALID'); };
+  const resolve = vi.spyOn(storage, 'resolveHermesRuntimeStorage').mockImplementationOnce(fail).mockImplementationOnce(fail);
+  try {
+    const prepared = vi.fn();
+    const host = await load(prepared);
+    expect(host.portableHermesStatus()).toMatchObject({ enabled: true, phase: 'error', error: 'HERMES_RUNTIME_STORAGE_INVALID' });
+    expect(host.portableHermesPrepared()).toBe(false);
+    const binding = state.binding.mock.lastCall![0];
+    expect(binding.required).toBe(true);
+    await expect(binding.ensureReady()).rejects.toThrow('HERMES_RUNTIME_STORAGE_INVALID');
+    await expect(host.preparePortableHermesRuntime()).resolves.toMatchObject({ ok: false, details: expect.stringContaining('HERMES_RUNTIME_STORAGE_INVALID') });
+    expect(state.coordinatorConfiguration).toBeUndefined();
+    expect(state.officialOptions).toBeUndefined();
+    expect(state.prepareStorage).not.toHaveBeenCalled();
+    expect(state.start).not.toHaveBeenCalled();
+    await expect(host.preparePortableHermesRuntime()).resolves.toEqual({ ok: true });
+    expect(prepared).toHaveBeenCalledOnce();
+    expect(host.portableHermesPrepared()).toBe(true);
+    expect(host.portableHermesStatus()).toMatchObject({ enabled: true, phase: 'ready' });
+  } finally { resolve.mockRestore(); }
+});
+
 it('uses installation-local stores and build workspace while keeping account/source preferences in userData', async () => {
   const host = await load();
   expect(state.coordinatorConfiguration?.directory).toBe('E:/Apps/DOPI.hermes-runtime/stable');

@@ -8,7 +8,7 @@ import { getGenerationNodeDefaultSize } from '../model/generationNodeKinds';
 import { AUDIO_NODE_SIZE } from '../../../media/audioLayout';
 import { inlineComposerFootprintHeight } from './inlineComposerLayout';
 import {
-    automaticMediaSize, defaultMediaSize, isGridSplitImage, mediaResultRatio, readFiniteNumber, usesDefaultMediaSize,
+    cardPreviewSize, defaultMediaSize, isGridSplitImage, MEDIA_CARD_WIDTH, mediaPreviewSize, readFiniteNumber, usesDefaultMediaSize,
     MIN_NODE_WIDTH, MAX_NODE_WIDTH, MIN_NODE_HEIGHT, MAX_NODE_HEIGHT,
 } from './mediaPreviewSize';
 
@@ -181,13 +181,17 @@ export function computeMediaMetaPatch(params: {
   const { resultType, meta, currentSize, width, height, durationSeconds } = params;
   const isVideo = resultType === "video";
   const fitImage = resultType === 'image' && !isGridSplitImage(meta);
-  const automatic = (isVideo || fitImage) && usesDefaultMediaSize({
+  const presentation = {
     kind: params.presentation?.kind ?? (isVideo ? 'video' : 'image'),
     categoryId: params.presentation?.categoryId,
     renderKind: params.presentation?.renderKind,
     meta,
-  });
-  const nextSize = mediaNodeSize(width, height, automatic ? undefined : currentSize?.width, automatic || fitImage);
+  } as const;
+  const card = fitImage && width > 0 && height > 0 && meta.userResized !== true && cardPreviewSize(presentation, width / height);
+  const automatic = !!card || ((isVideo || fitImage) && usesDefaultMediaSize(presentation));
+  const nextSize = card
+    ? { ...card, previewHeight: card.height }
+    : mediaNodeSize(width, height, automatic ? undefined : currentSize?.width, automatic || fitImage);
   if (!nextSize) return null;
   const previousWidth = readFiniteNumber(isVideo ? meta.videoWidth : meta.imageWidth);
   const previousHeight = readFiniteNumber(isVideo ? meta.videoHeight : meta.imageHeight);
@@ -227,11 +231,9 @@ export function computeMediaMetaPatch(params: {
   };
 }
 
-// 卡片模式（角色/场景/道具/音轨卡）按 cards-design-v1 §4 的固定宽度；高度部分卡固定、部分动态。
+// 没有可用画幅时采用卡片基础尺寸。有画幅的图片卡统一由 cardPreviewSize 测量。
 export const CARD_FIXED_WIDTH: Record<string, number> = {
-    "character-card": 200,
-    "scene-card": 320,
-    "prop-card": 200,
+    ...MEDIA_CARD_WIDTH,
     "audio-strip": AUDIO_NODE_SIZE.width,
 };
 export const CARD_FIXED_HEIGHT: Record<string, number | null> = {
@@ -297,11 +299,7 @@ export function resolvePreviewHeight(opts: {
     );
 }
 
-// 节点「真实渲染尺寸」的**单一真相源**。卡片类（角色/场景/道具/音轨/画板）按 cardFixedSize
-// 固定宽、resolvePreviewHeight 取高；其余按 size/比例。BaseGenerationNode 的可视外壳与所有
-// 几何子系统（连线锚点 / 最小地图 / fitView / 选框）都必须经此取尺寸，不能再用名义 node.size——
-// 名义 size 与渲染尺寸有差（character-card 名义宽 300、实渲固定宽 200），连线锚点用名义 size
-// 就会从节点右侧 100px 外的空中起笔，看着「连不上」(本次根因)。
+// 预览、连线锚点、最小地图和选框都按实际渲染尺寸计算。存档的 node.size 可能只是创建时的初始值。
 
 /** Layout/culling includes pinned editors only; media and edge anchors retain their size. */
 export function resolveNodeFootprintSize(node: Parameters<typeof resolveNodeVisualSize>[0]): { width: number; height: number } {
@@ -312,7 +310,7 @@ export function resolveNodeFootprintSize(node: Parameters<typeof resolveNodeVisu
 export function resolveNodeVisualSize(
     node: Pick<GenerationCanvasNode, "kind" | "size" | "renderKind" | "categoryId" | "meta" | "result">,
 ): { width: number; height: number } {
-    const automatic = automaticMediaSize(node);
+    const automatic = mediaPreviewSize(node);
     if (automatic) return automatic;
     const size = node.size || getGenerationNodeDefaultSize(node.kind);
     const renderKind = resolveNodeRenderKind(node);
@@ -320,15 +318,6 @@ export function resolveNodeVisualSize(
     const bounds = getNodeSizeBounds(node.kind, node.meta);
     const { width: cardFixedWidth, height: cardFixedHeight } = cardFixedSize(renderKind, isCardKind);
     const hasResult = Boolean(node.result?.url);
-    if (['scene-card', 'character-card', 'prop-card'].includes(renderKind || '')) {
-        const ratio = (hasResult && mediaResultRatio(node)) || readNodeAspectRatio(node);
-        if (ratio) {
-            // Scale both axes together; the image, anchors and split layout share this geometry.
-            const width = node.meta?.userResized === true ? size.width : (cardFixedWidth ?? size.width);
-            const scale = Math.min(1, bounds.maxWidth / width, bounds.maxHeight / (width / ratio));
-            return { width: width * scale, height: width * scale / ratio };
-        }
-    }
     const isImageGridSplitNode = node.kind === 'image' && isGridSplitImage(node.meta);
     if (!isCardKind && !isGridSplitImage(node.meta) && node.meta?.userResized !== true && hasResult && node.result?.type === 'image') {
         const imageWidth = readFiniteNumber(node.meta?.imageWidth);
@@ -376,9 +365,10 @@ export function buildAspectRatioNodePatch(
     }
     if (!targetRatio || !Number.isFinite(targetRatio) || targetRatio < 0 || node.result?.url) return { meta: nextMeta };
     const current = resolveNodeVisualSize(node);
-    const size = usesDefaultMediaSize(node)
+    const proposed = usesDefaultMediaSize(node)
         ? defaultMediaSize(targetRatio)
         : resolveAreaPreservingSize(current, targetRatio, getNodeSizeBounds(node.kind));
+    const size = cardPreviewSize({ ...node, size: proposed }, targetRatio) ?? proposed;
     return {
         meta: node.meta?.userResized === true ? { ...nextMeta, previewHeight: size.height } : nextMeta,
         size,

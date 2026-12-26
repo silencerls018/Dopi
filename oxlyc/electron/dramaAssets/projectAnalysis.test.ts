@@ -110,6 +110,8 @@ it("keeps list-only canvas jobs independent of installed writers and still suppo
   expect(requireAnalysis(root, projectId, selected.taskId).profile).toMatchObject({ promptSkillId: ink.id });
   const handWritten = await canvasStart({ rules: "使用本次手绘写法", promptSkill: ink.id });
   expect(handWritten).toMatchObject({ mode: "full", promptSource: "本次写词规则" });
+  expect(handWritten.modeInstruction).toContain("按用户模板保留完整成品正文，另在 edit_prompt");
+  expect(handWritten.modeInstruction).not.toContain("同一句换装指令");
   const manualTask = requireAnalysis(root, projectId, handWritten.taskId);
   expect(manualTask.profile).not.toHaveProperty("promptSkillId");
   expect(manualTask.promptSkillId).toBeUndefined();
@@ -457,6 +459,32 @@ it("retains the original episode and scene order when only part of an attachment
   expect((await prepareAnalysisImport(root, projectId, saved.taskId)).source.script).toBe(saved.units[0].text);
 });
 
+it('does not acknowledge a failed draft write or a renderer timeout during final repair', async () => {
+  const { taskId } = await run({ action: 'start', scenes: ['01'] });
+  const task = requireAnalysis(root, projectId, taskId);
+  const submit = (payload: unknown) => run({ action: 'submit', taskId, unitId: task.units[0].id, payload });
+  const storage = await import('./analysisStore');
+  const failedWrite = new Error('mock disk failure');
+  const save = vi.spyOn(storage, 'saveAnalysisTask').mockImplementationOnce(() => { throw failedWrite });
+  try {
+    await expect(submit({ rows: [] })).rejects.toBe(failedWrite);
+    expect(requireAnalysis(root, projectId, taskId).revision).toBe(task.revision);
+  } finally { save.mockRestore() }
+  const bad = firstScene();
+  bad.scene_index[0].source_heading = 'SC01 不存在的标题';
+  await expect(submit(bad)).rejects.toMatchObject({ performed: 'draft_saved' });
+  const failed = requireAnalysis(root, projectId, taskId);
+  expect(failed.failedFinal).toBeDefined();
+  const original = await import('./originalSkill');
+  const render = vi.spyOn(original, 'renderVerifiedMasterTable').mockRejectedValueOnce(new Error('原版总表校验超时'));
+  try {
+    const timeout = submit({ repairRevision: failed.revision, draft: firstScene() });
+    await expect(timeout).rejects.toThrow('原版总表校验超时');
+    await expect(timeout).rejects.not.toHaveProperty('performed');
+    expect(requireAnalysis(root, projectId, taskId).failedFinal).toEqual(failed.failedFinal);
+  } finally { render.mockRestore() }
+});
+
 it('repairs an accepted scene after final validation without rebuilding the task or resubmitting its last unit', async () => {
   const { taskId } = await run({ action: 'start', scenes: ['01', '03'] });
   const [first, last] = requireAnalysis(root, projectId, taskId).units;
@@ -465,10 +493,14 @@ it('repairs an accepted scene after final validation without rebuilding the task
   const submit = (unitId: string, payload: unknown) => run({ action: 'submit', unitId, payload, taskId });
   await submit(first.id, bad);
   const end = sceneDraft(2);
-  await expect(submit(last.id, end)).rejects.toThrow('status.recovery');
+  await expect(submit(last.id, end)).rejects.toMatchObject({
+    message: expect.stringContaining('status.recovery'), performed: 'draft_saved', taskId, unitId: last.id,
+  });
   const failed = requireAnalysis(root, projectId, taskId);
   expect(failed).toMatchObject({ completed: 1, status: 'collecting', error: expect.stringContaining('原文标题找不到') });
-  await expect(submit(last.id, end)).rejects.toThrow('status.recovery');
+  await expect(submit(last.id, end)).rejects.toMatchObject({
+    message: expect.stringContaining('status.recovery'), performed: 'draft_retained', revision: failed.revision,
+  });
   const status = await run({ action: 'status', taskId });
   expect(status.revision).toBe(failed.revision);
   const recovery = status.recovery as { units: { unitId: string; draftPath: string; sourcePath: string }[] };
@@ -482,7 +514,9 @@ it('repairs an accepted scene after final validation without rebuilding the task
   expect(JSON.parse(String((await run({ action: 'material', taskId, path: clue.draftPath })).text))).toEqual(bad);
   expect((await run({ action: 'material', taskId, path: clue.sourcePath })).text).toBe(first.text);
   await expect(submit(first.id, { repairRevision: failed.revision - 1, draft: good })).rejects.toThrow('版本已变化');
-  await expect(submit(first.id, { repairRevision: failed.revision, draft: { ...good, source_check: [] } })).rejects.toThrow('source_check 应为对象');
+  await expect(submit(first.id, { repairRevision: failed.revision, draft: { ...good, source_check: [] } })).rejects.toMatchObject({
+    message: expect.stringContaining('source_check 应为对象'), performed: 'draft_retained', unitId: first.id, revision: failed.revision + 1,
+  });
   const retry = await run({ action: 'next', taskId });
   expect(retry).toMatchObject({
     status: 'collecting', completed: 1, guide: expect.stringContaining('draft.json'),

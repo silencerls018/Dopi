@@ -41,7 +41,7 @@ import i18n from '../../../i18n'
 import { useProjectCanvasStore } from '../../project/projectCanvasStore'
 import { isDepthVideoNode, readDepthVideoSettings } from '../nodes/depthVideoNode'
 import { isProductionShot, prepareCanvasShot } from './sceneBlocking'
-import { ShotReferenceError } from './catalogTaskFailure'
+import { CatalogTaskFailure, ShotReferenceError } from './catalogTaskFailure'
 import { blockingNodeImageNotice, captureBlockingImage, deliverBlockingImage } from '../../../../electron/shared/blockingImageDelivery'
 import { shotBlockingDraftKey } from '../../../../electron/shared/shotBlockingDraft'
 
@@ -122,6 +122,8 @@ const DEFAULT_MAX_ATTEMPTS = 3
 const DEFAULT_BASE_DELAY_MS = 350
 
 function isRetryableGenerationError(error: unknown): boolean {
+  // A provider may say "timeout" in a final rejection. It already accepted the task.
+  if (error instanceof CatalogTaskFailure) return false
   if (error instanceof TypeError) return true
   if (!(error instanceof Error)) return false
   const candidate = error as RetryableGenerationError

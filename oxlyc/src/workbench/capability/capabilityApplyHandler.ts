@@ -2,6 +2,7 @@ import { useGenerationCanvasStore } from '../generationCanvas/store/generationCa
 import { canvasLayoutMetrics } from '../generationCanvas/store/canvasLayoutMetrics'
 import { canvasDraftAnchor, layoutCanvasDrafts } from '../generationCanvas/store/layoutCanvasDrafts'
 import { uniqueNodeCanvas } from '../../../electron/shared/canvasNodeLocation'
+import { promptNotApplied, VideoAssetReferenceError } from '../../../electron/shared/canvasPromptApply'
 import { compactCardCanvasNode } from '../../../electron/shared/drama/canvasCardImage'
 import { getActiveWorkbenchProjectId, isWorkbenchProjectPersistenceReady, persistActiveWorkbenchProjectNow } from '../project/workbenchProjectSession'
 import { sceneCanvasRequest } from '../../../electron/shared/sceneCanvasTool'
@@ -90,6 +91,7 @@ export async function handleCapabilityApply(op: string, payload: unknown): Promi
   // Resolve against this project's current names before the normal graph compare-and-swap.
   // Hold neither a stale scene entry nor a write permission across the directory read.
   const proposal = data.snapshot as GenerationCanvasSnapshot | undefined
+  const promptNodeId = op === 'canvas.apply' && typeof data.promptNodeId === 'string' ? data.promptNodeId : undefined
   const videoPrompts = op === 'canvas.apply' ? proposal?.nodes?.filter(n => n.kind === 'video' && n.prompt && hasVideoAssetSection(n.prompt)) : undefined
   if (proposal && videoPrompts?.length) {
     const state = useProjectCanvasStore.getState()
@@ -99,9 +101,16 @@ export async function handleCapabilityApply(op: string, payload: unknown): Promi
     const prior = new Map(original?.nodes?.map(n => [n.id, n]))
     const edits = videoPrompts.filter(n => n.prompt !== prior.get(n.id)?.prompt || n.meta?.capabilityGenerationId !== prior.get(n.id)?.meta?.capabilityGenerationId)
     if (edits.length && projectId && state.projectId === projectId) {
-      const resolved = await prepareVideoAssetPrompts(projectId, id,
-        edits.map(n => ({ prompt: n.prompt!, scene: n.title, bindings: n.meta?.videoAssetBindings ?? prior.get(n.id)?.meta?.videoAssetBindings,
-          pendingChoices: n.meta?.magicReferencePendingChoices ?? prior.get(n.id)?.meta?.magicReferencePendingChoices })), 'strict', proposal.nodes)
+      let resolved
+      try {
+        resolved = await prepareVideoAssetPrompts(projectId, id,
+          edits.map(n => ({ prompt: n.prompt!, scene: n.title, bindings: n.meta?.videoAssetBindings ?? prior.get(n.id)?.meta?.videoAssetBindings,
+            pendingChoices: n.meta?.magicReferencePendingChoices ?? prior.get(n.id)?.meta?.magicReferencePendingChoices })), 'strict', proposal.nodes)
+      } catch (error) {
+        if (promptNodeId && edits.length === 1 && edits[0].id === promptNodeId && error instanceof VideoAssetReferenceError)
+          return promptNotApplied(promptNodeId, error.issue, error.tag)
+        throw error
+      }
       const patches = new Map(edits.map((n, i) => [n.id, resolved[i]]))
       data.snapshot = { ...proposal, nodes: proposal.nodes.map(n => {
         const patch = patches.get(n.id)
@@ -260,7 +269,12 @@ export async function handleCapabilityApply(op: string, payload: unknown): Promi
       const name = (target ?? project.canvases?.find(entry => entry.id === graphId))?.name
       const graph = readGraph()
       const workbench = useWorkbenchStore.getState()
+      const session = data.forContext === true && !background && projectId && project.projectId === projectId
+        ? useGenerationCanvasStore.getState() : undefined
       return { ...graph, capabilityCanvasId: graphId,
+        ...(session && { capabilitySession: {
+          selectedNodeIds: [...session.selectedNodeIds], canUndo: session.canUndo, canRedo: session.canRedo,
+        } }),
         ...(data.forLayout === true && { capabilityLayout: canvasLayoutMetrics(graph.nodes, graphId) }),
         ...(!background && project.projectId === projectId && { capabilityCategoryId: workbench.activeCategoryId }),
         ...(data.requireActiveProject === true && { capabilityVisibleCategoryIds: workbench.categories.filter(cat => !cat.isHidden).map(cat => cat.id) }),
@@ -284,6 +298,7 @@ export async function handleCapabilityApply(op: string, payload: unknown): Promi
         if (expected.capabilityCanvasId !== graphId
           || ['nodes', 'edges', 'groups', 'selectedNodeIds'].some(k => !matchesExpectedGraph(current[k as keyof typeof current] ?? [], expected[k] ?? []))) {
           if (metrics) throw new Error('整理期间画布已有变化，已保留最新内容，请重新整理。')
+          if (promptNodeId) return promptNotApplied(promptNodeId, 'changed')
           throw new Error('画布已变化，组装结果已保存，请重试交付')
         }
         if (metrics && proposal && positionsOnly(current, proposal)) {

@@ -11,6 +11,7 @@ import { selectOutfitForDeletion } from './outfitChoiceText'
 import type { DramaAsset } from './model'
 import { OutfitChoices } from './OutfitChoices'
 import { PromptRevisionBar } from './PromptRevisionBar'
+import { PromptTextActions } from './PromptTextActions'
 import type { OutfitAdvisor } from './outfitRecommendations'
 
 type Props = {
@@ -167,6 +168,8 @@ export function OutfitReferenceField({ projectId, doc, asset, advisor, value, on
     {noteVisible && <div className="batch-reference-outfit">
       <div className="batch-reference-field-heading">
         {heading}
+        {editingPrompt && <PromptTextActions label="生图提示词" text={displayNote} field={notes}
+          onChange={disabled ? undefined : onNoteChange} />}
         {onRestore && <button type="button" className="batch-reference-reset" disabled={disabled}
           onClick={() => { setPicker(undefined); onRestore(); notes.current?.focus() }}>{dressing ? '重置' : '恢复原文'}</button>}
       </div>

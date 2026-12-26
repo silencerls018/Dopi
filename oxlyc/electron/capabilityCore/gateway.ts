@@ -7,9 +7,14 @@
 //   付费确认弹实时卡，真人点了才铸令牌。
 //
 // 这样「外部 agent 驱动生成」无论 app 开没开都走同一套 core 逻辑，只换网关——不存在并行版。
+import { createHash } from 'node:crypto'
+import path from 'node:path'
 import { readProject, saveProject } from '../projects/repository'
+import { getSettingsRoot } from '../settings/settingsRoot'
+import { withWorkspaceWriteLock } from '../workspace/workspaceWriteLock'
 import { mintSpendGrant } from '../spendGrant'
 import { normalizeSnapshot, type CanvasSnapshot } from './canvasGraph'
+import { checkPromptApplyReply } from '../shared/canvasPromptApply'
 import { uniqueNodeCanvas } from '../shared/canvasNodeLocation'
 import { compactCardCanvasNode, type CanvasCardScope } from '../shared/drama/canvasCardImage'
 import { isRendererAvailable, requestRenderer } from './rendererBridge'
@@ -48,9 +53,9 @@ export interface ProjectGateway {
   locateNode?(nodeId: string): Promise<string>
   readOtherReferenceCanvases?(targetCanvasId: string): Promise<NonNullable<CanvasCardScope['otherCanvases']>>
   /** 读当前画布文档快照（A 模式读运行中 store，B 模式读盘）。 */
-  readDoc(targetCanvasId?: string, options?: { forLayout?: boolean }): Promise<CanvasSnapshot>
+  readDoc(targetCanvasId?: string, options?: { forLayout?: boolean; forContext?: boolean }): Promise<CanvasSnapshot>
   /** 写回画布快照（A 模式应用进 store→实时刷新，B 模式落盘）。 */
-  apply(snapshot: CanvasSnapshot, expected?: CanvasSnapshot, targetCanvasId?: string, autoPlaceIds?: readonly string[]): Promise<void>
+  apply(snapshot: CanvasSnapshot, expected?: CanvasSnapshot, targetCanvasId?: string, autoPlaceIds?: readonly string[], promptNodeId?: string): Promise<void>
   /** Atomic, target-scoped result delivery. It must never replace a stale whole-canvas snapshot. */
   deliverGeneration?(delivery: CanvasGenerationDelivery, targetCanvasId?: string): Promise<CanvasGenerationReceipt>
   markGenerationPending?(delivery: CanvasGenerationDelivery, message: string, targetCanvasId?: string): Promise<void>
@@ -114,6 +119,14 @@ function writeDiskSnapshot(projectId: string, snapshot: CanvasSnapshot, targetCa
  * 两者都是「真人/脚本显式授权」,模型自己设不了 env → 红队信任边界不破。无授权 → null → runTask 硬闸拦。
  */
 export function createDiskGateway(projectId: string): ProjectGateway {
+  // Two headless MCP clients can run in separate processes. Take the same
+  // per-project lock before re-reading the baseline, never around remote work.
+  // Hash the normalized registry key, never a caller-provided directory name.
+  function commit<T>(change: () => T): T {
+    const key = createHash('sha256').update(projectId.trim()).digest('hex')
+    const dir = path.join(getSettingsRoot(), 'canvas-locks', key + '.lock')
+    return withWorkspaceWriteLock(dir, change, false, '项目画布写入冲突，请先重读画布核对结果，勿重复生成。')
+  }
   return {
     async readOtherReferenceCanvases(targetCanvasId) {
       const project = readProject(projectId)
@@ -133,23 +146,29 @@ export function createDiskGateway(projectId: string): ProjectGateway {
       return readDiskSnapshot(projectId, targetCanvasId)
     },
     async apply(snapshot, expected, targetCanvasId) {
-      if (expected && JSON.stringify(readDiskSnapshot(projectId, targetCanvasId)) !== JSON.stringify(expected)) throw new Error('画布已变化，保留组装结果，请重试交付')
-      writeDiskSnapshot(projectId, snapshot, targetCanvasId)
+      commit(() => {
+        if (expected && JSON.stringify(readDiskSnapshot(projectId, targetCanvasId)) !== JSON.stringify(expected)) throw new Error('画布已变化，保留组装结果，请重试交付')
+        writeDiskSnapshot(projectId, snapshot, targetCanvasId)
+      })
     },
     async deliverGeneration(delivery, targetCanvasId) {
       if (delivery.projectId !== projectId) throw new Error('生成结果不属于当前项目')
-      const current = readDiskSnapshot(projectId, targetCanvasId)
-      const existing = inspectGenerationDelivery(current, delivery)
-      if (existing) return existing
-      writeDiskSnapshot(projectId, mergeGenerationDelivery(current, delivery), targetCanvasId)
-      return { nodeIds: [delivery.nodeId], resultIds: delivery.results.map(result => result.id) }
+      return commit(() => {
+        const current = readDiskSnapshot(projectId, targetCanvasId)
+        const existing = inspectGenerationDelivery(current, delivery)
+        if (existing) return existing
+        writeDiskSnapshot(projectId, mergeGenerationDelivery(current, delivery), targetCanvasId)
+        return { nodeIds: [delivery.nodeId], resultIds: delivery.results.map(result => result.id) }
+      })
     },
     async markGenerationPending(delivery, message, targetCanvasId) {
       if (delivery.projectId !== projectId) throw new Error('生成结果不属于当前项目')
-      const current = readDiskSnapshot(projectId, targetCanvasId)
-      if (inspectGenerationDelivery(current, delivery)) return
-      writeDiskSnapshot(projectId, { ...current, nodes: current.nodes.map(node => node.id === delivery.nodeId
-        ? { ...node, status: 'recoverable', error: message, progress: undefined } : node) }, targetCanvasId)
+      commit(() => {
+        const current = readDiskSnapshot(projectId, targetCanvasId)
+        if (inspectGenerationDelivery(current, delivery)) return
+        writeDiskSnapshot(projectId, { ...current, nodes: current.nodes.map(node => node.id === delivery.nodeId
+          ? { ...node, status: 'recoverable', error: message, progress: undefined } : node) }, targetCanvasId)
+      })
     },
     async confirmSpend(info) {
       return process.env.OXLYC_LOOP_SPEND_OK === '1' ? mintSpendGrant({ nodeIds: [info.nodeId] }) : null
@@ -186,7 +205,7 @@ export function createHermesGateway(projectId: string, projectOpen: () => boolea
     readDoc: (id, options) => options ? canvas().readDoc(id, options) : canvas().readDoc(id),
     readOtherReferenceCanvases: id => canvas().readOtherReferenceCanvases!(id),
     locateNode: id => canvas().locateNode!(id),
-    apply: (snapshot, expected, id, autoPlaceIds) => canvas().apply(snapshot, expected, id, autoPlaceIds),
+    apply: (snapshot, expected, id, autoPlaceIds, promptNodeId) => canvas().apply(snapshot, expected, id, autoPlaceIds, promptNodeId),
     deliverGeneration: (delivery, id) => canvas().deliverGeneration!(delivery, id),
     markGenerationPending: (delivery, message, id) => canvas().markGenerationPending!(delivery, message, id),
     // 免费可撤：不弹方案卡，自动放行（与磁盘网关同口径）。
@@ -230,15 +249,19 @@ export function createRendererGateway(projectId: string): ProjectGateway {
     },
     async readDoc(targetCanvasId, options) {
       const raw = await requestRenderer('canvas.read-doc', { projectId, targetCanvasId, requireActiveProject: true,
-        ...(options?.forLayout && { forLayout: true }) }, RENDERER_APPLY_TIMEOUT_MS) as CanvasSnapshot
+        ...(options?.forLayout && { forLayout: true }),
+        ...(options?.forContext && { forContext: true }) }, RENDERER_APPLY_TIMEOUT_MS) as CanvasSnapshot
       const snapshot = normalizeSnapshot(raw)
+      if (options?.forContext && raw?.capabilitySession) snapshot.capabilitySession = raw.capabilitySession
       if (Array.isArray(raw?.capabilityVisibleCategoryIds)) snapshot.capabilityVisibleCategoryIds = raw.capabilityVisibleCategoryIds
       if (options?.forLayout && raw?.capabilityLayout) snapshot.capabilityLayout = raw.capabilityLayout
       return snapshot
     },
-    async apply(snapshot, expected, targetCanvasId, autoPlaceIds) {
-      await requestRenderer('canvas.apply', { projectId, snapshot, expected, targetCanvasId, requireActiveProject: true,
+    async apply(snapshot, expected, targetCanvasId, autoPlaceIds, promptNodeId) {
+      const result = await requestRenderer('canvas.apply', { projectId, snapshot, expected, targetCanvasId, requireActiveProject: true,
+        ...(promptNodeId && { promptNodeId }),
         ...(autoPlaceIds?.length && { autoPlaceIds }) }, RENDERER_APPLY_TIMEOUT_MS)
+      if (promptNodeId) checkPromptApplyReply(result, promptNodeId)
     },
     async deliverGeneration(delivery, targetCanvasId) {
       if (delivery.projectId !== projectId) throw new Error('生成结果不属于当前项目')

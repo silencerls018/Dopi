@@ -4,8 +4,8 @@
   --studio-inset: clamp(18px, 2.5vw, 36px);
   --studio-space: clamp(12px, 2.45dvh, 22px);
   --studio-line: color-mix(in srgb, var(--oxlyc-ink) 13%, transparent);
-  width: min(1200px, 100%);
-  height: min(828px, 100%);
+  width: min(1360px, 100%);
+  height: min(940px, 100%);
   border-radius: 18px;
   background: var(--drama-panel, var(--oxlyc-paper));
 }
@@ -37,7 +37,7 @@
 .drama-workspace .is-studio button.studio-close:hover { background: var(--oxlyc-ink-05); }
 .drama-batch-sheet .studio-body {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, .88fr) minmax(0, 1.12fr);
   grid-template-rows: minmax(0, 1fr);
   flex: 1 1 auto;
   gap: 0;
@@ -56,6 +56,18 @@
 }
 .studio-reference { border-inline-end: 1px solid var(--studio-line); }
 .studio-controls > * { flex: none; min-width: 0; }
+.studio-controls { overflow-anchor: none; scrollbar-gutter: stable; }
+.drama-workspace .is-studio .studio-controls:has(.studio-saved) > .studio-writing {
+  order: -1;
+  padding-top: 0;
+  margin-top: 0;
+  border-top: 0;
+}
+.studio-controls > .pending-card-prompt { order: -2; }
+.studio-reference-instruction { margin-block: 8px; font-size: 13px; color: var(--oxlyc-ink-80); }
+.studio-reference-instruction summary { cursor: pointer; padding-block: 5px; }
+.studio-reference-instruction p { white-space: pre-wrap; user-select: text; overflow-wrap: anywhere; line-height: 1.7; }
+.studio-controls:has(.studio-saved) > .studio-outfit:not(:empty) { margin-bottom: var(--studio-space); }
 .studio-image-prompt {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -115,6 +127,16 @@
 }
 .studio-writing { display: flex; flex-direction: column; padding-bottom: var(--studio-space); margin-bottom: var(--studio-space); border-bottom: 1px solid var(--studio-line); }
 .studio-writing > h3, .studio-controls > fieldset > legend { margin-bottom: clamp(6px, 1.4dvh, 14px); }
+.studio-writing > h3:has(.studio-prompt-sources) { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.drama-workspace .studio-writing .studio-prompt-sources {
+  padding: 3px 6px;
+  border: 0;
+  color: var(--oxlyc-accent);
+  font-size: 13px;
+  font-weight: 500;
+  background: transparent;
+}
+.drama-workspace .studio-writing .studio-prompt-sources:hover { background: var(--oxlyc-accent-soft); }
 .studio-writing .drama-batch-writer { min-width: 0; padding: 0; border: 0; }
 .studio-controls > :is(small, label, ul) { margin-top: 12px; font-size: 13px; line-height: 1.6; }
 .studio-controls > small { color: var(--oxlyc-ink-70); }
@@ -133,6 +155,25 @@
 }
 .studio-writing > .drama-writing-preview, .studio-writing > .drama-batch-inline-writing { margin-top: 12px; }
 .studio-saved { min-width: 0; margin-top: 10px; }
+.drama-workspace .is-studio .studio-controls .drama-writing-field > textarea,
+.drama-workspace .is-studio .studio-outfit .batch-reference-outfit:has(.prompt-copy) > textarea {
+  min-height: clamp(168px, 28dvh, 300px);
+  max-height: clamp(240px, 42dvh, 520px);
+  field-sizing: content;
+  padding: 14px 16px;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.72;
+  resize: vertical;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.drama-workspace .is-studio .studio-outfit .batch-reference-outfit:has(.prompt-copy) > textarea {
+  height: auto;
+  flex: 1 0 auto;
+}
+.studio-outfit .batch-reference-field-heading:has(.prompt-copy) { flex-wrap: wrap; gap: 8px; }
+.studio-outfit .batch-reference-field-heading .prompt-copy { margin-inline-start: auto; }
 .studio-writing:empty { display: none; }
 .studio-outfit-writing {
   margin-block: 14px var(--studio-space);
@@ -331,6 +372,7 @@
 @container drama-batch (max-width: 760px) {
   .drama-batch-sheet .studio-body { display: flex; flex-direction: column; overflow: auto; gap: 24px; }
   .studio-reference, .studio-controls { flex: none; overflow: visible; border: 0; }
+  .studio-body:has(.studio-saved) .studio-controls { order: -1; }
   .studio-reference { min-height: min(360px, 48dvh); }
   .studio-controls .studio-outfit { min-height: 172px; }
   .studio-stack { display: none; }

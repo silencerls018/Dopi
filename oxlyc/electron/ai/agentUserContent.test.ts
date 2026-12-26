@@ -8,6 +8,14 @@ import {
 const bytes = (): Uint8Array => new Uint8Array([1, 2, 3]);
 
 describe("modelSupportsImageInput", () => {
+  it("matches known deployment names without turning arbitrary o1 substrings into image support", () => {
+    for (const name of ['gpt-5', 'openai/gpt-5.4', 'gpt-5.2-2025-12-11', 'gpt-5-mini', 'o3', 'o4-mini']) {
+      expect(modelSupportsImageInput(name, null, {})).toBe(true)
+      expect(modelSupportsImageInput('alias', name, { supportsImageInput: false })).toBe(false)
+    }
+    for (const name of ['foo1bar', 'o1-mini', 'o3-mini', 'revision', 'gpt-5.42', 'gpt-5-text-only'])
+      expect(modelSupportsImageInput(name, null, undefined)).toBe(false)
+  })
   it("honors explicit meta.supportsImageInput", () => {
     expect(modelSupportsImageInput("whatever", null, { supportsImageInput: true })).toBe(true);
     expect(modelSupportsImageInput("gpt-4o", null, { supportsImageInput: false })).toBe(false);

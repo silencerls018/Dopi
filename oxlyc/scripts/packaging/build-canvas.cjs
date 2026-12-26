@@ -49,6 +49,8 @@ async function main() {
   copy('build/icon.ico');
   copy('build/icon.png');
   require('./prompt-library-distribution.cjs').prepareReleasePromptLibrary(stage);
+  const { CANVAS_CREATIVE_SKILLS } = require(path.join(stage, 'dist-electron/shared/canvasCreativeSkills.js'));
+  for (const { name } of CANVAS_CREATIVE_SKILLS) copy(`resources/canvas-creative-skills/${name}/SKILL.md`);
   copy('resources/writing-skills/cinematic-director');
   copy('resources/drama-master-table/drama-master-table.zip');
   copy('resources/film-crew-profiles-v2/profiles');

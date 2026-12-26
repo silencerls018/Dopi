@@ -1,5 +1,6 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
+import { vesperCloudBrightness } from '../canvasAppearancePreference'
 import type { CanvasViewport, CanvasViewportSource } from '../canvasViewportCommitter'
 import './illustrated.css'
 
@@ -11,17 +12,27 @@ const backgrounds = {
     image: './canvas-scenes/vesper.webp',
     load: (signal: AbortSignal) => import('./vesper').then(module => module.loadScene(signal)),
   },
+  vesperCloud: {
+    image: './canvas-scenes/nebula.webp',
+    load: (signal: AbortSignal) => import('./nebula').then(module => module.loadScene(signal)),
+  },
 }
 
 type Props = CanvasViewport & {
   mode: keyof typeof backgrounds
   animated: boolean
+  brightness?: number
   liveViewport?: CanvasViewportSource
 }
 
 type Status = 'static' | 'loading' | 'ready' | 'fallback'
 
-export function CanvasIllustratedBackground({ mode, animated, zoom, offset, liveViewport }: Props) {
+export function VesperCloudBackground({ animated, ...view }: Omit<Props, 'mode' | 'brightness'>) {
+  const brightness = vesperCloudBrightness.useValue()
+  return <CanvasIllustratedBackground {...view} mode="vesperCloud" animated={animated && brightness > 0} brightness={brightness} />
+}
+
+export function CanvasIllustratedBackground({ mode, animated, brightness, zoom, offset, liveViewport }: Props) {
   const { t } = useTranslation()
   const poster = React.useRef<HTMLImageElement>(null)
   const [status, setStatus] = React.useState<Status>(animated ? 'loading' : 'static')
@@ -35,7 +46,11 @@ export function CanvasIllustratedBackground({ mode, animated, zoom, offset, live
   React.useEffect(() => {
     const image = poster.current
     const stage = image?.closest<HTMLElement>('.generation-canvas-v2__stage')
-    if (!image || !stage || !animated) return
+    if (!animated) {
+      setStatus('static')
+      return
+    }
+    if (!image || !stage) return
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
     let active: AbortController | undefined
     const sync = () => {
@@ -85,7 +100,8 @@ export function CanvasIllustratedBackground({ mode, animated, zoom, offset, live
   }, [animated, mode, liveViewport])
 
   return <>
-    <div className="canvas-illustrated" data-illustrated-scene={mode} data-scene-status={status} aria-hidden="true">
+    <div className="canvas-illustrated" data-illustrated-scene={mode} data-scene-status={status} aria-hidden="true"
+      style={brightness === undefined ? undefined : { opacity: brightness / 100 }}>
       <img src={backgrounds[mode].image} ref={poster} alt="" draggable={false} />
     </div>
     {status === 'fallback' && <span className="canvas-illustrated__notice" role="status">

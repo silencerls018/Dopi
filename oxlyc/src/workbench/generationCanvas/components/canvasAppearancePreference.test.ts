@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   CANVAS_BACKGROUND_COLOR_VALUES,
   DEFAULT_CANVAS_APPEARANCE,
@@ -7,9 +7,38 @@ import {
   STARFIELD_STYLES,
   isStarfieldActive,
   setCanvasEndTimeBackground,
+  vesperCloudBrightness,
 } from './canvasAppearancePreference'
 
 describe('canvasAppearancePreference', () => {
+  it.each(['nebula', 'vesper', 'vesperCloud'])('restores %s as a distinct background after an upgrade', starfieldStyle => {
+    const saved = { style: 'grid', color: 'coolGray', starfield: true, starfieldStyle }
+    expect(normalizeCanvasAppearance(saved)).toEqual(saved)
+  })
+  it('stores Vesper Nebula brightness separately and keeps the old canvas preference intact', () => {
+    const appearanceKey = 'oxlyc.canvas-appearance.v1'
+    const brightnessKey = 'oxlyc.canvas-light.v1.vesperCloud.brightness'
+    const oldPreference = '{"starfield":true,"starfieldStyle":"nebula"}'
+    const data = new Map([[appearanceKey, oldPreference]])
+    vi.stubGlobal('window', { localStorage: {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => data.set(key, value),
+    } })
+    try {
+      expect(vesperCloudBrightness.read()).toBe(60)
+      expect(data.size).toBe(1)
+      vesperCloudBrightness.set(77)
+      expect(vesperCloudBrightness.read()).toBe(77)
+      expect(data.get(brightnessKey)).toBe('77')
+      expect(data.get(appearanceKey)).toBe(oldPreference)
+      for (const [raw, expected] of [['', 60], ['bad', 60], ['-4', 0], ['105', 100], ['78.6', 79]] as const) {
+        data.set(brightnessKey, raw)
+        expect(vesperCloudBrightness.read()).toBe(expected)
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
   it('can randomly enable every effect from an ordinary background without changing its settings', () => {
     const appearance = normalizeCanvasAppearance({ style: 'grid', color: 'mistBlue', starfieldStyle: 'nebula' })
     for (const [index, mode] of STARFIELD_STYLES.entries()) {

@@ -179,7 +179,7 @@ it('restricts independent conversations to explicit resources even for a cached 
   } finally { release() }
 })
 
-it('emits a checked destination failure with a recovery step but not for model or network errors', async () => {
+it('reports a checked destination failure without asking the user to resolve a missing tool review', async () => {
   const scope = { projectId: 'project', canvasId: 'current', threadId: 'turn' }
   const activity = vi.fn()
   const release = beginCanvasAssistantTurn({ ...scope, operationCanvasId: 'previous' }, activity)
@@ -200,7 +200,7 @@ it('emits a checked destination failure with a recovery step but not for model o
     const saved = sanitizeCanvasChatActivities(activity.mock.calls.map(([event]) => event))
     const blocked = saved.filter(a => a.blockedByDopi)
     expect(blocked).toHaveLength(3)
-    expect(blocked.at(-1)?.message).toContain('请说明要处理哪张画布')
+    expect(blocked.at(-1)?.message).toBe('助手尚未核实操作范围，这次操作未执行。')
     expect(blocked.at(-1)?.message).not.toContain('oxlyc_')
     expect(saved.at(-1)?.blockedByDopi).toBeUndefined()
     expect(sanitizeCanvasChatActivities([{ ...saved[1], status: 'done' }])[0].blockedByDopi).toBeUndefined()

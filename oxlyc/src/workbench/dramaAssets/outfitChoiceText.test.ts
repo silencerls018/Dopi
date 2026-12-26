@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { outfitSlot, showOutfitSlot } from '../../../electron/shared/drama/outfitSlot'
 import { lookRequirement } from '../../../electron/shared/drama/characterLook'
+import { wardrobePrefix } from '../../../electron/shared/drama/wardrobeEdit'
 import { ensureCharacterBases } from '../../../electron/shared/drama/characterBases'
 import { wardrobePromptIssue } from '../../../electron/shared/drama/wardrobeContext'
 import { importDramaMasterTable } from '../../../electron/shared/drama/model'
@@ -23,18 +24,18 @@ const note = showOutfitSlot(original)
 it('重新打开资产库保留拆解的换装动作，不误写入空白的原始提示词', () => {
   const reopened = ensureCharacterBases(library)
   expect(reopened.assets[1]).toMatchObject({ prompt: '', sourcePrompt: '', dependencies: [{ editPrompt: '脱下外套，穿上高跟鞋' }] })
-  expect(lookRequirement(reopened.assets[1], reopened.assets).text).toBe('脱下外套，穿上高跟鞋')
+  expect(lookRequirement(reopened.assets[1], reopened.assets).text).toBe(wardrobePrefix + '脱下外套，穿上高跟鞋')
 })
 
 it('脱掉的外套不能用来补全下一套衣服，确认后保持穿脱顺序和高跟鞋', () => {
   const requirement = lookRequirement(look, library.assets)
   expect(requirement.issue).toContain('服装参考图')
   expect(look.prompt).toBe('')
-  expect(requirement.text).toBe('脱下外套，穿上高跟鞋')
+  expect(requirement.text).toBe(wardrobePrefix + '脱下外套，穿上高跟鞋')
   const filled = fillOutfitSlot(requirement.text, look.outfitSuggestions![0])
-  expect(filled).toBe('脱下外套，换上浅蓝色收腰长裙，穿上高跟鞋')
+  expect(filled).toBe(wardrobePrefix + '脱下外套，换上浅蓝色收腰长裙，穿上高跟鞋')
   expect(lookRequirement(look, library.assets, filled).issue).toBeUndefined()
-  expect(lookRequirement(look, library.assets, undefined, true).text).toBe(requirement.text)
+  expect(lookRequirement(look, library.assets, undefined, true).text).toBe('脱下外套，穿上高跟鞋')
 })
 
 it('造型要求可以整句覆盖，也可以点选搭配只填入未知部分', () => {

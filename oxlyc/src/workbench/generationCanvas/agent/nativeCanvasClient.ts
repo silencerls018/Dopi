@@ -37,6 +37,8 @@ export function sendNativeCanvasMessage(input: {
   chatDraft?: string
   projectId: string; canvasId: string; threadId: string; message: string; model: string; skillIds: string[]
   agent?: NativeCanvasAgent
+  directApi?: import('../../../../electron/shared/nativeCanvas').NativeCanvasRequest['directApi']
+  recoveryDialogue?: import('../../../../electron/shared/canvasDialogue').CanvasDialoguePair[]
   draftToken?: string
   canvasTurnToken?: string
   expectedDoubaoAccount?: string
@@ -61,6 +63,7 @@ export function sendNativeCanvasMessage(input: {
   const skillIds = [...input.skillIds]
   const attachments = input.attachments?.map(item => ({ ...item, ...(item.source ? { source: { ...item.source } } : {}) }))
   const api = bridge()
+  if (input.directApi && !api.directApi) return Promise.reject(new Error('当前版本不支持 Dopi API 直连，请更新后重试。'))
   const requestId = crypto.randomUUID()
   return new Promise((resolve, reject) => {
     let text = '', settled = false, cancelled = false
@@ -117,12 +120,13 @@ export function sendNativeCanvasMessage(input: {
       ...(input.assetFeedbackCardId && { assetFeedbackCardId: input.assetFeedbackCardId }),
       ...(input.promptEdit && { promptEdit: { ...input.promptEdit } }),
       ...(input.chatDraft && { chatDraft: input.chatDraft }),
+      ...(input.recoveryDialogue?.length && !input.directApi && { recoveryDialogue: input.recoveryDialogue }),
       ...(input.assetReference && (input.assetFeedback || dramaContinuationReceiptIds(input.message, input.assetReference).length)
         && { assetReference: input.assetReference }),
       ...(input.draftToken && { draftToken: input.draftToken }),
       ...(input.canvasTurnToken && { canvasTurnToken: input.canvasTurnToken }),
       ...(input.expectedDoubaoAccount && { expectedDoubaoAccount: input.expectedDoubaoAccount }),
-      agent: input.agent || 'codex', message: input.message, model: input.model,
+      ...(input.directApi ? { directApi: input.directApi } : { agent: input.agent || 'codex' }), message: input.message, model: input.model,
       ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}), skillIds, selectedNodeIds: input.selectedNodeIds,
       ...(input.contextWindow !== undefined ? { contextWindow: input.contextWindow } : {}),
       ...(input.priorDocuments?.length ? { priorDocuments: input.priorDocuments } : {}),

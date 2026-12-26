@@ -85,6 +85,36 @@
   bottom: 8px;
 }
 .drama-workspace .drama-manual-art button + button { top: 6px; right: 6px; bottom: auto; padding: 5px; }
+.manual-candidates { min-width: 0; }
+.manual-candidates > div { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.manual-candidates > div :is(strong, button) { flex: none; }
+.manual-candidates > div small { color: var(--oxlyc-ink-60); }
+.drama-workspace .manual-candidates > div > button { margin-left: auto; padding: 3px 8px; font-size: 12px; }
+.manual-candidates ol {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  max-height: 275px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.manual-candidates li { position: relative; min-width: 0; border-radius: 8px; background: var(--drama-frost); border: 1px solid var(--oxlyc-line); }
+.manual-candidates li img { display: block; width: 100%; height: 96px; object-fit: contain; border-radius: 7px 7px 0 0; }
+.manual-candidates li > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  border-top: 1px solid var(--oxlyc-line);
+}
+.drama-workspace .manual-candidates li button { padding: 5px; min-height: 28px; border-color: transparent; background: transparent; }
+.drama-workspace .manual-candidates li > button { position: absolute; top: 4px; right: 4px; background: rgb(0 0 0 / 65%); color: white; }
+.drama-workspace .manual-candidates li button:enabled:hover { color: var(--oxlyc-accent); border-color: var(--oxlyc-accent); }
+.drama-workspace .manual-candidates li > button:enabled:hover { color: var(--oxlyc-danger); border-color: var(--oxlyc-danger); }
 .drama-manual-name { align-content: start; min-width: 0; padding-block: 2px; gap: 14px; }
 .drama-manual-name > label { min-width: 0; }
 .drama-workspace .drama-manual-name > label input { min-height: 38px; }
@@ -135,6 +165,8 @@
   .drama-manual-art { min-height: 104px; }
   .manual-image-column { display: flex; align-items: stretch; }
   .manual-image-column > * { flex: 1; }
+  .manual-image-column:has(> button + button) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .manual-image-column:has(> button + button) .drama-manual-art { grid-row: span 2; }
   .drama-manual-form footer { flex-wrap: wrap; justify-content: flex-end; }
   .manual-guidance { flex-basis: 100%; }
   .drama-manual-fields { gap: 12px; }

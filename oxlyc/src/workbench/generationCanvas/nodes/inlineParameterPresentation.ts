@@ -14,7 +14,7 @@ export function inlineParameterPresentation(node: Pick<GenerationCanvasNode, 'ki
   if (cached) return cached
   const archetype = resolveArchetypeForModel({ modelKey: String(meta.modelKey || ''), modelAlias: String(meta.modelAlias || ''), vendorKey: String(meta.modelVendor || meta.vendor || ''), meta })
   const specialized = archetype ? specializeArchetypeForVariant(archetype, currentArchetypeVariant(archetype, meta)?.id) : null
-  const controls: DynamicModelControl[] = specialized ? archetypeModeParams(currentArchetypeMode(specialized, meta)).map(control => ({ ...control, binding: 'parameter' })) : []
+  const controls: DynamicModelControl[] = specialized ? archetypeModeParams(currentArchetypeMode(specialized, meta), meta).map(control => ({ ...control, binding: 'parameter' })) : []
   const presentation = parameterPresentation(controls, meta, Boolean(archetype?.variants?.length) || !archetype)
   if (!controls.length) presentation.parts = inlineParameterSummary(meta, node.kind === 'video').map(part => part.value)
   cache.set(meta, presentation)

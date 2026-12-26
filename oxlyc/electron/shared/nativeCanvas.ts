@@ -5,6 +5,17 @@ import type { CanvasAssistantAttachment } from './canvasAttachments'
 /** Renderer/main contract for the independent native canvas assistant. */
 export const NATIVE_CANVAS_AGENTS = ['codex', 'workbuddy', 'qoder', 'gemini', 'doubao', 'doubaocli', 'trae', 'minimax', 'traedesktop', 'zcode'] as const
 export type NativeCanvasAgent = typeof NATIVE_CANVAS_AGENTS[number]
+export const WINDOWS_PATH_CLIENTS = ['doubao', 'doubaocli', 'traedesktop', 'trae', 'workbuddy', 'qoder', 'zcode'] as const
+export type WindowsPathClient = typeof WINDOWS_PATH_CLIENTS[number]
+export const supportsWindowsClientPath = (agent: string): agent is WindowsPathClient =>
+  (WINDOWS_PATH_CLIENTS as readonly string[]).includes(agent)
+export const WINDOWS_CLIENT_FILE_NAMES: Record<WindowsPathClient, string[]> = {
+  doubao: ['Doubao.exe'], doubaocli: ['doubao.exe'], traedesktop: ['Trae CN.exe'],
+  trae: ['traex.exe', 'traecli.exe', 'trae-cli.exe'], zcode: ['ZCode.exe'],
+  workbuddy: ['codebuddy.exe', 'codebuddy-code.exe', 'codebuddy'], qoder: ['Qoder.exe', 'Qoder CN.exe', 'qodercli.exe'],
+}
+export type ClientPathAction = 'status' | 'choose' | 'auto' | 'refresh'
+export type ClientPathStatus = { configured: string; resolved: string; cancelled?: boolean }
 export type CanvasAgentUsage = { agent: NativeCanvasAgent | 'hermes'; purpose: 'canvas' | 'drama' }
 export const NATIVE_CANVAS_AGENT_NAMES: Record<NativeCanvasAgent, string> = {
   codex: 'Codex', workbuddy: 'WorkBuddy', qoder: 'Qoder', gemini: 'Gemini', doubao: '豆包', doubaocli: '豆包官方 CLI',
@@ -45,6 +56,7 @@ export type NativeCanvasModels = {
 }
 /** Installation is local evidence; login is unknown until the user verifies it. */
 export type NativeCanvasConnectionStatus = {
+  configuredPath?: string
   installed: boolean
   authState: 'unknown' | 'required' | 'verified' | 'error'
   message: string
@@ -56,6 +68,10 @@ export type CanvasAccountInfo = { label?: string; canLogout: boolean }
 export type CanvasLogoutResult = NativeCanvasLoginResult & { cancelled?: boolean; signedOut?: boolean }
 export type NativeCanvasTextCompatibility = { enabled: boolean; warnings?: string[] }
 export type NativeCanvasRequest = {
+  /** Supplied only as a fallback for a missing local client mapping. */
+  recoveryDialogue?: import('./canvasDialogue').CanvasDialoguePair[]
+  /** Public selection and prior dialogue only. Credentials always come from the host. */
+  directApi?: { vendorKey: string; modelKey: string; history: Array<{ role: 'user' | 'assistant'; content: string }> }
   sceneReference?: import('./canvasScriptReference').CanvasScriptReference
   clarification?: import('./canvasChat').CanvasClarificationStep[]
   expectedDoubaoAccount?: string
@@ -93,6 +109,8 @@ export type NativeCanvasEvent =
   | { type: 'error'; message: string }
 export type SkillFolderResult = { ok: true; bytes: Uint8Array; count: number } | { ok: false; error: string }
 export type NativeCanvasBridge = {
+  clientPath?: (agent: NativeCanvasAgent, action: ClientPathAction) => Promise<ClientPathStatus>
+  readonly directApi?: true
   reserveTurn: (scope: CanvasTurnScope) => Promise<string>
   usage: () => Promise<CanvasAgentUsage[]>
   textCompatibility: () => Promise<NativeCanvasTextCompatibility>

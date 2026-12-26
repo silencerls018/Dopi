@@ -1,17 +1,19 @@
 import { basicPortraitPrompt } from './characterBases'
+import { isVisualWriter, visualWritingContext, type DramaVisualProfile } from './visualProfile'
 import { lookRequirement } from './characterLook'
 import { resolveWardrobeContext, wardrobePromptIssue } from './wardrobeContext'
 import type { PromptProfile } from './originalBreakdownMerge'
 import type { DramaAsset, DramaStatePrompt } from './model'
 import { includedProps } from './productionRules'
-import { dramaAssetImagePrompt, isWardrobeEdit, referenceChange, wardrobeEditPrompt } from './wardrobeEdit'
+import { dramaAssetImagePrompt, isWardrobeEdit, referenceChange, wardrobeEditPrompt, withWardrobeIdentity } from './wardrobeEdit'
 import { imagePromptBody } from './imagePromptBody'
+import { isUserPromptTemplate } from './importedPromptProfile'
 
 export type PromptChange = { asset: DramaAsset; statePrompts?: DramaStatePrompt[] } & Omit<DramaStatePrompt, 'label'>
 export const poolNames = { character: '人物资产', scene: '场景资产', prop: '道具资产' } as const
 
 export function assetWritingInput(asset: DramaAsset, referenceOverrides?: Record<string, { sourceName: string }>, outfitNotes?: Record<string, string>,
-  outfitReferences?: Record<string, { sourceName: string }>, libraryAssets: readonly DramaAsset[] = []) {
+  outfitReferences?: Record<string, { sourceName: string }>, libraryAssets: readonly DramaAsset[] = [], visualProfile?: DramaVisualProfile) {
   const wardrobe = wardrobeEditPrompt(asset)
   const chosen = asset.category === 'character' && referenceOverrides?.[asset.id]
   const clothing = asset.category === 'character' && outfitReferences?.[asset.id]
@@ -30,6 +32,9 @@ export function assetWritingInput(asset: DramaAsset, referenceOverrides?: Record
   if (clothing) references.splice(1, 0, { name: clothing.sourceName, editPrompt: '图2是服装参考。将其服装换到图1的人物身上，仅取服装款式、材质、颜色、图案与穿法。' })
   return {
     id: asset.id, category: poolNames[asset.category], name: asset.canonicalName, displayName: asset.name,
+    ...visualWritingContext(visualProfile, asset),
+    ...(asset.ageStage && { ageStage: asset.ageStage }),
+    ...(asset.identityFeatures && { identityFeatures: asset.identityFeatures }),
     subject: asset.subject, variant: asset.variant, states: asset.states, currentPrompt: clothing ? '' : chosen && !asset.dependencies.length ? outfit || asset.variant || ''
       : look ? '' : asset.category === 'character' ? dramaAssetImagePrompt(asset) : asset.prompt,
     ...(wardrobe !== undefined && { edit_kind: 'wardrobe' }),
@@ -44,15 +49,13 @@ export function assetWritingInput(asset: DramaAsset, referenceOverrides?: Record
   }
 }
 
-export function assetReviewPrompt(asset: DramaAsset, fields: Omit<DramaStatePrompt, 'label'>): PromptChange {
+export function assetReviewPrompt(asset: DramaAsset, fields: Omit<DramaStatePrompt, 'label'>, profile?: PromptProfile): PromptChange {
   const { prompt, negativePrompt: negative, editPrompt, ...language } = fields
   if (isWardrobeEdit(asset)) {
     const wardrobe = editPrompt || prompt
     if (!wardrobe.trim()) throw new Error('缺少具体的换装指令：' + asset.name)
-    return { asset, ...language, prompt: wardrobe, editPrompt: wardrobe, ...(negative && { negativePrompt: negative }) }
-  }
-  if (asset.category === 'character' && editPrompt) {
-    return { asset, ...language, prompt: editPrompt, editPrompt, ...(negative && { negativePrompt: negative }) }
+    return { asset, ...language, prompt: isUserPromptTemplate(profile) && prompt.trim() ? prompt : wardrobe,
+      editPrompt: wardrobe, ...(negative && { negativePrompt: negative }) }
   }
   if (asset.dependencies.length && !editPrompt) throw new Error('缺少参考图编辑提示词：' + asset.name)
   return { asset, ...language, prompt, ...(negative && { negativePrompt: negative }), ...(editPrompt && { editPrompt }) }
@@ -68,15 +71,19 @@ export function prepareAssetPrompt(change: PromptChange, profile: PromptProfile,
       return result.prompt
     }
     const prepare = (state: Omit<DramaStatePrompt, 'label'>) => {
-      if (!hasReferences && profile.mode === 'builtin') state.prompt = basicPortraitPrompt(state.prompt, state.promptLanguage)
+      if (!hasReferences && isVisualWriter(profile)) state.prompt = basicPortraitPrompt(state.prompt, state.promptLanguage)
       // Only built-in templates need portrait boilerplate stripped. A custom Skill owns every clause.
       if (hasReferences && profile.mode === 'builtin') {
-        state.prompt = referenceChange(state.prompt) || referenceChange(state.editPrompt || '') || dramaAssetImagePrompt(asset)
+        state.prompt = referenceChange(state.editPrompt || state.prompt) || dramaAssetImagePrompt(asset)
         if (state.editPrompt) state.editPrompt = referenceChange(state.editPrompt) || state.prompt
         if (!state.prompt) throw new Error('本次写词缺少具体的造型或状态变化。')
       }
       state.prompt = concrete(state.prompt)
       if (state.editPrompt) state.editPrompt = concrete(state.editPrompt)
+      if (hasReferences && isVisualWriter(profile) && isWardrobeEdit(asset)) {
+        state.prompt = withWardrobeIdentity(state.prompt)
+        if (state.editPrompt) state.editPrompt = withWardrobeIdentity(state.editPrompt)
+      }
     }
     prepare(change)
     change.statePrompts?.forEach(prepare)

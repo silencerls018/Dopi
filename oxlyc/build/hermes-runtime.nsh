@@ -34,13 +34,17 @@ Function ${PREFIX}DopiHermesPaths
       StrCpy $DopiHermesInstallDir $DopiHermesInstallDir -1
       Goto dopi_trim_separator
     ${EndIf}
-  StrCpy $DopiHermesRoot "$DopiHermesInstallDir.hermes-runtime"
-  StrCpy $DopiHermesSafety "ok"
   StrLen $0 $DopiHermesInstallDir
+  ; Do not let NSIS truncate the owner path into an unrelated location.
+  StrLen $1 ".hermes-runtime\${DOPI_HERMES_OWNER_FILE}"
+  IntOp $1 $1 + $0
   ${If} $0 <= 3
+  ${OrIf} $1 >= ${NSIS_MAX_STRLEN}
     StrCpy $DopiHermesSafety "unsafe"
     Return
   ${EndIf}
+  StrCpy $DopiHermesRoot "$DopiHermesInstallDir.hermes-runtime"
+  StrCpy $DopiHermesSafety "ok"
   ${GetParent} $DopiHermesRoot $0
   dopi_ancestor_loop:
     System::Call 'kernel32::GetFileAttributesW(w r0) i.r1'
@@ -284,27 +288,27 @@ Function DopiHermesPrepareRoot
       Return
     ${EndIf}
   ${EndIf}
-  ClearErrors
-  FileOpen $0 "$DopiHermesRoot\${DOPI_HERMES_OWNER_FILE}" w
-  ${If} ${Errors}
+  ; CREATE_NEW protects an existing owner marker even if another instance
+  ; created it between our directory check and this write.
+  System::Call 'kernel32::CreateFileW(w "$DopiHermesRoot\${DOPI_HERMES_OWNER_FILE}", i 0x40000000, i 0, p 0, i 1, i 0x80, p 0) p.r0'
+  ${If} $0 = -1
     StrCpy $DopiHermesSafety "unwritable"
     Return
   ${EndIf}
   ; Unicode BOM makes the Windows INI APIs preserve Chinese install paths.
-  FileWriteWord $0 0xFEFF
+  FileWriteUTF16LE /BOM $0 "[runtime]$\r$\nschema=${DOPI_HERMES_SCHEMA}$\r$\nappId=${APP_ID}$\r$\n"
+  FileWriteUTF16LE $0 "installDir=$DopiHermesInstallDir$\r$\n"
   FileClose $0
-  WriteINIStr "$DopiHermesRoot\${DOPI_HERMES_OWNER_FILE}" "runtime" "schema" "${DOPI_HERMES_SCHEMA}"
-  WriteINIStr "$DopiHermesRoot\${DOPI_HERMES_OWNER_FILE}" "runtime" "appId" "${APP_ID}"
-  WriteINIStr "$DopiHermesRoot\${DOPI_HERMES_OWNER_FILE}" "runtime" "installDir" "$DopiHermesInstallDir"
   dopi_existing_root:
     Call DopiHermesValidateOwnedRoot
 FunctionEnd
 !macro customInstall
+  ; The companion is optional. Do not adopt a foreign directory or redirect
+  ; the runtime into user data. Hermes retries its own checks when requested.
   Call DopiHermesPrepareRoot
   ${If} $DopiHermesSafety != "ok"
-    MessageBox MB_OK|MB_ICONSTOP "无法安全准备安装位置旁的 Hermes 运行目录。请使用当前用户可写的安装位置，并保留已有的不明目录。程序不会改用 C 盘用户目录。" /SD IDOK
-    SetErrorLevel 2
-    Abort
+    DetailPrint "无法安全准备 Hermes 运行目录，继续安装 Dopi。使用 Hermes 时请检查安装位置和写入权限。"
+    ClearErrors
   ${EndIf}
 !macroend
 !endif

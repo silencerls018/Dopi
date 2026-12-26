@@ -8,9 +8,10 @@ import { BOT_PICKER_PROVIDER_KEY, LOOPBACK_ENDPOINT_PROVIDER_KEY } from '../ai/h
 import { renameSyncWithRetry } from '../jsonFile';
 import { assertTextVendorCompatibility, isLegacyNativeTextVendor, LEGACY_NATIVE_TEXT_VENDORS, NativeTextCompatibilityDisabledError } from '../shared/legacyNativeTextBridge';
 import { isNativeTextBridgeEnabled } from '../settings/nativeTextCompatibility';
+import { botProviderKeyEnv, botTransport, catalogProviderName } from './botCatalogProvider';
 
 export const BOT_SELECTION_FILE = '.oxlyc-bot-model-selection.json';
-export const catalogProviderName = (vendor: string) => `oxlyc-bot-${crypto.createHash('sha256').update(vendor).digest('hex').slice(0, 16)}`;
+export { catalogProviderName };
 const legacyBridgeProviders = new Set(['openai-api', 'custom', 'oxlyc-loopback', 'oxlyc-bot-text']);
 export function legacyBotModelVendor(target: { provider?: unknown; model?: unknown }, doc?: ReturnType<typeof modelDocument>['doc']): string | undefined {
   const provider = String(target.provider || '').replace(/^custom:/, '');
@@ -58,10 +59,10 @@ export function readBotSelection(home: string): BotModelSelection {
 export function stageBotProvider(home: string, vendorKey: string, runtime: RoleApiRuntime) {
   assertTextVendorCompatibility(vendorKey, isNativeTextBridgeEnabled());
   const name = catalogProviderName(vendorKey);
-  const keyEnv = `OXLYC_BOT_${name.slice('oxlyc-bot-'.length).toUpperCase()}_API_KEY`;
+  const keyEnv = botProviderKeyEnv(name);
   const { file, doc } = modelDocument(home);
   doc.setIn(['providers', name], { base_url: runtime.baseUrl,
-    transport: runtime.provider === 'anthropic' ? 'anthropic_messages' : runtime.apiType === 'openai-responses' ? 'codex_responses' : 'chat_completions',
+    transport: botTransport(runtime),
     key_env: keyEnv, default_model: runtime.model });
   const envFile = path.join(home, '.env');
   const previous = fs.existsSync(envFile) ? fs.readFileSync(envFile, 'utf8') : '';

@@ -193,15 +193,50 @@ test('real NSIS rejects --delete-app-data before removing the application or its
   assert(fs.existsSync(path.join(c.install, 'fixture-program.txt')));
   verifyRuntime(c); verifyData(c);
 });
-test('real NSIS does not adopt a pre-existing nonempty unmarked companion', { skip: !windows }, () => {
+function installWithoutCompanion(c) {
+  assert.equal(launch(fixture.installer, ['/S', '/D=' + inTask(c.install)]), 0);
+  assert(fs.existsSync(path.join(c.install, 'fixture-program.txt')));
+  const exe = inTask(path.join(c.base, 'Uninstall-Copy.exe'));
+  fs.copyFileSync(path.join(c.install, 'Uninstall DOPI Fixture.exe'), exe);
+  assert.equal(uninstall(c, exe, ['--updated']), 0);
+  assert.equal(launch(fixture.installer, ['/S', '/D=' + inTask(c.install)]), 0);
+  assert(fs.existsSync(path.join(c.install, 'fixture-program.txt')));
+  // The optional cleanup section still refuses unowned runtime content.
+  assert.equal(uninstall(c, exe), 2);
+  assert(!fs.existsSync(path.join(c.install, 'fixture-program.txt')));
+  verifyData(c);
+}
+test('real NSIS installs and upgrades Dopi without adopting a nonempty unmarked companion', { skip: !windows }, () => {
   const c = casePaths('unmarked');
   fs.mkdirSync(c.runtime, { recursive: true });
   const unknown = path.join(c.runtime, 'my-role.txt');
   fs.writeFileSync(unknown, 'Preserve unknown role');
-  assert.equal(launch(fixture.installer, ['/S', '/D=' + c.install]), 2);
+  installWithoutCompanion(c);
   assert(!fs.existsSync(c.owner));
   assert.equal(fs.readFileSync(unknown, 'utf8'), 'Preserve unknown role');
-  verifyData(c);
+});
+test('real NSIS skips a conflicting file in place of an optional runtime', { skip: !windows }, () => {
+  const c = casePaths('blocked-by-file');
+  fs.writeFileSync(c.runtime, 'unrelated file');
+  installWithoutCompanion(c);
+  assert.equal(fs.readFileSync(c.runtime, 'utf8'), 'unrelated file');
+});
+test('real NSIS does not claim another product runtime when installing Dopi', { skip: !windows }, () => {
+  const c = casePaths('foreign-install');
+  fs.mkdirSync(c.runtime, { recursive: true });
+  fs.writeFileSync(c.owner, ini(c.install).replace('com.oxlyc.app', 'com.other.app'), 'utf16le');
+  const marker = digest(c.owner);
+  installWithoutCompanion(c);
+  assert.equal(digest(c.owner), marker);
+});
+test('real NSIS skips a junction without writing a marker in its empty target', { skip: !windows }, () => {
+  const c = casePaths('redirected-install');
+  const other = inTask(path.join(c.base, 'empty-other'));
+  fs.mkdirSync(other);
+  fs.symlinkSync(other, c.runtime, 'junction');
+  installWithoutCompanion(c);
+  assert(fs.lstatSync(c.runtime).isSymbolicLink());
+  assert.deepEqual(fs.readdirSync(other), []);
 });
 test('the same include leaves other product identities unchanged', { skip: !windows }, () => {
   const other = buildFixture(path.join(task, 'compiled-other'), 'com.other.app');

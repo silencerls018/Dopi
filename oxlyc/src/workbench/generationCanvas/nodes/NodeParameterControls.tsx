@@ -10,7 +10,6 @@ import { type ModelParameterControl } from '../../../config/modelCatalogMeta'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import {
   getGenerationNodeExecutionKind,
-  isAudioLikeGenerationNodeKind,
   isImageLikeGenerationNodeKind,
   isVideoLikeGenerationNodeKind,
 } from '../model/generationNodeKinds'
@@ -85,6 +84,7 @@ import {
   preferredVideoAspect,
 } from './aspectRatio'
 import { buildNodeModelChangePatch } from './buildNodeModelChangePatch'
+import { rememberNodeGenerationChoice } from './nodeGenerationMemory'
 import { planCanvasAssetReference } from './planCanvasAssetReference'
 import { resolveReferenceAsset } from './resolveAssetPick'
 import { archetypeForNode } from '../agent/referenceEdgeCapability'
@@ -146,11 +146,8 @@ export default function NodeParameterControls({
   const [uploadingArrayKey, setUploadingArrayKey] = React.useState('')
   const isImageLike = isImageLikeGenerationNodeKind(node.kind)
   const isVideoLike = isVideoLikeGenerationNodeKind(node.kind)
-  // C5：文本节点也是可生成节点（executionKind:'text'）——要渲染模型选择器，否则没处选模型。
-  const isTextLike = getGenerationNodeExecutionKind(node.kind) === 'text'
-  // 声音节点同为可生成节点：要走模型自动选择(选到「声音」档案)→ ModeBar(配音/转写)+ 参数才显现。
-  const isAudioLike = isAudioLikeGenerationNodeKind(node.kind)
-  const isGenerationNode = isImageLike || isVideoLike || isTextLike || isAudioLike
+  // 文本、音频、3D 模型都走同一套选择器。不能仅按图片和视频的参考能力判断。
+  const isGenerationNode = isImageLike || Boolean(getGenerationNodeExecutionKind(node.kind))
 
   // 模型寻址链单源在 parameterControlModel.nodeSelectedModelAddress（报错卡自定义调用入口共用）。
   // 必须带上节点存的 vendor 寻址：两个中转站可提供同名 modelKey，裸身份匹配永远命中数组首条
@@ -234,6 +231,7 @@ export default function NodeParameterControls({
       vendor,
     })
     updateNode(node.id, patch)
+    rememberNodeGenerationChoice(node.kind, getLatestMeta(), modelOptions)
     if (patch.meta.pendingAspectRatio) {
       showInfoToast(t('generationCommon.parameters.unsupportedAspect', { ratio: patch.meta.pendingAspectRatio }))
     }
@@ -276,30 +274,20 @@ export default function NodeParameterControls({
 
   if (!isGenerationNode) return null
 
-  const handleParameterControlChange = (control: ModelParameterControl, value: string) => {
-    const parsed = parseControlInput(control, value)
-    const patch: Record<string, unknown> = { [control.key]: parsed }
+  const handleControlChange = (control: ModelParameterControl | DynamicCatalogControl, value: string) => {
+    const parsed = 'type' in control ? parseControlInput(control, value) : value
+    const patch: Record<string, unknown> = 'type' in control
+      ? { [control.key]: parsed }
+      : defaultPatchForCatalogControl({ ...control, defaultValue: value })
     if (isVideoLike && parameterGroup(control) === 'duration') patch.videoDurationFromTitle = false
-    if (control.key === 'voice_id') patch.elevenLabsVoiceMode = 'existing'
+    if ('type' in control && control.key === 'voice_id') patch.elevenLabsVoiceMode = 'existing'
     const aspect = manualAspectPatch(control, parsed)
     if (aspect) {
       updateAspectRatioMeta({ ...patch, ...aspect }, parseAspectRatioValue(aspect.aspect_ratio))
-      return
+    } else {
+      updateMeta(patch)
     }
-    updateMeta(patch)
-  }
-
-  const handleCatalogControlChange = (control: DynamicCatalogControl, value: string) => {
-    const aspect = manualAspectPatch(control, value)
-    const patch = {
-      ...defaultPatchForCatalogControl({ ...control, defaultValue: value }),
-      ...(isVideoLike && parameterGroup(control) === 'duration' ? { videoDurationFromTitle: false } : {}),
-    }
-    if (aspect) {
-      updateAspectRatioMeta({ ...patch, ...aspect }, parseAspectRatioValue(aspect.aspect_ratio))
-      return
-    }
-    updateMeta(patch)
+    rememberNodeGenerationChoice(node.kind, getLatestMeta(), modelOptions, control)
   }
 
   // 切生成方式：只改 modeId，参考值全局保留（切回照片还在）；互斥发生在传输投影。
@@ -313,6 +301,7 @@ export default function NodeParameterControls({
   const handleVariantSwitch = (variantId: string) => {
     if (!archetype) return
     updateNode(node.id, { meta: applyArchetypeVariantSwitch(getLatestMeta(), archetype, variantId) })
+    rememberNodeGenerationChoice(node.kind, getLatestMeta(), modelOptions)
     setOpenSlotKey('')
   }
 
@@ -686,8 +675,8 @@ export default function NodeParameterControls({
         lastSubmittedSeed={node.result?.provenance?.provider === selectedModelOption?.vendor
           && node.result?.provenance?.modelKey === selectedModelOption?.modelKey ? node.result?.provenance?.seed : undefined}
         onModelChange={handleModelChange}
-        onCatalogControlChange={handleCatalogControlChange}
-        onParameterControlChange={handleParameterControlChange}
+        onCatalogControlChange={handleControlChange}
+        onParameterControlChange={handleControlChange}
         variantChoices={showVariantBar ? variantChoices : []}
         activeVariantId={activeVariantId}
         onVariantSelect={handleVariantSwitch}

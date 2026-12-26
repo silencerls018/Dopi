@@ -5,7 +5,7 @@ import { isCanvasLogoutClient, isCanvasSetupClient } from '../../shared/canvasCl
 import { isNativeCanvasAgent, type CanvasLogoutResult, type NativeCanvasAgent } from '../../shared/nativeCanvas'
 import type { createCanvasClientSetup } from './clientSetup'
 import type { createNativeCanvasConnections } from './connections'
-import { beginAccountChange } from './usage'
+import { accountChanging, beginAccountChange } from './usage'
 import { nativeAccountGuard } from '../nativeAccountGuard'
 
 function owner(event: IpcMainInvokeEvent) {
@@ -32,7 +32,10 @@ export function registerCanvasAccounts(setup: ReturnType<typeof createCanvasClie
     logins.set(agent, result)
     return result
   }
-  ipcMain.handle('oxlyc:native-canvas:login', (_event, agent: unknown, region: unknown) => login(agent, region))
+  ipcMain.handle('oxlyc:native-canvas:login', (_event, agent: unknown, region: unknown) => {
+    if (isNativeCanvasAgent(agent) && accountChanging(agent)) return { ok: false, error: uiText('canvasAccountWait') }
+    return login(agent, region)
+  })
   ipcMain.handle('oxlyc:native-canvas:account-info', async (event, agent: unknown) => {
     if (!owner(event) || !isNativeCanvasAgent(agent)) return { canLogout: false }
     const guard = nativeAccountGuard(agent)

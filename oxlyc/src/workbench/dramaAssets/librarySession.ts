@@ -1,4 +1,6 @@
 import { ensureCharacterBases } from '../../../electron/shared/drama/characterBases'
+import { bindProjectPalette, restoreVisualProfiles } from '../../../electron/shared/drama/visualProfile'
+import { activePalettePack } from './palette/paletteLibrary'
 import { useCallback, useSyncExternalStore } from 'react'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { activeDramaGenerationAssets, watchDramaGenerationAssets, type DramaGenerationRecord } from './generation'
@@ -82,7 +84,7 @@ export class LibrarySession {
         }
         // Reopening the workspace may reattach to a preview captured before it was closed.
         const document = !this.state.loading && data.revision === this.revision ? this.state.document
-          : data.document && { ...data.document, library: ensureCharacterBases(data.document.library) }
+          : data.document && { ...data.document, library: ensureCharacterBases(restoreVisualProfiles(data.document.library, activePalettePack())) }
         this.revision = data.revision
         this.publish({ document, loading: false, error: '' })
       } catch (e) {
@@ -95,7 +97,10 @@ export class LibrarySession {
       const next = change(this.state.document)
       if (next === this.state.document && finishDraftRevision === undefined && !analysis) return
       try {
-        const saved = await saveDramaLibrary(this.projectId, this.revision, next, finishDraftRevision, analysis)
+        const library = next && next.library !== this.state.document?.library
+          ? bindProjectPalette(next.library, activePalettePack()) : next?.library
+        const prepared = next && library && library !== next.library ? { ...next, library } : next
+        const saved = await saveDramaLibrary(this.projectId, this.revision, prepared, finishDraftRevision, analysis)
         this.revision = saved.revision
         this.publish({ document: saved.document })
       } catch (e) {

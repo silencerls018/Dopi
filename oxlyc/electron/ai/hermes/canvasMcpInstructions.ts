@@ -1,6 +1,7 @@
-import { canvasMarkdownDeliveryGuidance } from '../../shared/canvasOperatingGuidance'
+import { canvasMarkdownDeliveryGuidance, canvasQuestionGuidance } from '../../shared/canvasOperatingGuidance'
 
 export const hermesCanvasReadGuidance = [
+  canvasQuestionGuidance,
   '只在需要核对用户指定的资料时查询 oxlyc_canvas_directory，用 oxlyc_canvas_run 读取原文。资料已齐就直接作答。不要沿用之前的生成、编辑或提交指令。',
   '在聊天中交付绘图或视频提示词时，按用户或所选 Skill 要求的格式提供。没有指定格式时，每条完整提示词放在单独的 prompt 代码块中，编号和说明留在块外。',
 ].join('\n')
@@ -22,7 +23,7 @@ export function canvasMcpInstructions(projectId: string): string {
     '旧版 read_canvas_state、set_node_prompt、create_canvas_nodes 等渲染端工具没有挂载到 Hermes，不调用这些旧名称。',
     '节点修改用 oxlyc_set_node_prompt。传 projectId、nodeId、prompt 和读到的 version。跨子项目时，读取、修改和读回都传目标的 targetCanvasId。用户要求改名时才传 title。',
     canvasMarkdownDeliveryGuidance,
-    '用户明确要求写回节点时更新该节点；只要求重写提示词时在聊天里给稿。资产卡和画布节点都可能符合时，先用 oxlyc_ask_user 列出选项，等待选择。用户要求建视频节点时，每个生成单元默认一个节点，多版本按用户要求处理。以真实回执说明草稿与实际生成媒体的状态。',
+    '用户明确要求写回节点时更新该节点。只要求重写提示词时在聊天里给稿。需要写回时先按上下文和实际内容定位，仍有多个合理目标才用 oxlyc_ask_user 列出真实候选并等待选择。用户要求建视频节点时，每个生成单元默认一个节点，多版本按用户要求处理。以真实回执说明草稿与实际生成媒体的状态。',
     '可用工具未直接显示不等于没有能力：先用工具搜索确认。若搜索或执行失败，报告实际错误，不冒充成功，不用看板任务替代画布编辑。',
   ].join('\n')
 }

@@ -2,6 +2,7 @@ import React from 'react'
 import { createPortal } from 'react-dom'
 import { IconArrowsDiagonal, IconCheck, IconChevronDown, IconMessageCircle, IconPhoto, IconWand, IconX } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
+import { getDesktopBridge } from '../../../../desktop/bridge'
 import { canvasChatAgents } from '../../agent/nativeCanvasAgents'
 import hermesLogo from '../../../../assets/account-login/hermes.png'
 import type { NativeCanvasAgent } from '../../agent/nativeCanvasClient'
@@ -13,9 +14,9 @@ import { mountPetDialog } from './petDialogWindow'
 import { petCueLabel, petWorkLabel, petWorking, type PetWorkCue, type PetWorkPhase } from './petWork'
 import './petDialog.css'
 
-type Backend = 'hermes' | NativeCanvasAgent
+type Backend = 'direct' | 'hermes' | NativeCanvasAgent
 type AgentProps = { current: Backend; disabled: boolean; onPick: (value: Backend) => void }
-const agents = [{ id: 'hermes', name: 'Hermes', logo: hermesLogo, supported: true }, ...canvasChatAgents] as const
+const agents = [{ id: 'direct', name: 'Dopi API', logo: '', supported: true }, { id: 'hermes', name: 'Hermes', logo: hermesLogo, supported: true }, ...canvasChatAgents] as const
 
 // Use the pet's position just once, when opening. Walking must never move
 // an answer button under the pointer or pull the composer away from the user.
@@ -113,7 +114,7 @@ function PetAgentPicker({ current, disabled, onPick }: AgentProps) {
   return <>
     <button type="button" data-pet-agent={current} ref={trigger} aria-label={label + ' · ' + active.name} title={label} disabled={disabled}
       aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
-      <img src={active.logo} alt="" draggable={false} /><strong>{active.name}</strong>
+      {active.logo && <img src={active.logo} alt="" draggable={false} />}<strong>{active.name}</strong>
       <IconChevronDown size={13} aria-hidden="true" />
     </button>
     {open && container && createPortal(<div data-pet-picker="" id={id} ref={menu} role="dialog" aria-label={label}
@@ -122,9 +123,9 @@ function PetAgentPicker({ current, disabled, onPick }: AgentProps) {
         <button type="button" aria-label={en ? 'Close' : '关闭选择'} onClick={close}><IconX size={16}/></button>
       </div>
       <div className="pet-dialog__agents">
-        {agents.map(item => <button type="button" key={item.id} aria-label={item.name}
+        {agents.filter(item => item.id !== 'direct' || current === 'direct' || getDesktopBridge()?.nativeCanvas?.directApi).map(item => <button type="button" key={item.id} aria-label={item.name}
           disabled={!item.supported || disabled} aria-pressed={current === item.id} onClick={() => choose(item.id)}>
-          <img src={item.logo} alt="" draggable={false} /><span>{item.name}</span>{current === item.id && <IconCheck size={14} />}
+          {item.logo && <img src={item.logo} alt="" draggable={false} />}<span>{item.name}</span>{current === item.id && <IconCheck size={14} />}
         </button>)}
       </div>
     </div>, container)}

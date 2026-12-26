@@ -43,10 +43,11 @@ function garden(still = false, isBlocked?: () => boolean) {
       return animation
     },
   } as unknown as HTMLButtonElement
+  const ball = { style: {}, animate: vi.fn(() => ({ cancel: vi.fn() })) } as unknown as HTMLElement
   const frames: PuppyFrame[] = []
-  const life = startPuppyLife({ host, button, ball: {} as HTMLElement, memory: {}, owner: () => friend,
+  const life = startPuppyLife({ host, button, ball, memory: {}, owner: () => friend,
     show: frame => frames.push(frame), still, isBlocked })
-  return { life, frames, friend }
+  return { life, frames, friend, ball }
 }
 
 function reunion() {
@@ -189,16 +190,39 @@ it('rests at the post, then plays a rotating set of games after a single release
   vi.advanceTimersByTime(80000)
   expect(frames.every(frame => frame.tethered)).toBe(true)
   expect(frames.map(frame => frame.pose)).toEqual(expect.arrayContaining(['sleep', 'lie', 'eat']))
+  expect(frames.map(frame => frame.game)).toEqual(expect.arrayContaining(['sneeze', 'dream']))
   frames.length = 0
   life.action('release')
   vi.advanceTimersByTime(180000)
   expect(frames.every(frame => !frame.tethered && !frame.caged)).toBe(true)
-  expect(frames.map(frame => frame.game)).toEqual(expect.arrayContaining(['zoom', 'roam', 'roll', 'feed', 'trick']))
+  expect(frames.map(frame => frame.game)).toEqual(expect.arrayContaining(['zoom', 'roam', 'roll', 'feed', 'trick', 'bounce', 'sneeze', 'dream']))
   expect(frames.map(frame => frame.pose)).toEqual(expect.arrayContaining(['sniff', 'bite', 'mark', 'shake', 'run']))
   life.scene('hidden')
   expect(vi.getTimerCount()).toBe(0)
   life.scene('ready')
   expect(frames.at(-1)?.tethered).toBe(false)
+  life.destroy()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('reserves meal and nap times, then stops the little ball on a work interruption', () => {
+  const { life, frames, friend, ball } = garden()
+  for (const pose of ['eat', 'sleep']) {
+    advanceUntil(() => frames.at(-1)?.pose === pose && frames.at(-1)?.game === 'rest')
+    expect(life.romp(vi.fn(), true)).toBeUndefined()
+  }
+  life.action('release')
+  for (let i = 0; i < 120 && ball.hidden; i++) vi.advanceTimersToNextTimer()
+  expect(frames.at(-1)).toMatchObject({ game: 'bounce', pose: 'pat' })
+  expect(ball.hidden).toBe(false)
+  expect(ball.animate).toHaveBeenCalledOnce()
+  expect(life.romp(vi.fn(), true)).toBeUndefined()
+  friend.busy = true
+  life.interrupt()
+  expect(ball.hidden).toBe(true)
+  vi.advanceTimersByTime(60000)
+  expect(ball.animate).toHaveBeenCalledOnce()
+  expect(frames.at(-1)?.game).toBe('rest')
   life.destroy()
   expect(vi.getTimerCount()).toBe(0)
 })
@@ -222,10 +246,12 @@ it('cannot start a game while locked or working, even after waiting or switching
 })
 
 it.each([
-  { game: 'nose', poses: ['sniff', 'lick', 'pat'] },
-  { game: 'pounce', poses: ['bow', 'jump', 'roll', 'sit'] },
-  { game: 'nap', poses: ['lie', 'sleep'] },
-] as const)('waits for the kitten before playing $game without moving the post', ({ game, poses }) => {
+  { game: 'nose', poses: ['sniff', 'lick', 'pat'], tricks: ['peek', 'purr'] },
+  { game: 'pounce', poses: ['bow', 'jump', 'roll', 'sit'], tricks: ['swat', 'startle', 'knead'] },
+  { game: 'nap', poses: ['lie', 'sleep'], tricks: ['land', 'sleep'] },
+  { game: 'yarn', poses: ['sniff', 'bow', 'pat', 'lie'], tricks: ['yarn', 'knead'] },
+  { game: 'butterfly', poses: ['sit', 'jump', 'bow', 'jump', 'sit', 'shake', 'pat'], tricks: ['butterfly', 'startle', 'purr'] },
+] as const)('waits for the kitten before playing $game without moving the post', ({ game, poses, tricks }) => {
   const { life, frames } = garden()
   const { west, home } = frames.at(-1)!
   const cancel = vi.fn()
@@ -236,9 +262,11 @@ it.each([
   const start = frames.length
   vi.advanceTimersByTime(5000)
   expect(frames).toHaveLength(start)
-  visit.arrive()
-  visit.arrive()
-  vi.advanceTimersByTime(7000)
+  const cue = vi.fn()
+  const ms = visit.arrive(cue)
+  expect(visit.arrive(cue)).toBe(0)
+  vi.advanceTimersByTime(ms)
+  expect(cue.mock.calls.map(([, trick]) => trick)).toEqual(tricks)
   expect(frames.slice(start).map(frame => frame.pose)).toEqual(poses)
   expect(frames.slice(start).every(frame => frame.game === 'kitten' && frame.left === west && frame.tethered)).toBe(true)
   visit.done()
@@ -252,7 +280,8 @@ it.each(['work', 'hidden', 'moving', 'cage', 'pat', 'destroy'] as const)('cancel
   const { life, frames, friend } = garden()
   const cancel = vi.fn()
   const visit = life.meetKitten('pounce', frames.at(-1)!.west, cancel)!
-  visit.arrive()
+  const cue = vi.fn()
+  visit.arrive(cue)
   const start = frames.length
   if (reason === 'work') { friend.busy = true; life.interrupt() }
   else if (reason === 'cage') life.syncCage(true)
@@ -263,6 +292,7 @@ it.each(['work', 'hidden', 'moving', 'cage', 'pat', 'destroy'] as const)('cancel
   vi.advanceTimersByTime(15000)
   expect(frames.slice(start).every(frame => frame.game !== 'kitten')).toBe(true)
   expect(cancel).toHaveBeenCalledTimes(1)
+  expect(cue).toHaveBeenCalledTimes(1)
   life.destroy()
   expect(vi.getTimerCount()).toBe(0)
 })

@@ -10,7 +10,7 @@ import { startQoderAgentServer, newQoderAgentToken, isQoderAgentToken, type Qode
 import { discoverWorkBuddyPaths, discoveredWorkBuddyPaths, isLegacyWorkBuddySelection, readWorkBuddyInstallationHint, rememberWorkBuddyInstallation, resolveWorkBuddyEntry, type WorkBuddyEntry } from './installationDiscovery';
 import { ensureNativeCli } from '../nativeCliInstall';
 import { runWorkBuddyAcpText, WORKBUDDY_AGENT_MODEL_KEY, type WorkBuddyLoginState } from './workerLaunch';
-import { checkOfficialCodeBuddyLogin as checkWorkBuddyLogin } from './officialSdk';
+import { checkOfficialCodeBuddyLogin as checkWorkBuddyLogin, resetAccountInventory } from './officialSdk';
 import { NativeAccountProbe } from '../nativeAccountProbe';
 import { nativeAccountNetworkKey } from '../nativeAccountNetwork';
 import { nativeDecisionPrompt } from '../nativeDecisionSessions';
@@ -41,13 +41,24 @@ export function readWorkBuddySettings(): WorkBuddySettings {
 }
 function writeSettings(settings: WorkBuddySettings) { writeJsonFileAtomic(settingsPath(), settings); }
 function resolveSavedEntry(executablePath: string) {
-  return resolveWorkBuddyEntry(executablePath, [...discoveredWorkBuddyPaths(), readWorkBuddyInstallationHint(getSettingsRoot())]);
+  if (executablePath && !isLegacyWorkBuddySelection(executablePath)) return resolveWorkBuddyEntry(executablePath);
+  const entry = resolveWorkBuddyEntry(executablePath, discoveredWorkBuddyPaths());
+  if (entry) return entry;
+  const hint = readWorkBuddyInstallationHint(getSettingsRoot());
+  return hint && !isLegacyWorkBuddySelection(hint) ? resolveWorkBuddyEntry(hint) : null;
 }
 export function resolveConfiguredWorkBuddyEntry() { return resolveSavedEntry(readWorkBuddySettings().executablePath); }
+export async function discoverConfiguredWorkBuddyEntry(force = false) {
+  const selected = readWorkBuddySettings().executablePath;
+  if (selected && !isLegacyWorkBuddySelection(selected)) return resolveSavedEntry(selected);
+  await discoverWorkBuddyPaths(force);
+  return resolveConfiguredWorkBuddyEntry();
+}
 export async function prepareWorkBuddyCli() {
+  await discoverConfiguredWorkBuddyEntry();
   const selected = readWorkBuddySettings().executablePath;
   const entry = await ensureNativeCli('workbuddy', resolveConfiguredWorkBuddyEntry, isLegacyWorkBuddySelection(selected) ? '' : selected);
-  rememberWorkBuddyInstallation(getSettingsRoot(), entry);
+  if (!selected) rememberWorkBuddyInstallation(getSettingsRoot(), entry);
   return entry;
 }
 function serialize<T>(action: () => Promise<T>): Promise<T> {
@@ -59,10 +70,9 @@ function probe(entry: WorkBuddyEntry | null, force: boolean, check = checkWorkBu
   return loginProbe.read(JSON.stringify([entry, nativeAccountNetworkKey('workbuddy')]), check, () => check(entry), force, snapshot);
 }
 export async function getWorkBuddyAgentStatus(force = false, options: Options = {}, snapshot = false): Promise<WorkBuddyAgentStatus> {
+  const entry = options.resolveEntry ? options.resolveEntry() : await discoverConfiguredWorkBuddyEntry(force);
   const settings = readWorkBuddySettings();
-  let entry = (options.resolveEntry || resolveConfiguredWorkBuddyEntry)();
-  if (!options.resolveEntry && (force || !entry)) { await discoverWorkBuddyPaths(force); entry = resolveConfiguredWorkBuddyEntry(); }
-  if (!options.resolveEntry) rememberWorkBuddyInstallation(getSettingsRoot(), entry);
+  if (!options.resolveEntry && !settings.executablePath) rememberWorkBuddyInstallation(getSettingsRoot(), entry);
   return { ...await probe(entry, force, options.probe, snapshot), enabled: isNativeTextBridgeEnabled() && settings.enabled, running: isNativeTextBridgeEnabled() && !!handle,
     baseUrl: isNativeTextBridgeEnabled() ? handle?.baseUrl || '' : '', executablePath: settings.executablePath, resolvedPath: entry?.runtimeScript || entry?.hostExe || '', model: settings.model, reasoningEffort: settings.reasoningEffort };
 }
@@ -85,9 +95,8 @@ async function applyCatalog(enabled: boolean, opened?: QoderAgentServerHandle) {
 async function start(options: Options = {}) {
   if (!isNativeTextBridgeEnabled()) return { ok: false as const, error: nativeTextCompatibilityMessage() };
   if (handle) return { ok: true as const };
-  let entry = (options.resolveEntry || resolveConfiguredWorkBuddyEntry)();
-  if (!options.resolveEntry && !entry) { await discoverWorkBuddyPaths(); entry = resolveConfiguredWorkBuddyEntry(); }
-  if (!options.resolveEntry) rememberWorkBuddyInstallation(getSettingsRoot(), entry);
+  const entry = options.resolveEntry ? options.resolveEntry() : await discoverConfiguredWorkBuddyEntry();
+  if (!options.resolveEntry && !readWorkBuddySettings().executablePath) rememberWorkBuddyInstallation(getSettingsRoot(), entry);
   if (!entry) return { ok: false as const, error: '未检测到官方 CodeBuddy CLI，请先通过官方渠道安装并登录，再开启兼容接入。' };
   const login = await probe(entry, false, options.probe);
   if (!login.loggedIn) return { ok: false as const, error: login.message };
@@ -140,23 +149,33 @@ export function setWorkBuddyAgentEnabled(enabled: boolean, options: Options = {}
     return { ...result, status: await getWorkBuddyAgentStatus(false, options, true) };
   });
 }
+/** A path-only change must not start the SDK, inspect a login or alter model preferences. */
+export function saveWorkBuddyExecutablePath(executablePath: string) {
+  return configureWorkBuddyAgent({ executablePath });
+}
 export function configureWorkBuddyAgent(input: { executablePath?: string; model?: string; reasoningEffort?: string }, options: Options = {}) {
   return serialize(async () => {
     const current = readWorkBuddySettings();
     const next = normalizeWorkBuddySettings({ ...current, ...input });
-    if (next.executablePath && (!path.isAbsolute(next.executablePath) || !/^(?:codebuddy(?:-code)?\.exe|codebuddy|WorkBuddy\.exe)$/i.test(path.basename(next.executablePath)))) {
-      return { ok: false as const, error: '请选择官方 CodeBuddy CLI 的完整路径，或恢复自动检测。' };
+    if (input.executablePath !== undefined && next.executablePath && isLegacyWorkBuddySelection(next.executablePath)) {
+      return { ok: false as const, error: '请选择官方 CodeBuddy CLI，无法使用 WorkBuddy 桌面程序或内置脚本。' };
     }
-    let entry = options.resolveEntry ? options.resolveEntry() : resolveSavedEntry(next.executablePath);
-    if (!entry && !next.executablePath && !options.resolveEntry) { await discoverWorkBuddyPaths(); entry = resolveSavedEntry(''); }
+    const pathOnly = input.executablePath !== undefined && input.model === undefined && input.reasoningEffort === undefined;
+    let entry = pathOnly && !next.executablePath ? null : options.resolveEntry ? options.resolveEntry() : resolveSavedEntry(next.executablePath);
+    if (!entry && !pathOnly && !next.executablePath && !options.resolveEntry) { await discoverWorkBuddyPaths(); entry = resolveSavedEntry(''); }
     if (!entry && next.executablePath) return { ok: false as const, error: '没有找到官方 CodeBuddy CLI，请检查路径或恢复自动检测。' };
-    if (input.model !== undefined || next.reasoningEffort) {
+    if (!pathOnly && (input.model !== undefined || next.reasoningEffort)) {
       const login = await probe(entry, false, options.probe, true);
       if (!login.loggedIn || !login.models?.includes(next.model)) return { ok: false as const, error: login.message || 'CLI 模型列表中没有这个模型，请刷新。' };
       if (next.reasoningEffort && !login.reasoningEfforts?.includes(next.reasoningEffort)) return { ok: false as const, error: '当前 WorkBuddy 入口不支持这个推理强度，请更新客户端或选择自动。' };
     }
     writeSettings(next);
-    if (!options.resolveEntry) rememberWorkBuddyInstallation(getSettingsRoot(), entry);
+    if (input.executablePath !== undefined) {
+      invalidateWorkBuddyAccount();
+      resetAccountInventory();
+      restoreAttempt = undefined;
+    }
+    if (!options.resolveEntry && !next.executablePath) rememberWorkBuddyInstallation(getSettingsRoot(), entry);
     return { ok: true as const };
   });
 }

@@ -38,6 +38,12 @@ function onDiskCatalogVersion(): number | null {
   return typeof v === "number" ? v : null;
 }
 
+const catalogListeners = new Set<() => void>();
+export function onCatalogCommitted(listener: () => void) {
+  catalogListeners.add(listener);
+  return () => catalogListeners.delete(listener);
+}
+
 export function writeCatalog(state: CatalogState): CatalogState {
   const diskVersion = onDiskCatalogVersion();
   if (diskVersion != null && diskVersion > CURRENT_CATALOG_VERSION) {
@@ -47,7 +53,11 @@ export function writeCatalog(state: CatalogState): CatalogState {
   }
   const vendors = state.vendors.map(({ elevenCli: _projection, ...vendor }) => vendor);
   writeJsonFileAtomic(catalogPath(), { ...state, vendors });
-  void cacheApiKeyRecords("catalog", Object.values(state.apiKeysByVendor || {}));
+  // Notify after the keyring cache is ready, including bulk enable/disable and
+  // imports which do not go through the individual settings IPC callbacks.
+  void cacheApiKeyRecords("catalog", Object.values(state.apiKeysByVendor || {})).then(() => {
+    for (const listener of catalogListeners) listener();
+  });
   return state;
 }
 

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { z } from 'zod'
+import { readVisualProfile } from '../shared/drama/visualProfile'
 import { localAssetUrl } from '../assets/assetPaths'
 import { dramaAuxiliaryImageFiles } from '../shared/drama/auxiliaryImageFiles'
 import { dramaReservedAssetNames, namedDramaImages } from '../shared/drama/imageVersions'
@@ -18,14 +19,17 @@ const mediaFolder = '.oxlyc/drama-media/'
 const str = z.string()
 const strings = z.array(str)
 const identifier = str.min(1).refine(s => !(s in Object.prototype))
+const visualProfile = z.unknown().transform(readVisualProfile).optional()
 const librarySchema = z.object({
+  visualProfile,
   version: z.literal(1), title: str, scenes: z.array(z.object({ id: identifier, name: str, fragments: strings, manual: z.literal(true).optional() })),
   supplements: z.array(z.object({ assetId: identifier, sceneId: identifier.nullable(), category: z.enum(['character', 'scene', 'prop']),
     name: str.min(1), quote: str.optional(), reason: str.optional(), lookOfId: identifier.optional(),
     lookKind: z.enum(['outfit', 'state']).optional(), variant: str.optional(),
     manualScene: z.object({ id: identifier, name: str.min(1) }).optional() })).optional(),
   todos: strings.optional(), identityIssues: strings.optional(),
-  cast: z.array(z.object({ key: str, name: str, type: str, intro: str.optional(), occupation: str.optional() })).optional(),
+  cast: z.array(z.object({ key: str, name: str, type: str, intro: str.optional(), occupation: str.optional(),
+    faction: str.optional(), ageStage: str.optional(), identityFeatures: str.optional() })).optional(),
   characterRelations: z.array(z.object({ from: str, to: str, label: str, sceneId: str, quote: str,
     direction: z.enum(['directed', 'mutual']).optional() })).optional(),
   identityRules: z.array(z.union([
@@ -33,11 +37,17 @@ const librarySchema = z.object({
     z.object({ kind: z.literal('split'), sourceId: identifier, targetId: identifier, name: str, editPrompt: str, uses: strings }),
   ])).optional(),
   assets: z.array(z.object({
+    visualProfile, ageStage: str.optional(), identityFeatures: str.optional(),
     id: identifier, category: z.enum(['character', 'scene', 'prop']), canonicalName: str, name: str, referenceAliases: strings.optional(),
     prompt: str, sourcePrompt: str, sourceName: str, subject: str, subjectId: str, variant: str, scope: str, productionNote: str.optional(),
+    studio: z.object({
+      choices: z.record(identifier, str),
+      texts: z.record(identifier, z.object({ skill: str, state: str, label: str, text: str, structured: z.boolean(), negative: str.optional() })),
+    }).optional(),
     outfitSuggestions: strings.optional(),
     propProduction: z.object({ status: z.enum(['review', 'independent']), reason: str, decision: z.enum(['independent', 'integrated']).optional(), hostId: identifier.optional() }).optional(),
     writingProfile: z.object({ mode: z.enum(['builtin', 'external']), source: str, fingerprint: str, promptSkillId: str.optional() }).optional(),
+    importedWritingProfile: z.object({ mode: z.enum(['builtin', 'external']), source: str, fingerprint: str, promptSkillId: str.optional() }).optional(),
     statePrompts: z.array(z.object({ label: str.min(1), prompt: str.min(1), negativePrompt: str.optional(),
       editPrompt: str.optional(), promptLanguage: z.enum(['zh', 'en']).optional() })).optional(),
     isLead: z.boolean(), archived: z.boolean(), userDeleted: z.literal(true).optional(), states: z.array(z.object({ label: str, scenes: strings })),

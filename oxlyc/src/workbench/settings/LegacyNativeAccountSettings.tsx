@@ -24,6 +24,7 @@ export function LegacyNativeAccountSettings({ onOpenRoles }: { onOpenRoles: () =
     </div>
     <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${selected}`} className="mt-4">
       <NativeAccountPanel key={selected} id={selected} connection={connection.native[selected]}
+        onDoubaoPath={connection.updateDoubaoPath}
         isDefault={textApis.data?.selected?.vendorKey === `${selected}-agent` && textApis.data.selected.modelKey === `${selected}-agent`}
         onRefresh={() => { void connection.refresh(selected, true) }} onOpenRoles={onOpenRoles}
         onAction={(action, value) => { void connection.act(selected, action, value) }} />

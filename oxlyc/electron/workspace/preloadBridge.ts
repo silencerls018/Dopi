@@ -11,6 +11,7 @@ export const workspaceBridge = {
   listFiles: (payload: unknown) => ipcRenderer.invoke("oxlyc:workspace:list-files", payload),
   revealFile: (payload: unknown) => ipcRenderer.invoke("oxlyc:workspace:reveal-file", payload),
   assistantFile: (payload: unknown) => ipcRenderer.invoke("oxlyc:workspace:assistant-file", payload),
+  pendingAssistantFile: (payload: unknown) => ipcRenderer.invoke("oxlyc:workspace:pending-assistant-file", payload),
   deleteFiles: (payload: unknown) => ipcRenderer.invoke("oxlyc:workspace:delete-files", payload),
   revealProjectFolder: (payload: unknown) => ipcRenderer.invoke("oxlyc:workspace:reveal-project-folder", payload),
   ensureSceneFolder: (payload: unknown) => ipcRenderer.invoke("oxlyc:workspace:scene-folder-ensure", payload),

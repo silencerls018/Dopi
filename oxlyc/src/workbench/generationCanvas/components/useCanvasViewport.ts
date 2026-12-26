@@ -106,11 +106,17 @@ export function useCanvasViewport(activeCategoryId: string, nodes: GenerationCan
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeCategoryId])
   const [stageSize, setStageSize] = React.useState<{ width: number; height: number }>({ width: 0, height: 0 })
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     const el = stageRef.current
-    if (!el || typeof ResizeObserver === 'undefined') return
-    const update = () => setStageSize({ width: el.clientWidth, height: el.clientHeight })
+    if (!el) return
+    // 切画布时首帧就需要可见节点范围，后续由 ResizeObserver 处理显隐、缩放及窗口变化。
+    const update = () => {
+      const width = el.clientWidth
+      const height = el.clientHeight
+      setStageSize(previous => previous.width === width && previous.height === height ? previous : { width, height })
+    }
     update()
+    if (typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(update)
     ro.observe(el)
     return () => ro.disconnect()

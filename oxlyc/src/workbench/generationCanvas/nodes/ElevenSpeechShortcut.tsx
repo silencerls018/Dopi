@@ -8,6 +8,7 @@ import { useProjectCanvasStore } from '../../project/projectCanvasStore'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { buildNodeModelChangePatch } from './buildNodeModelChangePatch'
+import { rememberNodeGenerationChoice } from './nodeGenerationMemory'
 import { applyArchetypeModeSwitch } from './controls/archetypeMeta'
 import { resolveArchetypeForOption } from './nodeModelArchetype'
 
@@ -55,17 +56,20 @@ export function ElevenSpeechShortcut({ node, disabled }: { node: GenerationCanva
                 throw new Error(uiText('voiceCanvasChanged'))
               const arch = resolveArchetypeForOption(option)
               if (!arch || arch.family !== 'elevenlabs-speech') throw new Error(uiText('speechModelUnavailable'))
+              const modelOptions = readCachedModelOptions('audio') ?? [option]
               const patch = buildNodeModelChangePatch({
                 node: latest,
                 nodes: state.nodes,
                 edges: state.edges,
-                modelOptions: readCachedModelOptions('audio') ?? [option],
+                modelOptions,
                 value: option.value,
                 vendor: option.vendor,
               })
               state.updateNode(node.id, {
                 meta: { ...applyArchetypeModeSwitch(patch.meta, arch, 'speech'), elevenLabsVoiceMode: 'existing' },
               })
+              const updated = useGenerationCanvasStore.getState().nodes.find(n => n.id === node.id)
+              if (updated?.meta) rememberNodeGenerationChoice(updated.kind, updated.meta, modelOptions)
             }
           }}
         />

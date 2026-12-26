@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { IconAlertCircle, IconCheck, IconTrash, IconWriting, IconX } from '@tabler/icons-react'
-import { writingPreviewCards } from '../../../electron/shared/writingPreviewDelivery'
+import { PendingWritingContext } from './usePendingWriting'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { categoryNames } from './librarySession'
 import { assetNeedsWriting, type DramaAsset } from './model'
@@ -11,31 +11,11 @@ import { PromptReviewList } from './PromptReviewList'
 import { usePromptRewrite, type PromptRewriteState, type RewriteProps } from './usePromptRewrite'
 import './promptRewritePanel.css'
 
-export function BatchWritingEntry({ projectId, disabled, open }: { projectId: string; disabled: boolean; open: () => void }) {
-  const [count, setCount] = useState(0)
-  useEffect(() => {
-    const api = getDesktopBridge()?.dramaAssets
-    if (!api?.readWritingPreview) return
-    let live = true, revision = -1
-    const off = api.onWritingPreviewSaved?.(projectId, event => {
-      if (event.scope === 'library' && event.revision >= revision) {
-        revision = event.revision
-        setCount(event.cards.length)
-      }
-    })
-    // Opening the review rechecks each candidate against the live asset before adoption.
-    void api.readWritingPreview(projectId, 'library').then(snapshot => {
-      if (live && snapshot.revision >= revision) {
-        revision = snapshot.revision
-        setCount(writingPreviewCards(snapshot.value).cards.length)
-      }
-    }).catch(() => { /* The review itself reports storage errors and offers recovery. */ })
-    return () => { live = false; off?.() }
-  }, [projectId])
+export function BatchWritingEntry({ disabled, open }: { disabled: boolean; open: () => void }) {
+  const count = useContext(PendingWritingContext).review?.changed.length ?? 0
   return <button disabled={disabled && !count} onClick={open} aria-label="批量写提示词"
     aria-description={count ? `${count} 项待审核` : undefined} title={count ? '继续审核已写好的提示词' : '批量写提示词'}>
-    <IconWriting size={16} aria-hidden="true" /><span>{count ? '提示词' : '批量写提示词'}</span>
-    {!!count && <span className="rewrite-pending">{count} 项待审核</span>}
+    <IconWriting size={16} aria-hidden="true" /><span>批量写提示词</span>
   </button>
 }
 

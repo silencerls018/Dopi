@@ -42,6 +42,16 @@ beforeEach(() => {
 })
 
 describe('generation belongs to the canvas and node that submitted it', () => {
+  it.each(['生图服务异常，积分将会在2小时内返还，请稍后重新生成', 'Provider timeout'])('never resubmits a terminal failure: %s', async error => {
+    const source: GenerationCanvasNode = { ...node, kind: 'image', meta: { modelKey: 'fixture-image', modelVendor: 'fixture' } }
+    graph().restoreSnapshot({ ...initial, nodes: [source] })
+    const id = '20261224093503401402429'
+    vi.mocked(runWorkbenchTaskByVendor).mockResolvedValueOnce({ id, kind: 'text_to_image', status: 'failed', error, assets: [], raw: {} })
+    await expect(runGenerationNode(source.id, { retry: { maxAttempts: 3, baseDelayMs: 0 } })).rejects.toThrow(error)
+    expect(runWorkbenchTaskByVendor).toHaveBeenCalledOnce()
+    expect(fetchWorkbenchTaskResultByVendor).not.toHaveBeenCalled()
+    expect(graph().nodes[0]).toMatchObject({ status: 'error', error: error + ' (taskId=' + id + ', kind=text_to_image)' })
+  })
   it('retries an edited legacy scene blocking node with its canvas prompt and keeps the previous result in history', async () => {
     const previous = { id: 'old-board', type: 'image' as const, url: 'oxlyc-local://asset/project/1-1/old-board.png', createdAt: 1 }
     const source: GenerationCanvasNode = { ...node, kind: 'image', status: 'error', title: '1-1 · 起始站位', result: previous,

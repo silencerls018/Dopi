@@ -49,7 +49,7 @@ vi.mock('./lockfile', () => ({
 import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
-import { zipSync } from 'fflate'
+import { unzipSync, zipSync } from 'fflate'
 
 let server: McpHttpServerHandle | null = null
 
@@ -408,6 +408,36 @@ it('asks which writer to use for an attached Word script and resumes its breakdo
     expect(tea).toMatchObject({ total: 1, scope: expect.stringContaining('第二集'), nextUnit: { text: expect.stringContaining('乙。') } })
     expect(tea.nextUnit.text).not.toMatch(/甲。|丙。/u)
     expect((await run({ action: 'start' })).taskId).toBe(tea.taskId)
+    release()
+    const fresh = '废弃旧任务，重新开一份全剧拆解并写新卡提示词'
+    const dopi = { projectId: project.id, canvasId: 'main', threadId: 'new-draft', agent: 'dopi' }
+    release = beginCanvasAssistantTurn({ ...dopi, message: fresh, attachments: [document] }, entry => activity.push(entry))
+    const local = canvasTurnScopeToken(dopi)
+    await reviewRequest(local, fresh, '全剧资产拆解和新卡提示词', ['create'])
+    const draft = canvasReply(await canvasToolCall(local, DRAMA_ANALYSIS_TOOL, {
+      action: 'start', mode: 'full', attachmentId: document.id, rules: '人物正脸，场景俯拍。',
+    }))
+    expect(draft).toMatchObject({ status: 'collecting', mode: 'full', nextUnit: { text: expect.stringContaining('雨打在站牌上') } })
+    expect([list.taskId, tea.taskId, job.taskId]).not.toContain(draft.taskId)
+    release()
+    const copy = { ...document, id: 'another-upload', url: document.url.replace('/01.docx', '/copy.docx') }
+    fs.writeFileSync(path.join(media, 'copy.docx'), bytes)
+    const copies = { ...dopi, threadId: 'repeat-uploads', message: fresh, priorDocuments: [document, copy] }
+    release = beginCanvasAssistantTurn(copies)
+    const retry = canvasTurnScopeToken(copies)
+    await reviewRequest(retry, fresh, '全剧资产拆解和新卡提示词', ['create'])
+    const start = { action: 'start', mode: 'full', rules: '人物正脸，场景俯拍。' }
+    expect(canvasReply(await canvasToolCall(retry, DRAMA_ANALYSIS_TOOL, start))).toMatchObject({ taskId: draft.taskId })
+    release()
+    const contents = unzipSync(bytes)
+    const xml = Buffer.from(contents['word/document.xml']).toString()
+    const different = zipSync({ ...contents, 'word/document.xml': Buffer.from(xml.replace('雨打在站牌上', '雪落在站牌上')) })
+    fs.writeFileSync(path.join(media, 'copy.docx'), different)
+    const versions = { ...copies, threadId: 'different-versions' }
+    release = beginCanvasAssistantTurn(versions)
+    const compare = canvasTurnScopeToken(versions)
+    await reviewRequest(compare, fresh, '全剧资产拆解和新卡提示词', ['create'])
+    expect(canvasReply(await canvasToolCall(compare, DRAMA_ANALYSIS_TOOL, start))).toMatchObject({ status: 'source_required' })
   } finally {
     release?.(); await server?.close(); server = null
     vi.unstubAllEnvs(); fs.rmSync(tmp, { recursive: true, force: true })
@@ -877,7 +907,9 @@ it('serves discovery and reads while a generation is waiting, without crossing r
     const discovery = await fetch(`http://127.0.0.1:${server.port}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 22, method: 'tools/list' }), signal: AbortSignal.timeout(1500) }).then(response => response.json())
     expect(discovery.id).toBe(22)
-    expect(discovery.result.tools.some((tool: { name: string }) => tool.name === 'oxlyc_ask_user')).toBe(true)
+    const publicNames = discovery.result.tools.map((tool: { name: string }) => tool.name)
+    expect(publicNames).toContain('oxlyc_generation_status')
+    expect(publicNames).not.toContain('oxlyc_ask_user')
     const read = await mcpCall('tools/call', { name: 'oxlyc_read_canvas', arguments: { projectId: project.id } }, token)
     expect(read.body.result).toHaveProperty('content')
     finish({ id: 'one-task', status: 'succeeded', assets: [{ type: 'image', url: 'https://fixture/result.png' }] } as never)

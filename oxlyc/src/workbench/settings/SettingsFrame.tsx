@@ -8,7 +8,7 @@ type Tab = { id: string; icon: React.ElementType; labelKey: string }
 type Props = { tabs: Tab[]; tab: string; onTabChange: (id: string) => void; onClose: () => void; children: React.ReactNode }
 const GROUPS = [
   { key: 'workspace', ids: ['file', 'general'] },
-  { key: 'creation', ids: ['ai', 'presets', 'roles', 'music'] },
+  { key: 'creation', ids: ['ai', 'roles', 'music'] },
   { key: 'application', ids: ['runtime', 'about'] },
 ]
 

@@ -1,7 +1,18 @@
 import type { DramaAsset, DramaLibrary } from './model'
-import type { RawProject } from './originalBreakdownMerge'
+import type { PromptProfile, RawProject } from './originalBreakdownMerge'
+import { isUserPromptTemplate } from './importedPromptProfile'
 
-export const characterIdentityRule = '每个明确的角色身份（role_key）只有一张基础形象。底图写本人五官、发型、体态、辨识特征和基础着装。同一人的别名仍使用同一身份。其他衣装或确需另做的外观状态在 look_edits 关联同一人的底图，资产第三列与 edit_prompt 只写相对图1的变化。伤妆、湿发等只写实际改变的部位。一般连续状态记入 rows.state，未变的长相、身材不再描述。'
+export function wardrobeBreakdownRule(profile: PromptProfile) {
+  const fields = isUserPromptTemplate(profile)
+    ? '人物资产行第三列按用户模板保留完整成品正文，另在 edit_prompt 只写换上的衣物、鞋帽与配饰。'
+    : '目标人物资产行第三列及该条目的 edit_prompt 使用同一句换装指令，只写换上的衣物、鞋帽与配饰。'
+  return '已有同一人物同一年龄阶段的底图且只换衣装时，在 look_edits 登记 source_asset 和 edit_kind=wardrobe。以图1为人物原型，保持人物长相、发型、体型与构图，只改指定穿戴。实际提供图2时仅参考其服装。' +
+    fields + '有妆发、伤情等变化时另写实际编辑要求。'
+}
+
+const stageRule = '同一角色（含别名）沿用同一 role_key，每个有依据的年龄阶段只登记一个基础形象。只有剧本明确区分阶段时，才为各阶段分别制作底图，同阶段造型使用相同 age_stage。'
+const referenceRule = '换装以同阶段的图1为人物原型，保留长相、发型、体型、构图等未要求更改的细节，只改指定服装。'
+export const characterIdentityRule = stageRule + '底图写本人五官、发型、体态、辨识特征和基础着装。其他衣装或确需另做的外观状态在 look_edits 关联同一人同一阶段的底图，资产第三列与 edit_prompt 写相对图1的变化。伤妆、湿发等只写实际改变的部位。一般连续状态记入 rows.state。' + referenceRule
 const wardrobeContinuityRule = [
   '借衣时核对出借者当时的穿着，换回旧装时追溯穿衣者对应时点的造型。source_check 逐字保留借用或换回的原句，rows.fit 与 changes 写出有依据的衣物名称、穿法和已知特征。借衣仍用穿衣者本人的底图。',
   '仅当明确需要换装且追溯后仍无法确定是哪套衣服时，保留剧本已写明的穿脱动作、鞋履等全部已知改动，在 rows.fit 补记「服装款式未交代」，把缺项记入 meta.todos。其余造型省略备选。',
@@ -12,13 +23,15 @@ const wardrobeContinuityRule = [
 export const imageContextRule = '图片模型只能看到成品词和本次传入的图片。各语言的正向词和编辑指令须能单独看懂。用可见特征或实际参考图编号指明人物和衣物，禁止用剧中人名、物主、场号或相对时间指代外观。保留画面内确实要显示的文字，如工牌姓名。'
 
 export const characterInventoryRule = [
-  '每位角色只登记一个基础形象，别名沿用同一 role_key。整套造型未变时复用原卡，一般连续状态记入 rows.state。',
+  stageRule + '整套造型未变时复用原卡，一般连续状态记入 rows.state。',
   '每个新造型在 look_edits[新造型标准名] 中用 source_asset 指向同一人的底图。changes 必须写明相对底图的具体可见改动，只用本造型的原文依据或已确认设定。',
   '仅更换衣物、鞋帽或配饰时填 edit_kind=wardrobe，changes 只写穿戴改动。涉及妆发、伤情或其他外观变化时省略 edit_kind，写清实际变化的部位和外观。此阶段 edit_prompt 留空。',
   wardrobeContinuityRule,
 ].join('')
-export const basicPortraitRule = '普通人物底图采用单幅真人电影剧照。按该造型实际出场的原文选一个瞬间，写出所在环境、当下的动作或神情，以及适合这一刻的景别与现场光线。一个机位，一个连续画面，同一人物只出现一次。写明已知的长相和衣装，旧词中的人物参考图、站姿展示、纯色棚景和分栏排版不作为拍摄要求。没有场次依据时只用已知信息。写词 Skill 兼有剧照和设定图模板时选剧照。本次明确选定其他专用构图时按其要求交付。'
+export const basicPortraitRule = '未指定其他要求时，普通人物底图采用单人定妆照，纯灰色背景，无场景或布景。一个机位，同一人物只出现一次。依据当前剧本和已确认设定保留人物年龄阶段、辨识特征、发型、体态与完整服装。场次只提供人物依据，不把环境、剧情动作或其他人物写进背景。用户指定纯白、纯黑等其他背景或构图、所选 Skill 有专用要求时，按该要求和格式完整交付。'
 export const fullCharacterBreakdownRule = [characterIdentityRule, wardrobeContinuityRule, basicPortraitRule, imageContextRule].join('\n')
+export const authoredCharacterRule = stageRule + referenceRule + '按用户提供的模板或所选规则保留完整成品正文。妆发、伤情等状态的垫图编辑指令另写，只说明相对参考图的变化。仅换衣装时编辑指令只写穿戴变化，用户自带模板的成品正文仍按模板完整交付。'
+export const authoredCharacterBreakdownRule = [authoredCharacterRule, wardrobeContinuityRule, imageContextRule].join('\n')
 export const propSelectionRule = '只拆实际入画且因剧情线索、可读细节或跨镜连续性需要单独制作的道具。出现次数、被拿过或有特写都不能单独作为理由。普通陈设随空间，穿戴随造型，现有图能裁出则复用。一次出现的关键证物也可独立制作。没有关键道具可留空。'
 export const propBreakdownRule = propSelectionRule + ' 本段没有需登记的道具时，assets.道具资产 写 []。没有道具的人物行写 "props":[]。摘句没有对应道具时，该条 source_check 的 props 省略或写 []。每件拟独立制作或拿不准的道具在 asset_versions.道具资产[标准名].production 填 {status:"independent" 或 "review",reason:"本剧具体用途，以及为什么随景制作不足或仍需确认"}。在对应场次 source_check 的 props 登记标准名与支持该用途的原句。'
 

@@ -40,7 +40,7 @@ describe('canvas queued message persistence', () => {
       threads: [{ id: 't', messages }] } } } }, 1).roles['canvas-assistant'].generation
     hydrateArea('shot-target', 'generation', area, 2, 'canvas-assistant')
     expect(serializeArea('shot-target', 'generation', 3, 'canvas-assistant').threads[0].messages).toEqual([
-      { ...request, blockingShotTarget }, { id: 'reply', role: 'assistant', content: '完成', createdAt: 1 }, { ...request, id: 'invalid' },
+      { ...request, blockingShotTarget }, completed, { ...request, id: 'invalid' },
     ])
   })
   it('round-trips nonempty retry selections only on failed assistant replies', () => {

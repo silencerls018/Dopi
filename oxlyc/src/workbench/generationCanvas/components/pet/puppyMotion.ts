@@ -1,6 +1,6 @@
 import type { PetPoint } from './petPaths'
 import { at, distance } from './petStage'
-import type { ToySample } from './petToyMotion'
+import { toyFlight, type ToySample } from './petToyMotion'
 import { puppyStride } from './puppyGames'
 
 export type Pace = 'walk' | 'run' | 'fetch'
@@ -70,5 +70,11 @@ export function puppyMotion(button: HTMLElement, ball: HTMLElement, still: boole
       transform: at(p) + ' rotate(' + (left ? -p.angle : p.angle) + 'deg) scale(' + (1 / p.squash) + ',' + p.squash + ')',
     })), { duration, fill: 'forwards' })
   }
-  return { get feet() { return feet }, get target() { return step?.to }, place, stride, launch, stop, toss, stopBall }
+  // Stay inside the dog's existing clearance, even on a crowded board.
+  function bounce(left: boolean, ms: number) {
+    const sign = left ? -1 : 1
+    const from = { x: feet.x + sign * 37, y: feet.y - 8 }
+    toss(toyFlight('ball', from, { ...from, x: feet.x + sign * 32 }, ms), ms, left)
+  }
+  return { get feet() { return feet }, get target() { return step?.to }, place, stride, launch, stop, toss, bounce, stopBall }
 }

@@ -1,5 +1,7 @@
 import { asksForIndependentTask, independentTask } from './independentTask'
 import { priorCanvas, recallRequest } from './canvasChatRecall'
+import { previousPromptSave } from './promptReceiptRecall'
+import { templateWritingReply } from './templateWritingReply'
 
 const currentCanvas = /(?:当前|这[个张幅块]|现在的)画布|\b(?:this|current) canvas\b/iu
 const operation = /改|换|优化|调整|编辑|写|填|放|加|建|连|查|看|找|列|读|有哪些|有什么|有多少|整理|排列|移动|删|移除|清空|生成|出图|生图|处理|操作|继续|\b(?:edit|change|update|read|list|find|delete|organize)\b/iu
@@ -35,5 +37,16 @@ export function conversationScope(input: Request) {
     return { operationCanvasId }
   }
   if (input.operationCanvasId) return { notice: missingPrevious }
+  if (!input.enabled && templateWritingReply(input)) return {}
+  // Queries about prior turns must reach the scoped, read-only recall path even
+  // when their wording would otherwise look like ordinary conversation.
+  if (!input.enabled && !input.fresh && (recallRequest(input.text) || previousPromptSave(input))) return {}
+  // A question about the immediately preceding canvas answer stays with that
+  // canvas. The explanation classifier still enforces read-only access.
+  const user = input.history.at(-2), reply = input.history.at(-1)
+  if (!input.enabled && !input.fresh && user?.role === 'user' && user.canvasRequest?.canvasId === input.canvasId &&
+      !user.canvasRequest.independent && !user.canvasRequest.operationCanvasId && reply?.role === 'assistant' &&
+      reply.status === 'done' && !reply.truncated && /^(?:为什么(?:这样|这么做|会这样)?|怎么回事|解释一下|why)[呢啊呀?？!！。.\s]*$/iu.test(input.text.trim()))
+    return {}
   return { independent: independentTask(input) }
 }

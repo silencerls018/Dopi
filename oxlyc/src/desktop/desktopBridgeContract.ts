@@ -12,8 +12,9 @@ import type { CrewRevisionBridge } from './crewRevisionBridgeTypes'
 import type { CrewFileChoiceBridge } from './crewFileChoiceBridgeTypes'
 import type { WorkspaceFileListResult } from '../../electron/workspace/workspaceFileIndex'
 import type { AssistantFileRequest, AssistantFileResult } from '../../electron/shared/assistantFiles'
+import type { PendingAssistantFileRequest, PendingAssistantFileResult } from '../../electron/shared/assistantFiles'
 import type { DesktopMediaBridge } from './bridgeMedia'
-import type { McpInfo, McpVerifyResult } from './mcpBridgeTypes'
+import type { McpInfo, McpPolicy, McpVerifyResult } from './mcpBridgeTypes'
 import type { DesktopSettingsBridge } from './settingsBridge'
 import type { DesktopOnboardingBridge } from './onboardingBridgeTypes'
 import type { DesktopProductionRunBridge } from './productionRunBridgeTypes'
@@ -93,6 +94,7 @@ export type DesktopBridge = DesktopMediaBridge & {
     listFiles: (payload: { projectId: string; limit?: number }) => Promise<WorkspaceFileListResult>
     revealFile: (payload: { projectId: string; relativePath: string }) => Promise<{ ok: boolean }>
     assistantFile?: (payload: AssistantFileRequest) => Promise<AssistantFileResult>
+    pendingAssistantFile?: (payload: PendingAssistantFileRequest) => Promise<PendingAssistantFileResult>
     deleteFiles?: (payload: {
       projectId: string
       relativePaths: string[]
@@ -685,7 +687,7 @@ export type DesktopBridge = DesktopMediaBridge & {
     mcpInfo: () => McpInfo
     mcpInfoAsync?: () => Promise<McpInfo>
     /** 一键写入指定客户端配置的 oxlyc 条目（合并 + 备份）。默认 Claude Code。 */
-    installMcp: (client?: string) => { ok: boolean; client: string; configPath: string; backupPath: string | null }
+    installMcp: (client?: string, policy?: McpPolicy) => { ok: boolean; client: string; configPath: string; backupPath: string | null }
     /** 撤销接入指定客户端：删 oxlyc 条目。默认 Claude Code。 */
     uninstallMcp: (client?: string) => { ok: boolean; client: string }
     /**

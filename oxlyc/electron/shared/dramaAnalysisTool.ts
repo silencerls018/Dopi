@@ -25,6 +25,7 @@ export const canvasBreakdownShortcut = '请拆资产，将本轮剧本的角色�
 export const canvasMaterialGuidance = '复用同一任务已读的规则。只用 material 补读缺少的资料，按文件分页。complete=true、空页或偏移不再前进时立即停止读取该文件。仅在 complete=false 且 nextOffset 大于当前 offset 时续读。'
 
 export const canvasBreakdownGuidance = [
+  '明确要求拆解时一并写词，传 mode=full。用户直接给出模板或自定义规则，包括后续手动回复时，传 rules 原文，省略 promptSkill，不改项目默认，不要求另选 Skill。仅在模板正文无法取得时请用户补充。',
   '画布用户说「拆资产」「建资产库」「把这场的角色、场景、道具拆出来」时，查 drama，按原话核对 edit 范围，用 ' + DRAMA_ANALYSIS_TOOL + ' 的 start 开始。普通拆资产省略 mode、promptSkill 和 rules，新卡提示词留空，校验完成后自动入库。不问写词 Skill、交付位置或是否建卡，不另建节点或出图。',
   '剧本文档用本轮 attachmentId。用户在拆资产指令下一行直接粘贴带场号的剧本时，直接 start，核对返回的原文，不要转抄。仅在聊天看清单时直接回复。明确只分析或不要入库时保留草稿。已有清单要求入库时沿用原任务，查 drama。',
   '只按实际回执简短报告结果，只有 published 才能说已入库。遇到待核对项，告知数量及全剧资产库入口，不重做拆解。',

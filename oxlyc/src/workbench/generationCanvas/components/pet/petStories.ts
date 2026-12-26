@@ -20,9 +20,42 @@ function beat(pose: PetPose, ms: number, extras?: Omit<Beat, 'pose' | 'ms'>): Be
 const turning = (pose: PetPose, ms: number) => beat(pose, ms, { accent: 'music' })
 const flight = (pose: PetPose, ms: number) => beat(pose, ms, { accent: 'butterfly' })
 
+// Short, self-contained scenes that fit between rounds of any activity.
+export const diversions = {
+  butterflyPortrait: [
+    flight('reach', 1090), flight('blink', 160), flight('nose', 1420), flight('wave', 830),
+    beat('imagine', 670), beat('draw', 1380), beat('sketchShow', 2060, { line: 'artist', effect: 'stars' }),
+  ],
+  sleepySketch: [
+    beat('draw', 1040), beat('yawn', 770), beat('bunnyNap', 3800, { accent: 'dream' }),
+    beat('blink', 160), beat('imagine', 920), beat('draw', 1400, { effect: 'hearts' }),
+  ],
+  flowerWaltz: [
+    beat('flower', 1170), turning('twirl', 590), turning('spinLeft', 190), turning('spinBack', 195),
+    turning('spinRight', 190), turning('twirl', 420), beat('crown', 2090, { line: 'crown', effect: 'petals' }),
+  ],
+  missedPhoto: [
+    beat('camera', 1100), beat('inhale', 490), beat('sneeze', 390, { accent: 'flash' }),
+    beat('blink', 210), beat('print', 1350), beat('giggle', 1950, { line: 'blurryPhoto' }),
+  ],
+  bunnyEncore: [
+    beat('hide', 840), beat('peek', 600), beat('hide', 530), beat('hug', 1390, { accent: 'confetti' }),
+    turning('nuzzle', 940), turning('hug', 1760),
+  ],
+  frozenDance: [
+    turning('clap', 640), turning('toyToe', 490), turning('clap', 520), turning('toyToe', 510),
+    beat('toyInnocent', 1530), beat('blink', 140), beat('giggle', 1800, { line: 'freeze' }),
+  ],
+  wish: [
+    beat('think', 1020), beat('land', 390), beat('stretch', 900, { effect: 'stars' }),
+    beat('toyCup', 1130), beat('blink', 310), beat('heart', 1800, { effect: 'hearts', line: 'wish' }),
+  ],
+}
+
 // Each beat uses the pet controller's single interruptible timer. Adjacent
 // beats sharing an accent retain the same animated object across poses.
 export const stories = {
+  ...diversions,
   tickle: [
     beat('nose', 375), beat('inhale', 310), beat('sneeze', 410),
     beat('blink', 180), beat('giggle', 1050, { effect: 'stars' }),
@@ -94,6 +127,8 @@ export const stories = {
     beat('giggle', 910, { effect: 'hearts' }),
   ],
   pat: [beat('nuzzle', 990, { effect: 'hearts' }), beat('heart', 1720, { line: 'patter' })],
+  highFive: [beat('reachOut', 490), beat('clap', 530, { effect: 'stars' }), beat('cheer', 1340)],
+  toeTap: [turning('toyToe', 680), turning('twirl', 650), turning('land', 350), beat('wink', 1080)],
   gift: [
     beat('nuzzle', 540, { effect: 'hearts' }), beat('hide', 550), beat('gift', 2000, { line: 'present' }),
     beat('hug', 1840, { accent: 'confetti' }), beat('heart', 960),
@@ -116,6 +151,21 @@ export const stories = {
   rub: [beat('pout', 1290, { line: 'rub' }), beat('giggle', 1480, { effect: 'hearts' })],
 }
 export type PetStory = keyof typeof stories
+
+// The centre, head, keyboard and stroking gestures retain the familiar pat.
+export function tapStory(x: number, y: number) {
+  if (y >= .8) return 'toeTap'
+  if (y >= .54 && Math.abs(x - .5) >= .16) return 'highFive'
+  return 'pat'
+}
+export type PetTap = ReturnType<typeof tapStory>
+
+// Keep CSS-timed props (especially the butterfly landing on her nose)
+// in sync. Only lengthen pauses in the slower, repeating stories.
+export function beatDuration(name: PetStory, step: Beat, relaxed: boolean) {
+  if (!relaxed || step.ms <= 200 || step.accent || Object.hasOwn(diversions, name)) return step.ms
+  return step.ms * (1.45 + Math.random() * .5)
+}
 
 // Keep short memories only while this workspace is open. No account, canvas
 // data or network access is involved in playing or getting a surprise.

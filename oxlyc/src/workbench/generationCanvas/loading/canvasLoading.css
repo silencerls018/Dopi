@@ -1,7 +1,7 @@
 .canvas-loading-boundary{position:relative;width:100%;height:100%;min-height:0;isolation:isolate}
-.canvas-loading-underlay{width:100%;height:100%;transition:opacity .5s ease}
+.canvas-loading-underlay{width:100%;height:100%}
 .canvas-loading-underlay[data-loading=true]{opacity:0;pointer-events:none}
-.canvas-loading-overlay{position:absolute;inset:0;z-index:50;transition:opacity .5s ease}
+.canvas-loading-overlay{position:absolute;inset:0;z-index:50;transition:opacity var(--oxlyc-transition-fast)}
 .canvas-loading-overlay[data-leaving=true]{opacity:0;pointer-events:none}
 .canvas-loading-screen{width:100%;height:100%;display:grid;place-items:center;background:var(--oxlyc-bg);color:var(--oxlyc-ink);font-family:var(--oxlyc-font-sans);-webkit-user-select:none;user-select:none;touch-action:none;cursor:default}
 .canvas-loading-content{width:min(560px,calc(100% - 64px));padding:24px 0}

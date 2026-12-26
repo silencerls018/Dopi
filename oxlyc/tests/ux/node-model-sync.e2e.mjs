@@ -8,9 +8,14 @@ await withProductionFixture('tests/ux/node-model-sync.fixture.tsx', 'node-model-
   const panel = page.locator('[data-node-id="target"] [data-inline-composer]')
   await panel.waitFor()
   await panel.locator('.node-inline-composer__prompt-preview').click()
-  await page.waitForTimeout(400)
   const snapshot = () => page.evaluate(() => window.modelSyncTest.snapshot())
   const checkStable = async (reference, expectedSeed = 1234) => {
+    // ResizeObserver writes panel geometry once. Wait for both initialization
+    // steps before measuring any writes while idle.
+    await page.waitForFunction(() => {
+      const meta = window.modelSyncTest.snapshot().node.meta
+      return meta.inlineComposerHeight && meta.libtvSchema && meta.modelVendor
+    }, undefined, { timeout: 5000 })
     assert.equal(await page.getByText('节点生成面板加载失败', { exact: true }).count(), 0)
     const before = await snapshot()
     assert.deepEqual(before.node.meta.archetype, { id: 'libtv-schema:lib-image-2.5-s', modeId: reference === 'none' ? 't2i' : 'i2i' })
@@ -25,12 +30,13 @@ await withProductionFixture('tests/ux/node-model-sync.fixture.tsx', 'node-model-
     assert.equal((await snapshot()).writes, before.writes, 'Idle panels must not keep writing node metadata')
   }
   await checkStable('edge')
-  for (const options of [{ reference: 'local' }, { reference: 'none' }, { reference: 'edge', vendorMissing: true }, { reference: 'edge', empty: true }, { reference: 'edge', synced: true }]) {
+  for (const options of [{ reference: 'local' }, { reference: 'none' }, { reference: 'edge', vendorMissing: true },
+    { reference: 'edge', empty: true }, { reference: 'edge', empty: true, omitSeed: true }, { reference: 'edge', synced: true }]) {
     await page.evaluate(options => window.modelSyncTest.load(options), options)
     await panel.locator('.node-inline-composer__prompt-preview').click()
     await page.waitForTimeout(250)
-    // An unconfigured node retains the existing default-model parameter initialization.
-    await checkStable(options.reference, options.empty ? 0 : 1234)
+    // A missing model and a missing seed are independent. Initialize only the latter.
+    await checkStable(options.reference, options.omitSeed ? 0 : 1234)
   }
   // Catalog refreshes with equal objects are no-ops; real schema changes still synchronize.
   const beforeRefresh = await snapshot()

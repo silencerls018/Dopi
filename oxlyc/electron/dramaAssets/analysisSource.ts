@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { createHash } from "node:crypto";
+import { CanvasOperationRejected } from "../shared/canvasOperationRejected";
 import { readJsonFile } from "../jsonFile";
 import { readProject } from "../projects/repository";
 import { extractScriptNodeText } from "../shared/scriptNodeText";
@@ -16,12 +17,14 @@ export type AttachmentScriptRef = { attachmentUrl: string; textSha256: string; f
 type Candidate = CanvasScriptRef & { canvasName: string; title: string };
 type Source = { title: string; script: string; ref?: CanvasScriptRef };
 const textSha256 = (script: string) => createHash("sha256").update(script).digest("hex");
-export class AnalysisSourceMissingError extends Error {}
+export class AnalysisSourceMissingError extends CanvasOperationRejected {
+  constructor(message: string) { super(message, 'analysis_source_missing') }
+}
 
 export function selectAttachedAnalysisSource(args: Record<string, unknown>, attachment?: AnalysisAttachmentSource) {
   if (!attachment || !attachment.attachmentId || args.attachmentId !== attachment.attachmentId)
-    throw new Error("请选择本次画布对话可读取的剧本附件。");
-  if (args.sourceCanvasId !== undefined || args.sourceNodeId !== undefined) throw new Error("请只选择一个剧本来源。");
+    throw new CanvasOperationRejected("请选择本次画布对话可读取的剧本附件。", "analysis_source_missing");
+  if (args.sourceCanvasId !== undefined || args.sourceNodeId !== undefined) throw new CanvasOperationRejected("请只选择一个剧本来源。", "analysis_source_missing");
   attachment.assertActive();
   const { title, script, attachmentUrl } = attachment;
   const ref: AttachmentScriptRef = { attachmentUrl, textSha256: textSha256(script) };
@@ -162,7 +165,7 @@ export function selectAnalysisSource(
   }
   const matches = canvasSources(project, canvasId, nodeId);
   if (!matches.length) {
-    if (canvasId || nodeId) throw new Error("指定画布或文字节点没有可读剧本，请核对项目中的来源。");
+    if (canvasId || nodeId) throw new CanvasOperationRejected("指定画布或文字节点没有可读剧本，请核对项目中的来源。", "analysis_source_missing");
     throw new AnalysisSourceMissingError("当前项目的剧本正文为空，画布也没有带正文的文字节点。可在创作区保存剧本，或在全剧资产库导入文件。");
   }
   if (matches.length > 1)

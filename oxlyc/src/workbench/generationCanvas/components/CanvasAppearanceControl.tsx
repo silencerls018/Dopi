@@ -17,9 +17,23 @@ import {
   CANVAS_BACKGROUND_COLOR_VALUES,
   CANVAS_BACKGROUND_STYLES,
   CLASSIC_STARFIELD_STYLES,
+  vesperCloudBrightness,
   type CanvasAppearance,
   type CanvasBackgroundStyle,
 } from './canvasAppearancePreference'
+
+function VesperCloudBrightness({ disabled }: { disabled: boolean }) {
+  const { t } = useTranslation()
+  const id = React.useId()
+  const brightness = vesperCloudBrightness.useValue()
+  return <div className="canvas-light-brightness mt-3 text-body-sm text-oxlyc-ink">
+    <label htmlFor={id}>{t('generationCommon.canvasAppearance.lightBrightness')}</label>
+    <input type="range" id={id} data-light-brightness="vesperCloud"
+      min={0} max={100} step={1} value={brightness} aria-valuetext={`${brightness}%`} disabled={disabled}
+      onChange={event => vesperCloudBrightness.set(event.currentTarget.valueAsNumber)} />
+    <output htmlFor={id}>{brightness}%</output>
+  </div>
+}
 
 function patternPreview(style: CanvasBackgroundStyle): React.CSSProperties {
   if (style === 'solid') return { backgroundImage: 'none' }
@@ -140,6 +154,7 @@ export function CanvasAppearanceControl({
               <AuthorContactButton place="canvas" />
             </div>
             {appearance.starfield && appearance.starfieldStyle === 'foliage' && <CanvasFoliageControls disabled={performanceMode} />}
+            {appearance.starfield && appearance.starfieldStyle === 'vesperCloud' && <VesperCloudBrightness disabled={performanceMode} />}
             {(performanceMode || endTimeSelected) && <p id={endTimeHintId} className="mt-3 text-caption leading-relaxed text-oxlyc-ink-60">
               {t(performanceMode ? 'generationCommon.canvasAppearance.dynamicBackgroundPerformanceHint' : 'generationCommon.canvasAppearance.endTimeHint')}
             </p>}

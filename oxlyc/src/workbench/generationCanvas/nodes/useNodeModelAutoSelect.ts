@@ -51,7 +51,7 @@ export function useNodeModelAutoSelect({
   React.useLayoutEffect(() => {
     if (!isGenerationNode) return
     if (!needsAutomaticComposerModel(meta)) return
-    if (hasLegacyTurnaroundDefault(meta) || meta.pendingCharacterTurnaroundDefaults === true
+    if (hasLegacyTurnaroundDefault(meta) || meta.pendingCharacterTurnaroundDefaults === true || meta.pendingGenerationChoice
       || meta.aspect_ratio_user_set === true || meta.pendingAspectRatio || meta.linkedImageAspectRatio) {
       const state = useGenerationCanvasStore.getState()
       const latest = state.nodes.find(candidate => candidate.id === node.id)
@@ -91,7 +91,9 @@ export function useNodeModelAutoSelect({
 
   React.useEffect(() => {
     if (!isGenerationNode || !selectedModelOption) return
-    if (hasLegacyTurnaroundDefault(meta)) return
+    // The layout effect has just committed the whole initial selection. A vendor
+    // sync from this earlier render would replace the restored controls with defaults.
+    if (needsAutomaticComposerModel(meta)) return
     const optionVendor = typeof selectedModelOption.vendor === 'string' ? selectedModelOption.vendor.trim() : ''
     const currentVendor =
       readMeta(meta, 'modelVendor') ||

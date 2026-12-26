@@ -8,6 +8,15 @@ import {
 } from "./paramTranslate";
 
 describe("ratioResToOpenAiSize", () => {
+  it.each(["1:2", "6:11", "9:21"])("keeps %s within the image pixel budget at 1K", ratio => {
+    const [a, b] = ratio.split(":").map(Number);
+    const [width, height] = ratioResToOpenAiSize([ratio, "1K"])!.split("x").map(Number);
+    expect(width * b).toBe(height * a);
+    expect(width % 16).toBe(0);
+    expect(height % 16).toBe(0);
+    expect(width * height).toBeGreaterThanOrEqual(655360);
+    expect(width * height).toBeLessThanOrEqual(8294400);
+  });
   it("16:9 4K → 经典 3840x2160（命中像素预算上限）", () => {
     expect(ratioResToOpenAiSize(["16:9", "4K"])).toBe("3840x2160");
   });

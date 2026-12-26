@@ -278,7 +278,7 @@ export default function GenerationCanvas({ readOnly = false }: GenerationCanvasP
   }, [activeEdgeId, edges, edgeVisibility.manuallyHidden])
 
   const pointer = useCanvasPointerInteractions({
-    smoothWheelZoom: starfieldActive && (canvasAppearance.starfieldStyle === 'space' || canvasAppearance.starfieldStyle === 'nebula'),
+    smoothWheelZoom: starfieldActive && ['space', 'nebula', 'vesperCloud'].includes(canvasAppearance.starfieldStyle),
     readOnly,
     stageRef,
     offsetRef,

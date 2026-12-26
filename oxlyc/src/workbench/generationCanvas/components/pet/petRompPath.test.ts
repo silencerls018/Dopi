@@ -15,6 +15,26 @@ function garden(size = 98, raw: PetRect[] = [], width = 960, height = 660) {
 }
 
 describe('dropping Ranran beside a companion', () => {
+  it.each([98, 196, 294])('allows a short unobstructed approach without shifting the companion at %ipx', size => {
+    const animal = { x: 490, y: 510 }
+    for (const side of [-1, 1]) {
+      const drop = { x: animal.x - side * (rompGap(size) + 110), y: animal.y - 35 }
+      const stage = rompStage(garden(size), drop, animal, true)!
+      expect(stage.feet.x + side * rompGap(size)).toBeCloseTo(animal.x)
+      expect(stage.feet.y).toBe(animal.y)
+      expect(stage.chase).toBeUndefined()
+      expect(stage.head).toBe(false)
+    }
+  })
+
+  it('skips a distant, cramped or obstructed automatic encounter', () => {
+    const drop = { x: 300, y: 510 }
+    expect(rompStage(garden(), drop, { x: 620, y: 510 }, true)).toBeUndefined()
+    expect(rompStage(garden(), drop, { x: 32, y: 510 }, true)).toBeUndefined()
+    const blocked = garden(98, [{ left: 370, right: 380, top: 410, bottom: 560 }])
+    expect(rompStage(blocked, drop, { x: 530, y: 510 }, true)).toBeUndefined()
+  })
+
   it.each([98, 108, 196, 294])('keeps both actors together and their run reversible at %ipx', size => {
     const field = garden(size)
     const animal = { x: 490, y: 510 }

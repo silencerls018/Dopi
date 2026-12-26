@@ -32,7 +32,7 @@ type MediaWorkerInput = MediaLaunchInput & { prompt: string; signal: AbortSignal
   outputReady?: () => boolean;
   onTrace?: (frame: Json) => void;
   onProgress?: (event: { sessionId?: string; toolOutput?: string; toolName?: string; parameterReceipt?: NativeParameterValues }) => void };
-type MediaLaunch = (input: MediaLaunchInput) => ChildProcessWithoutNullStreams;
+type MediaLaunch = (input: MediaLaunchInput) => ChildProcessWithoutNullStreams | Promise<ChildProcessWithoutNullStreams>;
 
 export function runNativeMedia(input: MediaWorkerInput, launch: MediaLaunch = launchNativeMedia): Promise<MediaWorkerResult> {
   const agent = input.provider === 'antigravity' ? 'gemini' : input.provider;
@@ -41,7 +41,7 @@ export function runNativeMedia(input: MediaWorkerInput, launch: MediaLaunch = la
 
 /** Separate media session. Permission requests authorize only the requested native media tools. */
 async function runMediaSession(input: MediaWorkerInput, launch: MediaLaunch): Promise<MediaWorkerResult> {
-  const child = launch(input), allowed = new Set(mediaTools(input));
+  const child = await launch(input), allowed = new Set(mediaTools(input));
   const pending = new Map<number, { resolve: (value: Json) => void; reject: (error: Error) => void }>();
   const calls = new Map<string, string>();
   const callInputs = new Map<string, Record<string, unknown>>();

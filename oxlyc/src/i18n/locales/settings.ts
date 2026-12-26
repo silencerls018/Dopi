@@ -42,7 +42,7 @@ export const zhSettings = {
     group: { workspace: '工作空间', creation: '创作与 AI', application: '应用' },
     description: {
       file: '管理项目位置与生成素材的保存方式。', general: '按你的习惯调整操作、显示与语言。',
-      ai: '连接已有账号或模型平台，让创作工具随时可用。', runtime: '管理 AI 运行环境与版本更新。', models: '配置模型供应商与 API，选择默认文本模型。', libtv: '管理你的画布，让每一次生成各有归处。', presets: '为常用的创作流程配置默认参数。',
+      ai: '连接已有账号或模型平台，让创作工具随时可用。', runtime: '管理 AI 运行环境与版本更新。', models: '配置模型供应商与 API，选择默认文本模型。', libtv: '管理你的画布，让每一次生成各有归处。',
       roles: '设置岗位人格、技能和使用的模型。', music: '在音乐工作台切换分析工具和模型。',
       about: '查看应用版本、更新与产品信息。',
     },
@@ -53,20 +53,13 @@ export const zhSettings = {
   performance: zhCanvasPerformance,
   title: '设置',
   close: '关闭',
-  tab: { file: '文件与保存', ai: '模型与服务', models: 'API 与模型', runtime: 'AI 运行环境', libtv: 'LibTV 画布', music: '音乐', presets: '创作预设', roles: '剧组角色', general: '通用', about: '关于' },
+  tab: { file: '文件与保存', ai: '模型与服务', models: 'API 与模型', runtime: 'AI 运行环境', libtv: 'LibTV 画布', music: '音乐', roles: '剧组角色', general: '通用', about: '关于' },
   creationPresets: {
-    title: '创作预设',
-    hint: '集中管理画布快捷创作所使用的默认文字。修改后只影响之后新建的节点，不会覆盖画布上已有的提示词。',
-    characterTurnaround: {
-      title: '人物三视图提示词',
-      hint: '选中人物图片并点击浮条“人物三视图”时，这段文字会原样填入新图片节点；当前图片会同时作为参考图。',
-      fieldAria: '人物三视图默认提示词', required: '提示词不能为空。', unsaved: '有尚未保存的修改。', usingDefault: '正在使用内置默认提示词。', saved: '已保存自定义提示词。', save: '保存提示词', restore: '恢复默认',
-    },
-    sceneTurnaround: {
-      title: '场景三视图提示词',
-      hint: '用于生成同一场景的广角平视、垂直俯视和低机位仰视三块参考图。可在这里修改通用模板，之后新建的场景参考节点使用最新保存内容。',
-      fieldAria: '场景三视图默认提示词', required: '提示词不能为空。', unsaved: '有尚未保存的修改。', usingDefault: '正在使用内置默认提示词。', saved: '已保存自定义提示词。', save: '保存提示词', restore: '恢复默认',
-    },
+    title: '三视图提示词',
+    hint: '只应用于新建的三视图节点。',
+    required: '提示词不能为空。', unsaved: '修改尚未保存。', usingDefault: '正在使用默认提示词。', custom: '正在使用自定义提示词。', restore: '恢复默认',
+    characterTurnaround: { label: '人物三视图', title: '人物三视图提示词', fieldAria: '人物三视图默认提示词' },
+    sceneTurnaround: { label: '场景三视图', title: '场景三视图提示词', fieldAria: '场景三视图默认提示词' },
   },
   roles: {
     accountCompatibilityDisabled: '此角色保留了 Codex 账号配置。请改选 API，或在模型与服务的高级设置中开启 Hermes 账号兼容接入。',
@@ -381,7 +374,7 @@ export const enSettings = {
     group: { workspace: 'Workspace', creation: 'Creation & AI', application: 'Application' },
     description: {
       file: 'Choose where projects and generated media are saved.', general: 'Adjust controls, appearance and language to suit your workflow.',
-      ai: 'Connect your accounts and model providers in one place.', runtime: 'Manage the AI runtime and version updates.', models: 'Configure model providers and APIs, and choose a default text model.', libtv: 'Manage your canvases and choose where new generations belong.', presets: 'Set defaults for your creative workflows.',
+      ai: 'Connect your accounts and model providers in one place.', runtime: 'Manage the AI runtime and version updates.', models: 'Configure model providers and APIs, and choose a default text model.', libtv: 'Manage your canvases and choose where new generations belong.',
       roles: 'Configure role personas, skills and models.', music: 'Switch analysis tools and models in the music workspace.',
       about: 'View the app version, updates and product information.',
     },
@@ -392,20 +385,13 @@ export const enSettings = {
   performance: enCanvasPerformance,
   title: 'Settings',
   close: 'Close',
-  tab: { file: 'File & saving', ai: 'Models & services', models: 'APIs & models', runtime: 'AI runtime', libtv: 'LibTV canvases', music: 'Music', presets: 'Creation presets', roles: 'Crew roles', general: 'General', about: 'About' },
+  tab: { file: 'File & saving', ai: 'Models & services', models: 'APIs & models', runtime: 'AI runtime', libtv: 'LibTV canvases', music: 'Music', roles: 'Crew roles', general: 'General', about: 'About' },
   creationPresets: {
-    title: 'Creation presets',
-    hint: 'Manage the default text used by canvas creation shortcuts. Changes affect only new nodes and never overwrite prompts already on the canvas.',
-    characterTurnaround: {
-      title: 'Character views prompt',
-      hint: 'When you select a character image and click “Character views”, this text is copied unchanged into a new image node and the current image is attached as its reference.',
-      fieldAria: 'Default character views prompt', required: 'The prompt cannot be empty.', unsaved: 'You have unsaved changes.', usingDefault: 'Using the built-in default prompt.', saved: 'Custom prompt saved.', save: 'Save prompt', restore: 'Restore default',
-    },
-    sceneTurnaround: {
-      title: 'Scene views prompt',
-      hint: 'Creates a three-panel reference for one consistent location: wide eye-level, vertical top-down, and low-angle views. Edit the reusable template used by newly created scene-reference nodes.',
-      fieldAria: 'Default scene views prompt', required: 'The prompt cannot be empty.', unsaved: 'You have unsaved changes.', usingDefault: 'Using the built-in default prompt.', saved: 'Custom prompt saved.', save: 'Save prompt', restore: 'Restore default',
-    },
+    title: 'Reference view prompts',
+    hint: 'Applies only to new reference view nodes.',
+    required: 'Enter a prompt.', unsaved: 'Unsaved changes.', usingDefault: 'Using the default prompt.', custom: 'Using a custom prompt.', restore: 'Restore default',
+    characterTurnaround: { label: 'Character views', title: 'Character views prompt', fieldAria: 'Default character views prompt' },
+    sceneTurnaround: { label: 'Scene views', title: 'Scene views prompt', fieldAria: 'Default scene views prompt' },
   },
   roles: {
     accountCompatibilityDisabled: 'This role retains its Codex account configuration. Choose an API, or enable Hermes account compatibility in the advanced model and service settings.',

@@ -1,12 +1,43 @@
 import { describe, expect, it } from 'vitest'
 import { createGenerationNode } from '../model/graphOps'
 import type { ModelOption } from '../../../config/models'
-import { buildBatchModelAspectPatch } from './buildBatchModelAspectPatch'
+import { buildBatchModelAspectPatch, markdownBatchAspectSettings } from './buildBatchModelAspectPatch'
 import { buildCatalogTaskRequest } from '../runner/catalogTaskActions'
 import { markdownDurationSetting, markdownResolutionPatch, titleDurationSeconds } from './markdownVideoSettings'
 import { resolveRenderedControls } from './nodeModelArchetype'
 
 describe('MD batch model and aspect settings', () => {
+  const originalRatios = ['16:9', '9:16', '21:9', '1:1', '4:3', '3:4']
+  const portraitModel: ModelOption = {
+    value: 'portrait', vendor: 'fixture', label: 'Portrait', meta: { parameterControls: [
+      { key: 'ratio', type: 'select', label: '比例', options: [
+        { value: '16:9', label: '16:9' }, { value: '1:2', label: '1:2' },
+        { value: 'tall', label: '6:11' }, { value: '9:21', label: '9:21' },
+      ] },
+    ] },
+  }
+
+  it('matches portrait labels to the actual image model values and keeps video choices unchanged', () => {
+    const { options, value } = markdownBatchAspectSettings('image', portraitModel, '6:11')
+    expect(options).toEqual([...originalRatios, '1:2', '6:11', '9:21'])
+    expect(value).toBe('6:11')
+    const node = createGenerationNode({ id: 'target', kind: 'image' })
+    const result = buildBatchModelAspectPatch({ node, nodes: [node], edges: [], modelOptions: [portraitModel],
+      value: portraitModel.value, vendor: portraitModel.vendor }, value)
+    expect(result?.patch.meta).toMatchObject({ ratio: 'tall', aspect_ratio: '6:11' })
+    expect(markdownBatchAspectSettings('video', portraitModel, value)).toEqual({ options: originalRatios, value: '16:9' })
+  })
+
+  it('replaces the saved ratio when the newly selected image model lacks that choice', () => {
+    const model: ModelOption = { value: 'fixed', label: 'Fixed', meta: { parameterControls: [
+      { key: 'aspect_ratio', label: '比例', type: 'select', options: [
+        { value: '9:16', label: '9:16' }, { value: '9:21', label: '9:21' },
+      ] },
+    ] } }
+    expect(markdownBatchAspectSettings('image', model, '6:11'))
+      .toEqual({ options: [...originalRatios, '9:21'], value: '9:16', supported: ['9:16', '9:21'] })
+  })
+
   it.each(['ratio', 'size', 'aspect_ratio', 'image_size'])(
     'writes the actual %s control and preserves prompt',
     (key) => {
@@ -52,7 +83,7 @@ describe('MD batch model and aspect settings', () => {
     },
   )
 
-  it('uses archetype ratio options rather than a competing catalog default', () => {
+  it.each(['21:9', '1:2', '9:21'])('uses the Lib Image archetype ratio %s over a competing catalog default', ratio => {
     const node = createGenerationNode({ id: 'target', kind: 'image' })
     const option: ModelOption = {
       value: 'lib-image-2',
@@ -62,9 +93,9 @@ describe('MD batch model and aspect settings', () => {
     }
     const patch = buildBatchModelAspectPatch(
       { node, nodes: [node], edges: [], modelOptions: [option], value: option.value, vendor: option.vendor },
-      '21:9',
+      ratio,
     )
-    expect(patch?.patch.meta).toMatchObject({ ratio: '21:9', aspect_ratio: '21:9' })
+    expect(patch?.patch.meta).toMatchObject({ ratio, aspect_ratio: ratio })
   })
 })
 

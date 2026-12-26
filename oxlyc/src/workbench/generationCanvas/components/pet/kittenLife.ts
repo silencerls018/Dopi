@@ -1,4 +1,4 @@
-import { kittenMotion } from './kittenMotion'
+import { kittenMotion, type KittenPose, type KittenTrick } from './kittenMotion'
 import { kittenPerches, type KittenNode, type KittenWire } from './kittenPerches'
 import { kittenVisits } from './kittenVisits'
 import type { PetPoint } from './petPaths'
@@ -6,9 +6,11 @@ import { distance, moving } from './petStage'
 import type { PetSceneState } from './petWatch'
 import type { PuppyEvents } from './puppyBond'
 import { catPose, type BorrowCompanion } from './petRompPartner'
+import { createShuffleBag } from './petShuffle'
 
 const pick = <T,>(items: T[]): T | undefined => items[Math.floor(Math.random() * items.length)]
-const repertoire = ['scratch', 'wire', 'ranran', 'puppy', 'yarn', 'node', 'ranran', 'butterfly', 'puppy', 'sleep', 'stretch'] as const
+const repertoire = ['scratch', 'wire', 'ranran', 'puppy', 'yarn', 'node', 'ranran', 'butterfly',
+  'puppy', 'sleep', 'glow', 'stretch', 'ambush', 'dream'] as const
 type Scene = typeof repertoire[number]
 type Field = ReturnType<typeof kittenPerches>
 type Wait = (ms: number) => Promise<void>
@@ -30,6 +32,7 @@ export function startKittenLife(root: HTMLElement, host: HTMLElement, actor: HTM
   let first = true
   let leaveRomp: (() => void) | undefined
   let queue: Scene[] = [...repertoire]
+  const draw = createShuffleBag(repertoire)
   const visits = kittenVisits(host, actor, m, puppy, interrupt)
   const graph = new MutationObserver(() => {
     if (!target) return
@@ -128,39 +131,48 @@ export function startKittenLife(root: HTMLElement, host: HTMLElement, actor: HTM
     await wait(3720)
   }
   async function floor(kind: Scene, spot: PetPoint, field: Field, wait: Wait) {
+    const right = spot.x < field.width / 2
+    const beat = (pose: KittenPose, trick: KittenTrick, ms: number, facing = right) => {
+      m.pose(pose, trick, facing)
+      return wait(ms)
+    }
     await wait(m.leap(spot))
-    m.pose('rest', 'land', spot.x < field.width / 2)
-    await wait(530)
+    await beat('rest', 'land', 530)
     if (kind === 'sleep') {
-      m.pose('cuddle', 'sleep')
-      await wait(9300)
-    } else if (kind === 'yarn' || kind === 'butterfly') {
-      m.pose('startled', kind)
-      await wait(4700)
-      const chase = field.land({ x: spot.x + (spot.x < field.width / 2 ? 85 : -85), y: spot.y })
+      await beat('cuddle', 'sleep', 9300)
+    } else if (kind === 'dream') {
+      await beat('cuddle', 'sleep', 3400)
+      await beat('startled', 'startle', 700)
+      await beat('rest', 'peek', 2100, !right)
+      await beat('cuddle', 'sleep', 3400, !right)
+    } else if (kind === 'glow') {
+      await beat('rest', 'fish', 2680)
+      await beat('startled', 'swat', 1270, !right)
+      await beat('rest', 'knead', 2240, !right)
+    } else if (kind === 'yarn' || kind === 'butterfly' || kind === 'ambush') {
+      if (kind === 'ambush') await beat('rest', 'peek', 2100)
+      else await beat('startled', kind, 4700)
+      const chase = field.land({ x: spot.x + (right ? 85 : -85), y: spot.y })
       if (chase && distance(spot, chase) < 125) await wait(m.leap(chase))
-      m.pose('rest', 'knead')
-      await wait(2160)
+      if (kind === 'ambush') {
+        await beat('rest', 'land', 460)
+        await beat('startled', 'swat', 1210, !right)
+        await wait(m.leap(spot))
+      }
+      await beat('rest', 'knead', 2240, kind === 'ambush' ? !right : right)
     } else {
-      m.pose('rest', 'stretch')
-      await wait(3140)
-      m.pose('cuddle', 'purr')
-      await wait(2300)
+      await beat('rest', 'stretch', 3140)
+      await beat('cuddle', 'purr', 2300)
     }
   }
 
   function choose(field: Field) {
-    if (!queue.length) {
-      queue = [...repertoire]
-      for (let i = queue.length - 1; i; i--) {
-        const j = Math.floor(Math.random() * (i + 1))
-        const saved = queue[i]
-        queue[i] = queue[j]
-        queue[j] = saved
-      }
-    }
+    if (!queue.length) queue = repertoire.map(draw)
     // If a partner is busy, let the next available activity go first.
     for (const kind of queue) {
+      // A visit needs floor space too, so a solo always fits when it does.
+      // Keep the opening greeting and the user's first click for Ranran.
+      if (!last && kind === 'ranran') continue
       if (kind === last && queue.length > 1) continue
       let play: ((wait: Wait) => Promise<void>) | undefined
       if (kind === 'puppy') play = visits.prepareDog(field)
@@ -273,8 +285,9 @@ export function startKittenLife(root: HTMLElement, host: HTMLElement, actor: HTM
     const spot = field.nodes.find(node => node.element === event.target)
     if (spot) void run(spot, field)
   }, { signal: abort.signal })
-  const romp: BorrowCompanion = cancel => {
+  const romp: BorrowCompanion = (cancel, spontaneous) => {
     if (leaveRomp || !available() || cat.hidden) return
+    if (spontaneous && (!next || target || first || cat.dataset.pose !== 'rest' || visits.active)) return
     end()
     leaveRomp = cancel
     cat.dataset.scene = 'romp'

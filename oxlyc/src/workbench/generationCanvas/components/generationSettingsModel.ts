@@ -59,7 +59,7 @@ export function extractGenerationSettings(node: GenerationCanvasNode, option: Mo
     ...Object.keys(defaults), ...controls.map(control => control.key),
     'modelKey', 'modelAlias', 'modelVendor', 'vendor', 'modelLabel', 'archetype', 'nativeMedia',
     'videoModel', 'videoModelVendor', 'imageModel', 'imageModelVendor',
-    'aspect_ratio', 'aspect_ratio_user_set', 'pendingAspectRatio', 'generationVariantCount',
+    'aspect_ratio', 'aspect_ratio_user_set', 'pendingAspectRatio', 'imageRatioGuide', 'generationVariantCount',
     'videoDurationFromTitle',
   ])
   const result: Record<string, unknown> = { ...defaults }

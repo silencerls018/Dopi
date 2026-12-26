@@ -12,7 +12,7 @@ import { AcpReplyText } from './acpReplyText';
 import { miniMaxDraftInstructions, watchBreakdownDelivery, withMiniMaxDraftSubmission } from './breakdownDeliveryFile';
 import { createCanvasMcpClient } from './mcpClient';
 import type { NativeCanvasTurnInput } from './runtime';
-import { nativeCanvasSessionStore } from './sessionStore';
+import { nativeCanvasSessionStore, resolveAcpSessionId } from './sessionStore';
 import { nativePromptSkills, prepareNativeCanvasSkills } from './skillWorkspace';
 import { restrictNativeTools } from './canvasToolPolicy';
 import { acpPermission } from './acpPermission';
@@ -181,9 +181,7 @@ export async function runMiniMaxCanvasTurn(input: NativeCanvasTurnInput, depende
     } else session = await miniMaxAbortable(connection.request('session/new', params), controller.signal);
     // MCode registers a session MCP overlay here; tool discovery is lazy during prompt preparation.
     // Waiting for tools/list before session/prompt would deadlock the official client.
-    if (saved && typeof session.sessionId === 'string' && session.sessionId !== saved.nativeThreadId) throw new Error('MiniMax Code 恢复了不同会话，本轮未发送；原会话映射已保留');
-    sessionId = saved?.nativeThreadId || (typeof session.sessionId === 'string' ? session.sessionId : '');
-    if (!sessionId) throw new Error('MiniMax Code 未返回原生会话标识');
+    sessionId = resolveAcpSessionId(saved, session.sessionId, 'MiniMax Code 恢复了不同会话，本轮未发送，原会话映射已保留。');
     const models = miniMaxModelOptions(session);
     const requested = input.model && input.model !== 'auto' ? input.model : miniMaxConfig(session, 'model')?.currentValue;
     if (typeof requested !== 'string' || !models.some(model => model.value === requested)) throw new Error('请从 MiniMax Code ACP 实际提供的模型中选择');

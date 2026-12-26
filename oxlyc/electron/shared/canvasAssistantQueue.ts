@@ -95,6 +95,8 @@ function readTaskAnchor(input: unknown): CanvasTaskAnchor | undefined {
 /** Stable pointers only. A completed reference must not reappear as a new draft. */
 export type CanvasRequestTarget = {
   canvasId: string
+  /** Public catalog identifier only. A change of service stops automatic history replay. */
+  directVendorKey?: string
   independent?: true
   operationCanvasId?: string
   task?: CanvasTaskAnchor
@@ -112,11 +114,12 @@ export function canvasRequestTarget(row: { role?: unknown; canvasRequest?: unkno
   if (row.role !== 'user' || !value || typeof value !== 'object') return {}
   const { canvasId, pinnedNodeId, pinnedReferenceId, wireSide, revisionNodeId, backgroundSelectedNodeId, parentUserId } = value as Record<string, unknown>
   if (!text(canvasId, 200)) return {}
-  if ((value as Record<string, unknown>).independent === true) return { canvasRequest: { canvasId, independent: true } }
-  const { operationCanvasId } = value as Record<string, unknown>
-  if (text(operationCanvasId, 200) && operationCanvasId !== canvasId) return { canvasRequest: { canvasId, operationCanvasId } }
+  const { operationCanvasId, directVendorKey } = value as Record<string, unknown>
+  const origin = { canvasId, ...(text(directVendorKey, 200) && !/\p{Cc}/u.test(directVendorKey) && { directVendorKey }) }
+  if ((value as Record<string, unknown>).independent === true) return { canvasRequest: { ...origin, independent: true } }
+  if (text(operationCanvasId, 200) && operationCanvasId !== canvasId) return { canvasRequest: { ...origin, operationCanvasId } }
   const task = readTaskAnchor((value as Record<string, unknown>).task)
-  return { canvasRequest: { canvasId,
+  return { canvasRequest: { ...origin,
     ...(task && { task }),
     ...(text(pinnedNodeId, 200) && { pinnedNodeId, ...((wireSide === 'left' || wireSide === 'right') && { wireSide }) }),
     ...(text(pinnedNodeId, 200) && text(pinnedReferenceId, 200) && { pinnedReferenceId }),
@@ -139,7 +142,7 @@ export function canvasRetrySelection(message: { role?: unknown; status?: unknown
 
 const legacySwitched = '会话已切换，点击立刻发送继续。'
 const unconfirmed = '上次发送未确认，请核对聊天记录后再决定是否重发。'
-type QueueHistoryMessage = { id: string; role: string; status?: string; createdAt?: number }
+type QueueHistoryMessage = { id: string; role: string; status?: string; createdAt?: number; truncated?: boolean }
 
 function restoreQueueRow(state: CanvasQueuedMessage['state'], error: string | undefined, id: string,
   createdAt: number, messages: readonly QueueHistoryMessage[]): Pick<CanvasQueuedMessage, 'state' | 'error'> {
@@ -153,7 +156,8 @@ function restoreQueueRow(state: CanvasQueuedMessage['state'], error: string | un
     for (const message of messages) {
       if (message.createdAt !== undefined && message.createdAt <= createdAt) owner = message
     }
-    if (last?.role === 'assistant' && last.status === 'done' && owner?.role === 'assistant' && owner.status === 'done') {
+    if (last?.role === 'assistant' && last.status === 'done' && !last.truncated &&
+        owner?.role === 'assistant' && owner.status === 'done' && !owner.truncated) {
       return { state: 'queued' }
     }
   }

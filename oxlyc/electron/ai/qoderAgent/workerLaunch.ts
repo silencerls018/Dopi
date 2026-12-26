@@ -2,13 +2,10 @@ import { uiText } from '../../i18n/uiText'
 // Official Qoder SDK owns authentication, framing, initialization and shutdown.
 // Hermes remains the only task/history owner and the executor of every tool.
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
 import { query, qodercliAuth, ProcessTransport, type Options, type Query } from "@qoder-ai/qoder-agent-sdk";
-import os from "node:os";
-import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import { discoveredQoderPaths } from './installationDiscovery';
-import { nativeCliCandidates } from '../nativeCliDiscovery';
+import { resolveQoderAgentEntry } from './installationDiscovery';
+export { resolveQoderAgentEntry };
 import { inactivityTimer } from '../inactivityTimer';
 import { OriginalToolProposalReader } from './originalToolProposal';
 import { buildNativeAccountEnv, nativeAccountProxyUrl } from '../nativeAccountNetwork';
@@ -59,85 +56,7 @@ export const QODER_LOGIN_REQUIRED_MESSAGE =
 /** catalog 里这个模型对外的 id；无头 Qoder 用自己的模型选择，这里只是端点寻址用的名字。 */
 export const QODER_AGENT_MODEL_KEY = "qoder-agent";
 
-const RUNTIME_RELATIVES = ["qoder-agent-sdk", "qoder-cn-agent-sdk"].map(sdk => path.join(
-  "resources",
-  "app.asar.unpacked",
-  "node_modules",
-  "@qoder-ai",
-  sdk,
-  "dist",
-  "_worker",
-  "qoder-worker-runtime.obf.mjs",
-));
-
 const DEFAULT_TIMEOUT_MS = 300_000;
-
-function candidateInstallDirs(env: NodeJS.ProcessEnv, home: string): string[] {
-  const out: string[] = [];
-  const assetRoot = String(env.QODER_WORKER_RUNTIME_ASSET_ROOT || "").trim();
-  if (assetRoot) {
-    // 该变量指向 …/dist/_worker，回溯到安装根。
-    out.push(path.resolve(assetRoot, "..", "..", "..", "..", "..", "..", "..", ".."));
-  }
-  const localAppData = String(env.LOCALAPPDATA || path.join(home, "AppData", "Local"));
-  out.push(path.join(home, ".qoder", "bin", "qodercli"));
-  for (const product of ["Qoder", "Qoder CN"]) {
-    const installRoot = path.join(localAppData, "Programs", product);
-    const versionsDir = path.join(installRoot, ".qoder-versions");
-    try {
-      for (const name of readdirSync(versionsDir, { withFileTypes: true })
-        .filter((e) => e.isDirectory())
-        .map((e) => e.name)
-        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-        .reverse()) {
-        out.push(path.join(versionsDir, name));
-      }
-    } catch {
-      /* 无 .qoder-versions：没装 IDE 版，继续下一候选 */
-    }
-    out.push(installRoot);
-  }
-  return out;
-}
-
-function isFile(file: string): boolean {
-  try { return statSync(file).isFile(); } catch { return false; }
-}
-
-/** 解析本机无头 Qoder 入口；找不到返回 null。 */
-export function resolveQoderAgentEntry(
-  env: NodeJS.ProcessEnv = process.env,
-  home: string = os.homedir(),
-  executablePath = '',
-  discovered = discoveredQoderPaths(),
-): QoderAgentEntry | null {
-  const candidates = executablePath ? [executablePath] : [...nativeCliCandidates('qoder', env, home), ...discovered, ...candidateInstallDirs(env, home)];
-  for (const candidate of candidates) {
-    const name = path.basename(candidate);
-    const file = isFile(candidate);
-    const dir = file || /\.(exe|ico)$/i.test(candidate) ? path.dirname(candidate) : candidate;
-    if (file && /^qodercli(?:\.exe)?$/i.test(name)) {
-      return { hostExe: candidate, installDir: dir };
-    }
-    const runtimeScript = RUNTIME_RELATIVES.map(relative => path.join(dir, relative)).find(isFile);
-    if (!runtimeScript) {
-      // Older IDEs ship resources/app instead of app.asar. Running their
-      // Qoder.exe as a standalone CLI would open the editor during a probe.
-      if (file && /^qoder(?:\.exe)?$/i.test(name)
-        && !existsSync(path.join(dir, 'resources', 'app.asar'))
-        && !existsSync(path.join(dir, 'resources', 'app')))
-        return { hostExe: candidate, installDir: dir };
-      continue;
-    }
-    const hosts = /\.exe$/i.test(candidate) ? [candidate] : [path.join(dir, "Qoder.exe"), path.join(dir, "Qoder CN.exe")];
-    const ideHost = hosts.find(host => /^Qoder(?: CN)?\.exe$/i.test(path.basename(host)) && isFile(host));
-    if (ideHost) return { hostExe: ideHost, runtimeScript, installDir: dir };
-  }
-  if (executablePath) return null; // Never silently fall back from an explicit selection.
-  const standalone = path.join(home, ".qoder", "bin", "qodercli", "qodercli.exe");
-  if (isFile(standalone)) return { hostExe: standalone, installDir: path.dirname(standalone) };
-  return null;
-}
 
 /** OpenAI messages → 单条 agent 提示：system 单独摊出来当角色设定（走 SDK 初始化协议），其余按角色前缀拼进问题。 */
 export function toAgentPrompt(

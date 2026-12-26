@@ -3,18 +3,25 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import os from 'node:os'
+import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { _electron as electron } from 'playwright'
 
 const root = process.cwd()
+const harnessRoot = path.resolve(process.env.OXLYC_E2E_BUILD_ROOT || root)
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-assistant-project-switch-'))
 const entry = path.join(temp, 'main.cjs')
 const require = createRequire(import.meta.url)
-function installFixtures({ ipcMain }, native, { beginCanvasAssistantTurn }, { createCanvasMcpClient }) {
+function installFixtures({ ipcMain }, native, { beginCanvasAssistantTurn }, { createCanvasMcpClient }, { runDirectCanvasTurn }) {
   const audit = global.projectSwitchAudit = { requests: [], cancelled: [], pending: new Map(), heldWrites: new Map() }
   const register = native.registerNativeCanvasIpc
   native.registerNativeCanvasIpc = () => register({
     models: async () => ({ installed: true, loggedIn: true, models: [{ id: 'qa', name: 'QA', isDefault: true }] }),
+    runDirect: input => runDirectCanvasTurn(input, { run: async ({ history, message, plainChat }) => {
+      const { projectId, canvasId, threadId } = input
+      audit.requests.push({ projectId, canvasId, threadId, history, message, plainChat })
+      return { text: '隔离测试稿件 ' + projectId + ' ' + message }
+    }}),
     runWorkBuddy: input => new Promise((resolve, reject) => {
       const { projectId, canvasId, threadId, signal } = input
       const key = 'workbuddy-' + audit.requests.length
@@ -65,25 +72,32 @@ fs.writeFileSync(entry, [
   'electron.app.setAppPath(' + JSON.stringify(root) + ')',
   'electron.BrowserWindow.prototype.show = function () {}',
   "electron.app.commandLine.appendSwitch('disable-background-timer-throttling')",
-  ';(' + installFixtures.toString() + ')(electron, ' + ['ai/nativeCanvas/ipc', 'capabilityCore/canvasAssistantScope', 'ai/nativeCanvas/mcpClient']
-    .map(file => 'require(' + JSON.stringify(path.join(root, 'dist-electron', file + '.js')) + ')').join(', ') + ')',
-  'require(' + JSON.stringify(path.join(root, 'dist-electron/main.js')) + ')',
+  ';(' + installFixtures.toString() + ')(electron, ' + ['ai/nativeCanvas/ipc', 'capabilityCore/canvasAssistantScope', 'ai/nativeCanvas/mcpClient', 'ai/directCanvas/turn']
+    .map(file => 'require(' + JSON.stringify(path.join(harnessRoot, 'dist-electron', file + '.js')) + ')').join(', ') + ')',
+  'require(' + JSON.stringify(path.join(harnessRoot, 'dist-electron/main.js')) + ')',
 ].join('\n'))
-const env = { ...process.env, OXLYC_E2E: '1', OXLYC_E2E_ALLOW_MULTI_INSTANCE: '1', OXLYC_DESKTOP_REMOTE_DEBUGGING_PORT: '0',
+for (const dir of ['home', 'roaming', 'local']) fs.mkdirSync(path.join(temp, dir))
+const env = { ...process.env, TEMP: temp, TMP: temp, HOME: path.join(temp, 'home'), USERPROFILE: path.join(temp, 'home'),
+  APPDATA: path.join(temp, 'roaming'), LOCALAPPDATA: path.join(temp, 'local'),
+  OXLYC_E2E: '1', OXLYC_E2E_ALLOW_MULTI_INSTANCE: '1', OXLYC_DESKTOP_REMOTE_DEBUGGING_PORT: '0',
   OXLYC_ELECTRON_USER_DATA_DIR: path.join(temp, 'user'), OXLYC_SETTINGS_DIR: path.join(temp, 'settings'),
   OXLYC_PROJECTS_DIR: path.join(temp, 'projects'), OXLYC_CAPABILITY_DIR: path.join(temp, 'capability'),
   HERMES_HOME: path.join(temp, 'hermes'), OXLYC_HERMES_PYTHON: path.join(temp, 'no-python.exe') }
 for (const key of ['ELECTRON_RUN_AS_NODE', 'VITE_DEV_SERVER_URL', 'OXLYC_DESKTOP_DEV', 'OXLYC_DISABLE_CAPABILITY_CORE']) delete env[key]
-const app = await electron.launch({ executablePath: require('electron'), args: [entry], cwd: root, env })
+for (const key of Object.keys(env)) if (/(?:TOKEN|KEY|CREDENTIAL|PASSWORD)$/i.test(key)) delete env[key]
+let app = await electron.launch({ executablePath: require('electron'), args: [entry], cwd: root, env })
 try {
-  const page = await app.firstWindow()
-  page.setDefaultTimeout(12000)
+  let page = await app.firstWindow()
+  page.setDefaultTimeout(18000)
+  page.on('pageerror', e => console.log('pageerror', e.message))
   await page.waitForURL('**/index.html**', { waitUntil: 'domcontentloaded' })
+  assert.equal(path.resolve(fileURLToPath(page.url())), path.join(harnessRoot, 'dist', 'index.html'))
+  console.log('PASS · Renderer loaded from isolated production build')
   const modes = ['workbuddy', 'hermes']
   const name = id => '跨项目验收 ' + id
   const button = text => page.getByRole('button', { name: text, exact: true })
-  const input = page.getByRole('textbox', { name: '画布助手输入' })
-  const messages = page.locator('.canvas-assistant__messages')
+  let input = page.getByRole('textbox', { name: '画布助手输入' })
+  let messages = page.locator('.canvas-assistant__messages')
   const message = text => messages.getByText(text, { exact: true })
   await page.evaluate(async modes => {
     for (const key of ['oxlyc:splash:v1', 'oxlyc:journey-tour:v1', 'oxlyc:canvas-gesture-hint:v1']) localStorage.setItem(key, 'seen')
@@ -96,10 +110,11 @@ try {
           { id: canvasId, name: '1-1', updatedAt: 1, createdAt: 1, snapshot },
         ],
       } })
+      if (mode === 'direct') localStorage.setItem('oxlyc:canvas-assistant:v1:' + JSON.stringify([id, canvasId]), JSON.stringify({ mode: 'direct', directModel: { vendorKey: 'fixture', modelKey: 'qa' } }))
       if (mode === 'workbuddy') localStorage.setItem('oxlyc:canvas-assistant:v1:' + JSON.stringify([id, canvasId]),
         JSON.stringify({ mode: 'native', agent: 'workbuddy', modelsByAgent: { workbuddy: 'qa' } }))
     }
-  }, modes)
+  }, [...modes, 'direct'])
   await page.getByText('新建空白项目', { exact: true }).first().waitFor()
   await page.reload({ waitUntil: 'domcontentloaded' })
   const open = async id => {
@@ -233,6 +248,50 @@ try {
     assert.deepEqual(await cancelled(), [...previousStops, second.key])
     console.log('PASS · ' + mode + ' 顶层项目并行、后台回复、重新载入、仅取消当前项目')
   }
+  async function verifyDirect(id, text, expected) {
+    const answer = '隔离测试稿件 ' + id + ' ' + text
+    await input.fill(text)
+    await button('发送').click()
+    await message(answer).waitFor()
+    const record = await app.evaluate((_, id) => global.projectSwitchAudit.requests.findLast(item => item.projectId === id), id)
+    assert.equal(record.message, text)
+    assert.equal(record.plainChat, true)
+    assert.deepEqual(record.history, expected)
+    await page.waitForFunction(async ({ id, answer }) => {
+      const result = await window.oxlycDesktop.conversations.read(id)
+      return JSON.stringify(result.conversations).includes(answer)
+    }, { id, answer })
+    return { answer, threadId: record.threadId }
+  }
+  const firstText = '写一首关于西湖的诗'
+  const followup = '换成五言'
+  await open('direct-A')
+  const first = await verifyDirect('direct-A', firstText, [])
+  await open('direct-B')
+  const other = await verifyDirect('direct-B', '写一首关于森林的诗', [])
+  assert.notEqual(first.threadId, other.threadId)
+  await open('direct-A')
+  const earlier = [{ role: 'user', content: firstText }, { role: 'assistant', content: first.answer }]
+  const second = await verifyDirect('direct-A', followup, earlier)
+  assert.equal(first.threadId, second.threadId)
+  console.log('PASS · Dopi API 同 ID 节点跨项目隔离，回到 A 保留原对话')
+  await app.close()
+  app = await electron.launch({ executablePath: require('electron'), args: [entry], cwd: root, env })
+  page = await app.firstWindow()
+  page.setDefaultTimeout(18000)
+  input = page.getByRole('textbox', { name: '画布助手输入' })
+  messages = page.locator('.canvas-assistant__messages')
+  await page.waitForURL('**/index.html**', { waitUntil: 'domcontentloaded' })
+  await page.getByText('新建空白项目', { exact: true }).first().waitFor()
+  await open('direct-A')
+  await message(second.answer).waitFor()
+  const third = await verifyDirect('direct-A', '再短一点', [...earlier, { role: 'user', content: followup }, { role: 'assistant', content: second.answer }])
+  assert.equal(first.threadId, third.threadId)
+  assert.equal(await message(other.answer).count(), 0)
+  await button('新对话').click()
+  const newChat = await verifyDirect('direct-A', '你好呀', [])
+  assert.notEqual(newChat.threadId, first.threadId)
+  console.log('PASS · Dopi API 真实 Electron 冷重启，完整恢复两轮原文且无工具，新对话隔离')
 } finally {
   await app.close()
   fs.rmSync(temp, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 })

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
@@ -38,15 +38,157 @@ async function verifyLayout({ app, surface, form, controls, temp }) {
   }
 }
 
+async function dropPictures(target, files) {
+  await target.evaluate((element, pictures) => {
+    const dataTransfer = new DataTransfer()
+    for (const { name, mimeType, base64 } of pictures) {
+      const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0))
+      dataTransfer.items.add(new File([bytes], name, { type: mimeType }))
+    }
+    element.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }))
+  }, files.map(({ name, mimeType, buffer }) => ({ name, mimeType, base64: buffer.toString('base64') })))
+}
+
+async function verifyBatchPictures({ root, temp, form, start, save, inspector, read, nativeWindow }) {
+  const picture = (number, icon) => ({
+    name: '备选' + number + '.png', mimeType: 'image/png',
+    buffer: readFileSync(path.join(root, 'resources/window-icons', icon + '.png')),
+  })
+  const one = picture(1, 'drama-library')
+  const two = picture(2, 'cthink')
+  const ten = picture(10, 'comfyui')
+  const bad = { name: '备选3.png', mimeType: 'image/png', buffer: Buffer.from('corrupt image') }
+  const direct = form.locator('input[aria-label="直接上传图片"]')
+  const order = form.locator('[aria-label="候选图排序"]')
+  const filenames = () => order.locator('li').evaluateAll(items => items.map(item => item.title))
+  const asFinal = form.getByRole('checkbox', { name: /设为定稿/ })
+  const close = button(inspector, '关闭资产详情')
+  const record = async name => {
+    const { library, generation } = (await read()).document
+    const matches = library.assets.filter(asset => asset.name === name)
+    assert.equal(matches.length, 1, 'A batch belongs to one asset')
+    return generation[matches[0].id]
+  }
+  const before = await read()
+  await start('道具', '旧怀表')
+  const selectMany = async (trigger, files) => {
+    const [chooser] = await Promise.all([form.page().waitForEvent('filechooser', { timeout: 15000 }), trigger.click()])
+    assert.equal(chooser.isMultiple(), true, 'The actual upload button must request a multi-file chooser')
+    await chooser.setFiles(files)
+  }
+  await direct.setInputFiles([one, { ...bad, name: '空文件.png', buffer: Buffer.alloc(0) }])
+  await form.getByRole('alert').filter({ hasText: '空文件.png' }).waitFor()
+  assert.equal(await asFinal.isChecked(), false, 'A single valid survivor of a batch must remain a candidate')
+  await button(form, '选择图片').click()
+  const picker = form.locator('.drama-asset-gallery')
+  await picker.getByLabel('上传本地文件', { exact: true }).setInputFiles([ten, two])
+  await picker.waitFor({ state: 'detached' })
+  assert.deepEqual(await filenames(), [one.name, two.name, ten.name])
+  await button(order, '清空').click()
+  await selectMany(button(form, '上传图片'), [ten, one, two])
+  await order.getByText('已选 3 张').waitFor()
+  assert.deepEqual(await filenames(), [one.name, two.name, ten.name])
+  assert.equal(await asFinal.count(), 0)
+  await order.locator('img').evaluateAll(images => Promise.all(images.map(image => image.decode())))
+  const preview = path.join(temp, 'manual-asset-multiple.png')
+  if (nativeWindow) {
+    const png = await nativeWindow.evaluate(async win => (await win.capturePage()).toPNG().toString('base64'))
+    writeFileSync(preview, Buffer.from(png, 'base64'))
+  } else await form.screenshot({ path: preview })
+  assert.deepEqual(await read(), before, 'Previewing all files must not commit an asset')
+  await save()
+  const watch = await record('旧怀表')
+  assert.equal(watch.status, 'review')
+  assert.ok(!watch.selected && !watch.provisional)
+  assert.deepEqual(watch.history.map(image => image.name), [ten.name, two.name, one.name])
+  const [url10, url2, url1] = watch.history.map(image => image.url)
+  assert.equal(new Set([url10, url2, url1]).size, 3)
+  await close.click()
+
+  await start('道具', '铜钥匙')
+  await direct.setInputFiles(one)
+  await asFinal.waitFor()
+  assert.ok(await asFinal.isChecked())
+  await save()
+  const approved = await record('铜钥匙')
+  assert.equal(approved.selected.url, url1)
+  const gallery = inspector.locator('.drama-asset-gallery')
+  const upload = gallery.getByLabel('上传本地文件', { exact: true })
+  await button(inspector, '添加候选图').click()
+  await selectMany(gallery.locator('.drama-gallery-upload'), [ten, one, two, { ...two, name: '备选20.png' }])
+  await gallery.waitFor({ state: 'detached' })
+  await inspector.getByRole('status').filter({ hasText: '已添加 2 张候选图，跳过 2 张重复图片' }).waitFor()
+  const key = await record('铜钥匙')
+  assert.equal(key.status, 'ready')
+  assert.deepEqual(key.selected, approved.selected)
+  assert.deepEqual(key.history.map(image => image.url), [url10, url2, url1])
+  const saved = await read()
+  await button(inspector, '添加候选图').click()
+  await dropPictures(gallery, [two, one])
+  await gallery.waitFor({ state: 'detached' })
+  assert.deepEqual(await read(), saved, 'A duplicate-only drop must not rewrite the library')
+  await button(inspector, '添加候选图').click()
+  const extra = { name: '备选4.jpg', mimeType: 'image/jpeg', buffer: readFileSync(path.join(root, 'resources/onboarding-demo/robot.jpg')) }
+  await upload.setInputFiles([bad, extra, two])
+  await gallery.getByRole('alert').filter({ hasText: bad.name }).waitFor()
+  await button(gallery, '返回资产详情').click()
+  const partial = await record('铜钥匙')
+  assert.deepEqual(partial.selected, approved.selected)
+  assert.equal(partial.history[0].name, extra.name)
+  assert.deepEqual(partial.history.slice(1).map(image => image.url), [url10, url2, url1])
+  await close.click()
+
+  const beforeRetry = await read()
+  await start('道具', '手提箱')
+  await dropPictures(form.locator('[data-upload-image]'), [ten, bad, two])
+  await button(order, '移除第 2 张').waitFor()
+  await button(form, '确认添加').click()
+  await form.getByRole('alert').filter({ hasText: bad.name }).waitFor()
+  assert.deepEqual(await read(), beforeRetry, 'A failed import must leave the new card uncommitted')
+  await button(order, '移除第 2 张').click()
+  await button(order, '前移第 2 张').click()
+  assert.deepEqual(await filenames(), [ten.name, two.name])
+  await save()
+  const suitcase = await record('手提箱')
+  assert.ok(!suitcase.selected && !suitcase.provisional)
+  assert.deepEqual(suitcase.history.map(image => image.url), [url2, url10])
+  await close.click()
+
+  return async reopened => {
+    const checks = [
+      { name: '旧怀表', versions: [url1, url2, url10], order: [1, 2, 3] },
+      { name: '铜钥匙', versions: [url2, url10, partial.history[0].url], order: [3, 1, 2], selected: url1 },
+      { name: '手提箱', versions: [url10, url2], order: [1, 2] },
+    ]
+    for (const { name, versions, order, selected } of checks) {
+      const art = button(reopened, '查看 ' + name)
+      assert.equal(await art.locator('img').getAttribute('src'), selected ?? versions[0])
+      await art.click()
+      const history = reopened.locator('.inspector-history')
+      const images = history.locator('[data-image-role="candidate"] img')
+      await images.first().waitFor({ state: 'attached' })
+      assert.deepEqual(await images.evaluateAll(items => items.map(img => [img.alt, img.getAttribute('src')])),
+        order.map(n => [name + '-' + n, versions[n - 1]]))
+      if (selected) assert.equal(await history.locator('img.inspector-selected').getAttribute('src'), selected)
+      await button(reopened, '关闭资产详情').click()
+    }
+    console.log('Verified multi-file uploads, natural and manual order, duplicates, failed imports and persisted numbering.')
+  }
+}
+
 export async function verifyManualAsset({ app, page, native, pageErrors, root, temp, sample }) {
   const read = () => page.evaluate(() => window.oxlycDesktop.dramaAssets.read('drama-ui-test'))
   async function open() {
     const created = native && app.waitForEvent('window')
     await button(page, '全剧资产库').click()
     const surface = created ? await created : page
-    if (native) surface.on('pageerror', error => pageErrors.push(error.message))
+    if (native) {
+      surface.setDefaultTimeout(25000)
+      surface.on('pageerror', error => pageErrors.push(error.message))
+    }
     const lib = surface.locator('dialog.drama-workspace')
     await lib.waitFor()
+    await button(lib, '资产列表').click()
     return { surface, lib }
   }
   const { surface, lib } = await open()
@@ -135,9 +277,11 @@ export async function verifyManualAsset({ app, page, native, pageErrors, root, t
   await asFinal.uncheck()
   await save()
   await closeInspector.click()
+  const checkBatchAfterReopen = await verifyBatchPictures({ root, temp, form, start, save, inspector, read,
+    nativeWindow: native ? await app.browserWindow(surface) : undefined })
   const beforeClose = await read()
   const { library, generation } = beforeClose.document
-  assert.equal(library.assets.length, 3)
+  assert.equal(library.assets.length, 6)
   assert.ok(library.assets.some(a => a.category === 'scene' && a.subject === '会客厅' && a.variant === '清晨'))
   const prop = library.assets.find(a => a.category === 'prop' && a.name === '烫金请柬')
   assert.ok(prop)
@@ -154,12 +298,13 @@ export async function verifyManualAsset({ app, page, native, pageErrors, root, t
   }
   const { lib: reopened } = await open()
   const cards = reopened.locator('.drama-card[data-category]')
-  await cards.nth(2).waitFor()
-  assert.equal(await cards.count(), 3)
+  await cards.nth(library.assets.length - 1).waitFor()
+  assert.equal(await cards.count(), library.assets.length)
   const characterCard = cards.filter({ hasText: portrait })
   await characterCard.locator('.drama-art img').evaluate(image => image.decode())
   assert.match(await characterCard.innerText(), /已定稿/)
   assert.deepEqual(await read(), beforeClose)
+  await checkBatchAfterReopen(reopened)
   console.log('Verified offline manual assets from an empty library, duplicate rejection, final and candidate images, and reopen.', temp)
 
   const importScript = async () => {

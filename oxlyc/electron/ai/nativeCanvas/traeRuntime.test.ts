@@ -76,6 +76,14 @@ const deps = (fake: ReturnType<typeof fixture>, overrides = {}) => ({ resolveEnt
   timeoutMs: 2000, createMcpClient: () => ({ listTools: async () => tools, callTool: vi.fn(async () => ({ content: [{ type: 'text', text: 'actual receipt' }] })) }), ...overrides });
 
 describe('Trae via official TRAE ACP canvas', () => {
+  it('does not open a turn if cancelled during client discovery', async () => {
+    const fake = fixture(done), controller = new AbortController(), beginTurn = vi.fn(() => vi.fn());
+    await expect(runTraeCanvasTurn({ ...input(), signal: controller.signal }, deps(fake, {
+      beginTurn, resolveEntry: () => { controller.abort(); return { hostExe: 'fixture' }; },
+    }))).rejects.toThrow();
+    expect(beginTurn).not.toHaveBeenCalled();
+    expect(fake.launch).not.toHaveBeenCalled();
+  });
   it('sends a supplement to the active native prompt and checks the injection outcome', async () => {
     let original: TraeFrame;
     let outcome = 'injected';

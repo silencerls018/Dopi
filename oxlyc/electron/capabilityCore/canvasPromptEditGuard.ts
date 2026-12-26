@@ -20,7 +20,7 @@ export class CanvasPromptEditGuard {
     throw new CanvasOperationRejected('仅可更新用户指定节点「' + nodeId + '」的提示词。请核对原文后用 oxlyc_set_node_prompt 提交。', 'target_out_of_scope')
   }
 
-  assertWrite(before: CanvasSnapshot, after: CanvasSnapshot, steer?: string) {
+  assertWrite(before: CanvasSnapshot, after: CanvasSnapshot, steer?: string, preview = false) {
     const { nodeId, request } = this.edit
     const source = before.nodes.find(n => n.id === nodeId)
     const target = after.nodes.find(n => n.id === nodeId)
@@ -28,7 +28,8 @@ export class CanvasPromptEditGuard {
     if (source.title !== target.title)
       throw new CanvasOperationRejected('本轮仅修改提示词，请保留原节点名称。', 'target_out_of_scope')
     if (source.kind !== 'video') return
-    this.original ??= source.prompt ?? ''
-    checkPromptTiming(steer ? request + '\n' + steer : request, this.original, target.prompt ?? '')
+    const original = this.original ?? source.prompt ?? ''
+    if (!preview) this.original = original
+    checkPromptTiming(steer ? request + '\n' + steer : request, original, target.prompt ?? '')
   }
 }

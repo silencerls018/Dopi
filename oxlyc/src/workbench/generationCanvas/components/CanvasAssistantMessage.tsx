@@ -20,6 +20,8 @@ import { OxlycMarkdown } from '../../common/OxlycMarkdown'
 import { MarkdownCodeBlock } from '../../common/MarkdownCodeBlock'
 import { assistantFileRemarkPlugin } from '../../common/assistantFilePaths'
 import { CanvasAssistantFile } from './CanvasAssistantFile'
+import { CanvasPendingFile } from './CanvasPendingFile'
+import { pendingCanvasFiles } from '../agent/canvasPendingFiles'
 import { CanvasAssistantImage } from './CanvasAssistantImage'
 import { CanvasWritingChoice } from './CanvasWritingChoice'
 import { ShotBlockingPlanNotice } from './ShotBlockingPlanNotice'
@@ -155,6 +157,18 @@ function completedDramaReceipt(message?: string) {
   return !!progress && Number(progress[2]) > 0 && progress[1] === progress[2]
 }
 
+// The provider can remain connected without sending a terminal event. A quiet
+// stream is not evidence that a job failed or permission to submit it again.
+function ReplyWaitHint({ message }: { message: WorkbenchAiMessage }) {
+  const [quiet, setQuiet] = React.useState<WorkbenchAiMessage>()
+  React.useEffect(() => {
+    if (quiet === message) return
+    const timer = window.setTimeout(() => setQuiet(message), 120_000)
+    return () => window.clearTimeout(timer)
+  }, [message, quiet])
+  return quiet === message ? <div role="status" className="canvas-chat__notice">两分钟没有新内容，仍在等待回复。可以停止本轮，重试前请先核对任务进度。</div> : null
+}
+
 // Older hosts saved a name-only notice for large catalogs. Never infer a skill ID from that text.
 function legacyWritingNotice(activity: CanvasChatActivity) {
   return activity.kind === 'notice' && activity.status === 'done' &&
@@ -170,8 +184,10 @@ function WritingReplyDetails({ children }: { children: React.ReactNode }) {
   </details>
 }
 
-export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage({ message, projectId, canvasId, request, pendingLabel, onQuestionReply, onQuestionFreeText, activeShotQuestionId, onRetry, attachmentReply, compact, questionLast }: {
+export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage({ message, projectId, canvasId, roleId, threadId, request, pendingLabel, onQuestionReply, onQuestionFreeText, activeShotQuestionId, onRetry, attachmentReply, compact, questionLast }: {
   message: WorkbenchAiMessage; projectId: string; canvasId: string; pendingLabel?: string
+  roleId?: string
+  threadId?: string
   request?: WorkbenchAiMessage['canvasRequest']
   onQuestionReply?: (messageId: string, questionId: string, optionId: string) => void
   onQuestionFreeText?: () => void
@@ -191,6 +207,8 @@ export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage
     const file = deliveredCanvasFile(activity)
     return file?.projectId === projectId ? [CANVAS_FILE_PREFIX + file.fileName] : []
   })), [activities, projectId])
+  const drafts = React.useMemo(() => pendingCanvasFiles(activities, projectId, canvasId), [activities, projectId, canvasId])
+  const draftOwner = !pending && roleId && threadId ? { roleId, threadId } : undefined
   const dramaReceipts = activities.filter(activity => activity.toolName === DRAMA_ANALYSIS_TOOL && activity.status === 'done' && activity.dramaTaskId)
   const taskId = dramaReceipts.at(-1)?.dramaTaskId
   const publishedTaskId = dramaReceipts.at(-1)?.dramaPublished ? taskId : undefined
@@ -233,7 +251,8 @@ export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage
     },
     a: ({ node, children, href, ...props }) => {
       const filePath = node?.properties['data-assistant-path']
-      if (typeof filePath === 'string' && deliveredFiles.has(filePath.replaceAll('\\', '/'))) return <>{children}</>
+      if (typeof filePath === 'string' && (deliveredFiles.has(filePath.replaceAll('\\', '/')) ||
+        drafts.some(({ file }) => file.fileName === filePath.split(/[\\/]/).at(-1)))) return <>{children}</>
       if (typeof filePath === 'string') return <CanvasAssistantFile projectId={projectId} path={filePath} />
       const target = href ? byHref.get(href) : undefined
       const drama = readDramaLibraryLink(href, projectId)
@@ -244,10 +263,11 @@ export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage
       return target ? <ReferenceChip target={target}>{children}</ReferenceChip>
         : <a {...props} href={href} className="text-oxlyc-accent underline underline-offset-2 [overflow-wrap:anywhere]" target="_blank" rel="noreferrer">{children}</a>
     },
-  }), [byHref, projectId, publishedTaskId, deliveredFiles])
+  }), [byHref, projectId, publishedTaskId, deliveredFiles, drafts])
   const activeActivity = pending ? [...activities].reverse().find(activity => activity.status === 'running') : undefined
   const errors = activities.filter(activity => activity.status === 'error').length
-  const blocked = [...new Set(activities.flatMap(step => step.blockedByDopi && step.status === 'error' && step.message ? [step.message] : []))]
+  const blocked = [...new Set(activities.flatMap(step => step.blockedByDopi && step.status === 'error' && step.message &&
+    !(draftOwner && drafts.some(({ file }) => file.id === step.pendingFile?.id)) ? [step.message] : []))]
   const unreturned = message.status === 'error' && message.content.trim() === incompleteCanvasReply
   const scopeHint = request?.independent
     ? '独立任务未读取画布。请贴原文或指定节点。'
@@ -272,6 +292,8 @@ export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage
   const replyBody = hasContent && !unreturned && <div className="canvas-chat__body"><OxlycMarkdown compact components={components} remarkPlugins={remarkPlugins}>{reply.text}</OxlycMarkdown></div>
   return <article className="canvas-chat__message" data-role="assistant" data-message-id={message.id}>
     {!compact && <OxlycIdentityRow />}
+    {message.truncated && <div className="canvas-chat__notice" role="note">回复达到长度上限，以下内容不完整。请核对进度后再继续。</div>}
+    {pending && !questions.length && <ReplyWaitHint message={message} />}
     {Array.from(deliveries, ([id, receipt]) => <DramaAnalysisDelivery key={id} projectId={projectId} taskId={id} receipt={receipt}/>)}
     {activities.some(activity => activity.promptPreview) && !reply.text.includes(dramaPromptPreviewLink(projectId)) &&
       <button type="button" className="canvas-chat__question-custom" onClick={() => window.dispatchEvent(new CustomEvent(DRAMA_OPEN_EVENT, { detail: { projectId, openRewrite: true } }))}>查看候选提示词</button>}
@@ -337,6 +359,9 @@ export const CanvasAssistantMessage = React.memo(function CanvasAssistantMessage
     {deliveredFiles.size > 0 && <div className="mt-2 flex flex-wrap gap-2">
       {Array.from(deliveredFiles, path => <CanvasAssistantFile key={path} projectId={projectId} path={path} />)}
     </div>}
+    {draftOwner && drafts.map(({ file, reason }) => <CanvasPendingFile
+      key={JSON.stringify([projectId, canvasId, roleId, threadId, file.id])}
+      file={file} reason={reason} {...draftOwner} messageId={message.id} />)}
     {incomplete && <p>{incompleteCanvasReply}</p>}
     {resolved.length ? <section className="canvas-chat__results" aria-label="本轮画布结果">
       <div className="canvas-chat__results-heading"><span>画布结果 <span>· {resolved.length}</span></span></div>

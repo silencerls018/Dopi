@@ -97,27 +97,14 @@ export function getActive(area: AreaModel): ConversationThread {
 }
 
 /** 裁到 MAX_THREADS:保留活动线程 + 其余按 updatedAt 倒序留最新。 */
-function pruneThreads(area: AreaModel, doubao = false): void {
+function pruneThreads(area: AreaModel): void {
   if (area.threads.size <= MAX_THREADS) return
   const sorted = [...area.threads.values()].sort((a, b) => b.updatedAt - a.updatedAt)
   const mustKeep = (thread: ConversationThread) => thread.id === area.activeId || !!thread.canvasQueue?.length
     || thread.messages.some(message => message.status === 'pending' || message.status === 'streaming')
-  if (doubao) {
-    area.threads = new Map(retainDoubaoAccountThreads(sorted, MAX_THREADS, mustKeep).map(thread => [thread.id, thread]))
-    return
-  }
-  const kept = new Set<string>([area.activeId])
-  // A background reply can wait for its first token while the user opens other chats.
-  for (const thread of sorted) {
-    if (mustKeep(thread)) kept.add(thread.id)
-  }
-  for (const thread of sorted) {
-    if (kept.size >= MAX_THREADS) break
-    kept.add(thread.id)
-  }
-  for (const id of [...area.threads.keys()]) {
-    if (!kept.has(id)) area.threads.delete(id)
-  }
+  // Other clients have no account key, so all their threads share one quota.
+  const kept = retainDoubaoAccountThreads(sorted, MAX_THREADS, mustKeep)
+  area.threads = new Map(kept.map(thread => [thread.id, thread]))
 }
 
 // ───────────────────────────── 操作 ─────────────────────────────
@@ -181,18 +168,18 @@ export function startNewThread(projectId: string, area: ConvArea, now: number, r
     current.doubaoAccountKey = owner
     return current
   }
-  return addThread(model, now, doubao, owner)
+  return addThread(model, now, owner)
 }
 
 function isUnboundPlaceholder(thread: ConversationThread): boolean {
   return freshThreads.has(thread) && !thread.doubaoAccountKey && !thread.title && !thread.messages.length && !thread.canvasQueue?.length && !thread.canvasWires?.length
 }
 
-function addThread(model: AreaModel, now: number, doubao: boolean, accountKey?: string): ConversationThread {
+function addThread(model: AreaModel, now: number, accountKey?: string): ConversationThread {
   const next = freshThread(now, accountKey)
   model.threads.set(next.id, next)
   model.activeId = next.id
-  pruneThreads(model, doubao)
+  pruneThreads(model)
   return next
 }
 
@@ -211,7 +198,7 @@ export function alignDoubaoAccountThread(projectId: string, roleId: AssistantRol
     current.doubaoAccountKey = accountKey
     return current
   }
-  return addThread(model, now, true, accountKey)
+  return addThread(model, now, accountKey)
 }
 
 /** The caller supplies the identity confirmed by the native runtime for this specific thread. */
@@ -301,7 +288,8 @@ export function serializeArea(projectId: string, area: ConvArea, now: number, ro
       ...(m.role === 'user' && m.attachments?.length ? { attachments: sanitizePersistedCanvasAttachments(m.attachments) } : {}),
       ...(m.role === 'assistant' && m.canvasActivity?.length ? { canvasActivity: sanitizeCanvasChatActivities(m.canvasActivity) } : {}),
       ...(m.role === 'assistant' && m.canvasReferences?.length ? { canvasReferences: sanitizeCanvasChatReferences(m.canvasReferences) } : {}),
-      ...(m.role === 'assistant' && m.status && (thread.canvasQueue?.length || m.status === 'error' || m.canvasActivity?.length || m.canvasReferences?.length) ? { status: m.status } : {}),
+      // Plain text exchanges also need an explicit completion receipt to resume after restart.
+      ...(m.role === 'assistant' && m.status ? { status: m.status } : {}),
       ...(Number.isFinite(m.createdAt) ? { createdAt: m.createdAt } : {}),
     })),
   }))
@@ -344,7 +332,7 @@ export function hydrateArea(
         ...(m.role === 'assistant' && m.canvasActivity?.length ? { canvasActivity: sanitizeCanvasChatActivities(m.canvasActivity).map(activity => activity.status === 'running'
           ? { ...activity, status: 'cancelled' as const, message: '上次执行已中断，完成状态请以画布为准' } : activity) } : {}),
         ...(m.role === 'assistant' && m.canvasReferences?.length ? { canvasReferences: sanitizeCanvasChatReferences(m.canvasReferences) } : {}),
-        ...(m.role === 'assistant' && m.status && (t.canvasQueue?.length || m.status === 'error' || m.canvasActivity?.length || m.canvasReferences?.length)
+        ...(m.role === 'assistant' && m.status
           ? { status: m.status === 'pending' || m.status === 'streaming' ? 'cancelled' as const : m.status } : {}),
         ...(Number.isFinite(m.createdAt) ? { createdAt: m.createdAt } : {}),
       })),

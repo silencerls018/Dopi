@@ -657,6 +657,22 @@ async function runChecks() {
     const open = window.open.bind(window)
     window.open = (url, name, features) => name === 'oxlyc-drama-library' ? null : open(url, name, features)
   }
+  if (process.argv.includes('--prompt-handoff')) {
+    const { verifyPromptHandoff } = await import('./drama-prompt-handoff.mjs')
+    const native = process.argv.includes('--native-window')
+    if (!native) await page.evaluate(blockLibraryPopup)
+    await verifyPromptHandoff({ app, page, native, sample, temp, pageErrors })
+    assert.deepEqual(pageErrors, [])
+    return
+  }
+  if (process.argv.includes('--prompt-copy')) {
+    const { verifyPromptCopy } = await import('./drama-prompt-copy.mjs')
+    const native = process.argv.includes('--native-window')
+    if (!native) await page.evaluate(blockLibraryPopup)
+    await verifyPromptCopy({ app, page, native, sample, pageErrors })
+    assert.deepEqual(pageErrors, [])
+    return
+  }
   if (checkManualAsset) {
     const { verifyManualAsset } = process.argv.includes('--manage-states')
       ? await import('./drama-manage-states.mjs') : await import('./drama-manual-asset.mjs')

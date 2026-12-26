@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import type { WorkbenchAiMessage } from '../../ai/workbenchAiTypes'
 import { canvasDocumentContext } from './canvasDocumentContext'
 import { independentTask } from './independentTask'
+import { DRAMA_ANALYSIS_TOOL } from '../../../../electron/shared/dramaAnalysisTool'
 
 const old = { id: 'doc1', fileName: '旧稿.docx', kind: 'file', status: 'ready', sizeBytes: 1200,
   url: 'oxlyc-local://asset/one/assets/original.docx', contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' } as const
@@ -11,6 +12,32 @@ const answer: WorkbenchAiMessage = { role: 'assistant', id: 'a', content: '已�
   { id: 'read', label: '读文档', toolName: 'oxlyc_read_chat_attachment', status: 'done' },
 ] }
 const history = [upload, answer]
+
+it('keeps only a just-confirmed script through chained breakdown choices with a matching task receipt', () => {
+  const choose = (id: string, value: string): WorkbenchAiMessage => ({
+    role: 'assistant', id, content: '', canvasActivity: [{ id, label: '选择', status: 'done',
+      question: { id, originCanvasId: 'board', prompt: '下一步', options: [{ id, label: value, value }] } }],
+  })
+  const first = '继续新建《示例》全剧拆解（新稿.docx）'
+  const second = '重新新建一套资产清单并写新卡提示词'
+  const choice = (id: string) => ({ messageId: id, questionId: id, optionId: id })
+  const turns: WorkbenchAiMessage[] = [
+    { ...upload, attachments: [next, old] }, answer,
+    { ...upload, attachments: undefined, content: '人物用正脸' }, choose('q1', first),
+    { ...upload, attachments: undefined, content: '关于“下一步”：' + first, canvasChoice: choice('q1') },
+    choose('q2', second),
+  ]
+  const reply = (id = 'q2') => canvasDocumentContext(turns, second, [], 'one', 'board', choice(id)).documents
+  expect(reply()).toEqual([])
+  const receipt = { id: 'ok', label: '查询', toolName: DRAMA_ANALYSIS_TOOL, status: 'done' as const, dramaTaskId: 'a'.repeat(64) }
+  turns.at(-1)!.canvasActivity!.unshift(receipt)
+  expect(reply()).toEqual([next])
+  expect(reply('q1')).toEqual([])
+  expect(canvasDocumentContext(turns, second, [], 'one', 'other', choice('q2')).documents).toEqual([])
+  expect(canvasDocumentContext(turns, second, [old], 'one', 'board', choice('q2')).documents).toEqual([])
+  turns.at(-1)!.canvasActivity!.unshift({ ...receipt, dramaTaskId: 'b'.repeat(64) })
+  expect(reply()).toEqual([])
+})
 
 it.each([true, false])('continues an upload through several text-only replies in its original scope (independent=%s)', independent => {
   const file = { ...old, fileName: '台词.srt', contentType: 'application/octet-stream' }

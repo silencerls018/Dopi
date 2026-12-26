@@ -16,11 +16,24 @@
   [data-romp-beat="shake"] .pet-character { animation: romp-shoo .52s ease-in-out; }
   [data-romp-beat="hat"] .pet-character { animation: romp-weight .54s ease-out; }
   [data-romp-beat="frazzled"] .pet-character,
+  [data-romp-beat="surprise"] .pet-character,
   [data-romp-beat="spun"] .pet-character { animation: romp-gasp .6s ease-out; }
   [data-romp-beat="splat"] .pet-character { animation: romp-smack .42s ease-out; }
   [data-romp-beat="nest"] .pet-character, [data-romp-beat="doze"] .pet-character,
   [data-romp-beat="kiss"] .pet-character { animation: romp-close 2.6s ease-in-out infinite alternate; }
   [data-romp-beat][data-left] .pet-character { --romp-turn: -1; }
+  [data-romp-effect="flash"] { animation: romp-flash .5s ease-out both; }
+  .pet-romp-petal { animation: romp-petal 1s ease-out both; }
+}
+@keyframes romp-flash {
+  0%, 90%, 100% { opacity: 0; }
+  24% { opacity: 1; }
+}
+@keyframes romp-petal {
+  from { opacity: 0; }
+  24% { opacity: 1; }
+  65% { transform: translate(31px, -5px) rotate(96deg); opacity: 1; }
+  to { transform: translate(42px, 7px) rotate(185deg); opacity: 0; }
 }
 @keyframes romp-shoo {
   18%, 56% { rotate: -10deg; }

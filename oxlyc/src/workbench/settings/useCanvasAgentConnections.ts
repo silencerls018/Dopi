@@ -37,7 +37,8 @@ export function useCanvasAgentConnections(selected: NativeCanvasAgent | null, ac
       if (!alive.current) return
       setConnections(previous => {
         const old = previous[agent]
-        const keepVerified = !verify && status.authState === 'unknown' && status.installed && old.status?.authState === 'verified' && old.status.resolvedPath === status.resolvedPath
+        const keepVerified = !verify && status.authState === 'unknown' && status.installed && old.status?.authState === 'verified'
+          && old.status.resolvedPath === status.resolvedPath && old.status.configuredPath === status.configuredPath
         return { ...previous, [agent]: { ...old, status: keepVerified ? old.status : status } }
       })
     }).catch(reason => update(agent, { error: reason instanceof Error ? reason.message : String(reason) }))
@@ -64,9 +65,14 @@ export function useCanvasAgentConnections(selected: NativeCanvasAgent | null, ac
     finally { locks.current.delete(agent); update(agent, { pending: null }) }
   }, [api, connections, t, update])
 
-  const setup = useCanvasClientSetup(active, (agent, verify, accountChanged) => {
+  const setup = useCanvasClientSetup(active, (agent, verify, accountChanged, path) => {
     void Promise.resolve(reads.current.get(agent)).then(() => {
       if (!alive.current) return
+      if (path && accountChanged) {
+        update(agent, { ...empty(), status: { installed: !!path.resolved, authState: 'unknown', message: '',
+          configuredPath: path.configured || undefined, resolvedPath: path.resolved || undefined } })
+        return
+      }
       if (accountChanged) update(agent, { status: null, loginOpened: false })
       return refresh(agent, verify)
     })

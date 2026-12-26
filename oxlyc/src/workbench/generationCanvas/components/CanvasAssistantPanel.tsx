@@ -74,6 +74,8 @@ import { promptSelection } from '../agent/canvasPromptTask'
 import { independentTask } from '../agent/independentTask'
 import { conversationScope, previousOperation } from '../agent/canvasConversationScope'
 import { CanvasAssistantScope } from './CanvasAssistantScope'
+import { ConversationStorageNotice } from './ConversationStorageNotice'
+import { conversationContext } from '../agent/directCanvasHistory'
 import '../styles/canvasAssistant.css'
 
 // Historical messages keep stable handlers, but clicks must use the latest committed conversation and model.
@@ -104,9 +106,11 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
   const conversationsReady = isProjectConversationReady(projectId)
   const { preferences, updatePreferences, scopeKey } = useCanvasAssistantPreferences(projectId, canvasId)
   const native = preferences.mode === 'native'
+  const apiMode = preferences.mode === 'direct'
+  const localDraft = native || apiMode
   const agent = preferences.agent
   const agentName = nativeCanvasAgentNames[agent]
-  const roleId = native ? canvasNativeAssistantRoleId(canvasId, agent) : CANVAS_ASSISTANT_ID
+  const roleId = apiMode ? canvasNativeAssistantRoleId(canvasId, 'dopi') : native ? canvasNativeAssistantRoleId(canvasId, agent) : CANVAS_ASSISTANT_ID
   const roleReady = getCanvasAssistantRole() === roleId
   const activeThreadId = getActiveConversationId('generation') || ''
   const blockingTask = useBlockingAssistantTask(({ pending }) => pending?.projectId === projectId && (!pending.shot || pending.shot.canvasId === canvasId) ? pending : null)
@@ -121,7 +125,7 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
   const hermesThreadKey = JSON.stringify([projectId,activeThreadId])
   React.useLayoutEffect(() => {
     const prior=hermesDraftOwner.current
-    if (native || !conversationsReady || !roleReady || !activeThreadId || prior?.key===hermesDraftKey) return
+    if (localDraft || !conversationsReady || !roleReady || !activeThreadId || prior?.key===hermesDraftKey) return
     let current=useGenerationCanvasStore.getState().generationAiDraft
     if (prior) {
       const local=isShotBlockingDraftRequest(prior.text) || Object.keys(parseShotBlockingModelChoice(prior.text)).length>0
@@ -132,21 +136,21 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
       setHermesDraft(current)
     }
     hermesDraftOwner.current={key:hermesDraftKey,thread:hermesThreadKey,text:current,project:projectId}
-  }, [native, conversationsReady, roleReady, activeThreadId, projectId, hermesThreadKey, hermesDraftKey, setHermesDraft])
+  }, [localDraft, conversationsReady, roleReady, activeThreadId, projectId, hermesThreadKey, hermesDraftKey, setHermesDraft])
   // The panel only needs to know whether to keep the dock open. The composer subscribes to the text.
   const [nativeDrafts] = React.useState(() => createStore<Record<string, string>>(() => ({})))
-  const nativeDraftKey = JSON.stringify([scopeKey, agent, activeThreadId])
-  const subscribeDraft = native ? nativeDrafts.subscribe : useGenerationCanvasStore.subscribe
-  const getDraft = React.useCallback(() => native ? nativeDrafts.getState()[nativeDraftKey] || ''
-    : useGenerationCanvasStore.getState().generationAiDraft, [native, nativeDrafts, nativeDraftKey])
+  const nativeDraftKey = JSON.stringify([scopeKey, apiMode ? 'dopi' : agent, activeThreadId])
+  const subscribeDraft = localDraft ? nativeDrafts.subscribe : useGenerationCanvasStore.subscribe
+  const getDraft = React.useCallback(() => localDraft ? nativeDrafts.getState()[nativeDraftKey] || ''
+    : useGenerationCanvasStore.getState().generationAiDraft, [localDraft, nativeDrafts, nativeDraftKey])
   const hasDraft = React.useSyncExternalStore(subscribeDraft, () => !!getDraft().trim())
   const setDraft = React.useCallback((value: string) => {
-    if (native) nativeDrafts.setState({ [nativeDraftKey]: value })
+    if (localDraft) nativeDrafts.setState({ [nativeDraftKey]: value })
     else {
       if (hermesDraftOwner.current?.key===hermesDraftKey) hermesDraftOwner.current.text=value
       setHermesDraft(value)
     }
-  }, [native, nativeDrafts, nativeDraftKey, hermesDraftKey, setHermesDraft])
+  }, [localDraft, nativeDrafts, nativeDraftKey, hermesDraftKey, setHermesDraft])
   const dockClosed = useGenerationCanvasStore(state => state.generationAiCollapsed)
   const floating = dockClosed ? petChat : undefined
   const collapsed = dockClosed && !floating
@@ -165,7 +169,7 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
   const queue = useCanvasAssistantQueue(projectId, canvasId, roleId, activeThreadId)
   const { scope: queueScope } = queue
   const busy = !!connection.turn && connection.turn.scope === queueScope
-  const targetId = busy && queue.rows.length ? connection.turn?.codexSelection?.single?.id : undefined
+  const targetId = busy && queue.rows.length ? connection.turn?.turnSelection?.single?.id : undefined
   const readTarget = (state: ReturnType<typeof useGenerationCanvasStore.getState>) =>
     targetId ? state.nodes.find(node => node.id === targetId) ?? null : null
   const currentTarget = useGenerationCanvasStore(readTarget)
@@ -233,8 +237,9 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
     if (doubao) refreshAccount()
     else if (!readConnection().turn) void options.refresh()
   }
-  const clientSetup = useCanvasClientSetup(native, (client, _verify, accountChanged) => {
-    if (accountChanged) options.invalidateAccount(client)
+  const clientSetup = useCanvasClientSetup(native, (client, _verify, accountChanged, path) => {
+    if (accountChanged) options.invalidateAccount(client, path && !!path.resolved)
+    if (path) return
     if (client === agent) {
       if (accountChanged) void options.refresh()
       else refreshModels()
@@ -244,8 +249,9 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
   const zcodeSetup = agent === 'zcode' ? clientSetup.clients.zcode : undefined
   const showZCodeSetup = agent === 'zcode' && !options.runtime?.installed && (
     zcodeSetup?.progress || zcodeSetup?.error || clientSetup.errors.zcode?.action === 'setup' || (zcodeSetup?.installed && options.refreshing))
-  const hermesOptions = useHermesCanvasModel(!native, preferences.hermesModel, !collapsed && !connection.turn)
-  const hermesRuntime = useHermesCanvasRuntime(!native)
+  const preferredModel = apiMode ? preferences.directModel : preferences.hermesModel
+  const hermesOptions = useHermesCanvasModel(!native, preferredModel, !collapsed && !connection.turn, apiMode)
+  const hermesRuntime = useHermesCanvasRuntime(!native && !apiMode)
   const selectedModel = preferences.modelsByAgent[agent] || options.runtime?.models.find(model => model.isDefault && !model.unavailableReason)?.id || options.runtime?.models.find(model => !model.unavailableReason)?.id || ''
   const selectedModelInfo = options.runtime?.models.find(model => model.id === selectedModel)
   const reasoningEffort = nativeCanvasReasoning(selectedModelInfo, preferences.effortsByAgent[agent]?.[selectedModel]).value
@@ -332,7 +338,7 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
 
   const { submit, canSendQueued } = useCanvasMessageSubmit({
     prepareReferenceRelease,
-    projectId, canvasId, roleId, activeThreadId, paused, native, agent, selectedModel, reasoningEffort, contextWindow,
+    projectId, canvasId, roleId, activeThreadId, paused, native, apiMode, agent, selectedModel, reasoningEffort, contextWindow,
     hermesModel: hermesOptions.choice, availableSkills: options.skills, nextSkill, files, currentAccount,
     canUseRuntime: hermesRuntime.canSend,
     readConnection, getDraft, setDraft, onDirectSubmit, setQueueError, trackPetTurn,
@@ -341,7 +347,8 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
   const sendDraft = (text: string) => {
     if (paused || files.blocked || (!text.trim() && !files.availableCount)) return
     setQueueError('')
-    const history = useGenerationCanvasStore.getState().generationAiMessages
+    const history = conversationContext(useGenerationCanvasStore.getState().generationAiMessages, text,
+      apiMode ? hermesOptions.choice?.vendorKey : undefined)
     const { independent, notice, operationCanvasId } = conversationScope({ text, canvasId, history, fresh: !!files.availableCount,
       previousCanvasId: useProjectCanvasStore.getState().previousCanvasId,
       hasSelection: !!reference || !!canvasSelection().length })
@@ -362,7 +369,7 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
     }
     try {
       const attachments = sanitizeCanvasAttachments(files.snapshot())
-      if (doubaoChatAttachmentError(native ? agent : undefined, attachments)) return
+      if (doubaoChatAttachmentError(native ? agent : undefined, attachments, text)) return
       const prior = queue.rows.at(-1)
       const skill = messageWritingSkill(text, options.skills, skillId, chat || operationCanvasId ? [] : prior ? [...history.slice(-1), { role: 'user', content: prior.text }] : history)
       queue.enqueue(text.trim() ? text : '请查看这些附件。', { attachments,
@@ -437,6 +444,7 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
     } : message), projectId)
   }
   const queuedSteerError = (row: CanvasQueuedMessage, turn = connection.turn) => {
+    if (!native && row.text.length > 20_000) return '这条补充较长，将在本轮结束后完整发送'
     if (row.canvasChoice) return '选项将在本轮结束后作为新消息发送'
     if (Object.keys(parseShotBlockingModelChoice(row.text)).length) return '站位模型选择将在本轮结束后作为新消息发送'
     const canvas = useGenerationCanvasStore.getState()
@@ -475,8 +483,10 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
       return { reason: '本轮结束后将单独核对目标图片和操作范围' }
     if (!row.attachments?.length && !row.attachmentAction && canvasScriptRequest(row.text))
       return { reason: t('generationCommon.scriptScene.waiting') }
-    const reason = queuedInputError(row, turn.codexSelection, target ?? undefined)
-    if (reason && turn.codexSelection) return { reason }
+    // Asset-card turns have a separately verified card target. Ignore incidental
+    // background selection, while preserving the pin, file and Skill guards.
+    const reason = queuedInputError(row, turn.assetCard ? undefined : turn.turnSelection, target ?? undefined)
+    if (reason && !turn.assetCard) return { reason }
     if (needsFreshScope(row, turn)) return { fresh: true }
     return { reason: reason || queuedSteerError(row, turn) }
   }
@@ -550,6 +560,7 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
       ? () => answerQuestion(shotRequest.messageId, shotRequest.question.id, 'later') : undefined}/>
   const showReply = (message: WorkbenchAiMessage, index: number, compact = false) => (
     <CanvasAssistantMessage key={message.id} projectId={projectId} canvasId={canvasId} compact={compact}
+      roleId={roleId} threadId={!preview && conversationsReady && roleReady && !resetting ? activeThreadId : undefined}
       request={visibleMessages[index - 1]?.canvasRequest}
       message={!native && message.status === 'error' && message.content.trim() === 'RUNTIME_DOWNLOAD_REQUIRED'
         ? { ...message, content: t('portableRuntime.canvasPreviousError') } : message}
@@ -587,6 +598,8 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
       {queueError && <p className="canvas-assistant__native-error" role="alert">{queueError}</p>}
     </PetReply>
   }
+  const actionFiles = collapsed ? [] : floating ? draftFiles : files.blocked ? [] : files.snapshot()
+  const attachmentError = React.useSyncExternalStore(subscribeDraft, () => doubaoChatAttachmentError(native ? agent : undefined, actionFiles, getDraft()))
   if (collapsed && pet) return renderDelivery()
   if (collapsed) return <aside className="generation-canvas-v2-assistant" data-collapsed="true" {...fileDrop}>
     <WorkbenchButton className="generation-canvas-v2-assistant__launcher" onClick={() => setCollapsed(false)}><OxlycAILabel markSize={18} wordSize={13} suffix="AI" suffixVariant="dot" /></WorkbenchButton>
@@ -597,9 +610,7 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
     if (floating) floating.actor.focus({ preventScroll: true })
     else setCollapsed(true)
   }
-  const actionFiles = floating ? draftFiles : files.blocked ? [] : files.snapshot()
   const pin = files.availableCount ? undefined : reference?.nodeId
-  const attachmentError = doubaoChatAttachmentError(native ? agent : undefined, actionFiles)
   const documentReceived = floating && (actionFiles.some(isCanvasPromptDocument) ||
     pin && isScriptDocumentNode(useGenerationCanvasStore.getState().nodes.find(n => n.id === pin)))
   const sendAction = (label: string, request?: AttachmentRequest) => {
@@ -616,7 +627,7 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
         pinnedWireSide: pin ? reference?.wireSide : undefined, pinnedReferenceId: pin ? reference?.referenceId : undefined }
       if (readConnection().turn || queue.rows.length) {
         const attachments = sanitizeCanvasAttachments(request?.attachments)
-        const reason = doubaoChatAttachmentError(native ? agent : undefined, attachments)
+        const reason = doubaoChatAttachmentError(native ? agent : undefined, attachments, label)
         if (reason) throw new Error(reason)
         queue.enqueue(label, { ...target, attachments,
           ...(native ? { model: selectedModel, reasoningEffort, contextWindow } : { hermesModel: hermesOptions.choice }) },
@@ -644,10 +655,12 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
       checking={options.refreshing} showVersion={!floating} inComposer installed={options.runtime?.installed}
       signedIn={options.runtime?.loggedIn} emptyCatalog={options.runtime?.emptyCatalog} />
   </NativeCanvasNotice>
-  const hermesMessage = hermesOptions.error || (hermesOptions.data && !hermesOptions.choice ? t('generationCommon.workspace.chooseChatModel') : '')
-  const panel = <aside className={floating ? 'canvas-assistant pet-dialog__surface' : 'generation-canvas-v2-assistant canvas-assistant'} data-collapsed="false" data-has-draft={hasDraft} aria-label={native ? '本机智能体画布助手' : 'Hermes 画布助手'} {...fileDrop}>
-    {floating ? <PetDialogTitle current={native ? agent : 'hermes'} disabled={options.importing || !!options.deleting}
-      onPick={value => value === 'hermes' ? updatePreferences({ mode: 'hermes' }) : updatePreferences({ mode: 'native', agent: value })}
+  const hermesMessage = hermesOptions.error || (hermesOptions.data && !hermesOptions.choice
+    ? apiMode ? hermesOptions.data.choices.some(row => row.available) ? '请选择可用的 Dopi API 模型。' : '请在「模型与服务」中配置文本 API，或切换到已连接的智能体。'
+      : t('generationCommon.workspace.chooseChatModel') : '')
+  const panel = <aside className={floating ? 'canvas-assistant pet-dialog__surface' : 'generation-canvas-v2-assistant canvas-assistant'} data-collapsed="false" data-has-draft={hasDraft} aria-label={native ? '本机智能体画布助手' : apiMode ? 'Dopi API 画布助手' : 'Hermes 画布助手'} {...fileDrop}>
+    {floating ? <PetDialogTitle current={native ? agent : apiMode ? 'direct' : 'hermes'} disabled={options.importing || !!options.deleting}
+      onPick={value => value === 'hermes' || value === 'direct' ? updatePreferences({ mode: value }) : updatePreferences({ mode: 'native', agent: value })}
       phase={delivery.phase === 'done' ? 'idle' : delivery.phase}
       cue={busy && !choiceKey && scriptRequest?.taskId ? 'script' : delivery.cue} onClose={closeChat}
       onChoices={choiceKey ? () => { delivery.restore(); scrollToBottom() } : undefined} onExpand={() => setCollapsed(false)} /> : <CanvasAssistantHeader disabled={options.importing || !!options.deleting}
@@ -657,7 +670,7 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
       accountActions={native && <CanvasAccountAction key={agent} agent={agent} setup={clientSetup} picker
         signedIn={!!options.runtime?.loggedIn} busy={!!connection.turn} checking={options.loading || options.refreshing} />}
       connectionSettings={native ? <CanvasConnectionSettings agent={agent} name={agentName} status={nativeStatus} loading={options.loading} refreshing={options.refreshing} checkingClients={clientSetup.checking}
-        capabilityNote={options.runtime?.capabilityNote} setup={clientSetup} signedIn={!!options.runtime?.loggedIn} busy={!!connection.turn}
+        capabilityNote={options.runtime?.capabilityNote} setup={clientSetup} installed={options.runtime?.installed} signedIn={!!options.runtime?.loggedIn} busy={!!connection.turn}
         onRefresh={() => { void clientSetup.refresh(); refreshModels() }} /> : undefined}
       onAgentChange={agent => updatePreferences({ mode: 'native', agent })}
       onNewConversation={() => { selectSkill(''); startNewConversation('generation', doubaoAccount) }} onCollapse={closeChat} onPreviewHistory={setPreview} />}
@@ -679,7 +692,7 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
       }}>{t('creationAi.studio.append')}</button>}
       <button type="button" onClick={() => setPendingAppend(undefined)}>{t('creationAi.studio.keepDraft')}</button>
     </section>}
-    {blockingTask && !preview && <BlockingAssistantTaskCard task={blockingTask} assistant={native ? agentName : 'Hermes'}
+    {blockingTask && !preview && <BlockingAssistantTaskCard task={blockingTask} assistant={native ? agentName : apiMode ? 'Dopi API' : 'Hermes'}
       disabled={paused || !!connection.turn} send={task => submit(task, undefined, false)} />}
     {floating && choiceKey && <div data-pet-choice-slot="" />}
     <div className="canvas-assistant__body">
@@ -709,7 +722,9 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
       onEdit={queue.edit} onEditCancel={queue.cancelEdit} /> : null}
     {background && !preview ? <div role="status" className="canvas-assistant__archive-note">{runningScene ? `场次 ${runningScene}` : '原会话'} 的助手正在处理，新消息将排队。</div> : null}
     {queueError || (!preview && attachmentError) ? <p className="canvas-assistant__native-error" role="alert">{queueError || attachmentError}</p> : null}
+    {!preview && <ConversationStorageNotice key={projectId} projectId={projectId} en={en} />}
     {!preview && roleReady && conversationsReady && <CanvasAssistantScope projectId={projectId} canvasId={canvasId}
+      directVendorKey={apiMode ? hermesOptions.choice?.vendorKey : undefined}
       messages={visibleMessages} turn={connection.turn} getDraft={getDraft} subscribe={subscribeDraft}
       linked={!!reference} fresh={!!files.availableCount} en={en} />}
     {!preview ? <CanvasDraftComposer formRef={composerRef} draftScope={skillScopeKey} subscribe={subscribeDraft} getDraft={getDraft} busy={busy} paused={paused || !!attachmentError} inputDisabled={inputDisabled} onDraftChange={setDraft} onSubmit={() => sendDraft(getDraft())}
@@ -726,7 +741,7 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
       hint="任务默认授权执行 · 消耗额度时会提示"
       onStop={() => { queue.hold('当前回复已停止，点击立刻发送继续。'); if (connection.turn?.scope === queue.scope) connection.turn.cancel() }}
       notice={native ? !floating && nativeNotice : <>
-        <HermesRuntimeNotice runtime={hermesRuntime} />
+        {!apiMode && <HermesRuntimeNotice runtime={hermesRuntime} />}
         {hermesMessage && <p className="canvas-assistant__native-error" role="alert">{hermesMessage}</p>}
         {options.error && <p className="canvas-assistant__native-error" role="alert">{options.error}</p>}
       </>}
@@ -748,7 +763,7 @@ export default function CanvasAssistantPanel({ onCollapsedChange, petFocus, petC
         skillNotice={skillNotice.scopeKey === skillScopeKey && skillId ? skillNotice.text : ''}
         onModelChange={model => updatePreferences({ modelsByAgent: { ...preferences.modelsByAgent, [agent]: model } })}
         onSkillChange={id => { setSkillNotice({ scopeKey: skillScopeKey, text: '' }); selectSkill(id) }} />
-        : <HermesCanvasControls options={hermesOptions} preferred={preferences.hermesModel} onChange={hermesModel => updatePreferences({ hermesModel })}
+        : <HermesCanvasControls direct={apiMode} options={hermesOptions} preferred={preferredModel} onChange={model => updatePreferences(apiMode ? { directModel: model } : { hermesModel: model })}
           skills={options.skills} skillId={skillId} importing={options.importing}
           deleting={options.deleting} onRenameSkill={options.renameSkill} onDeleteSkill={id => { const snapshot = selection; void options.deleteSkill(id).then(deleted => { if (deleted && snapshot.skillId === id) consumeSelection(snapshot) }) }}
           onSkillChange={selectSkill}

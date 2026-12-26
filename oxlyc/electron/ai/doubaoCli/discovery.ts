@@ -1,6 +1,41 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isClientFilename, readClientPath } from '../clientDiscovery/clientPaths';
+import { discoverWindowsClientPaths } from '../clientDiscovery/windowsClients';
+
+function inspect(file: string, target: string, entry: string): string | null {
+  try {
+    const executable = fs.realpathSync(file);
+    const runtime = path.dirname(executable);
+    const metadata = path.join(runtime, 'manifest.json');
+    if (fs.statSync(metadata).size > 2 * 1024 * 1024) return null;
+    const manifest = JSON.parse(fs.readFileSync(metadata, 'utf8'));
+    if (manifest.schema_version !== 1 || manifest.target !== target || manifest.entrypoint !== entry
+      || typeof manifest.version !== 'string' || !manifest.version
+      || !fs.statSync(path.join(runtime, 'resources', 'js_app', 'cli-manifest.json')).isFile()
+      || !fs.statSync(executable).isFile()) return null;
+    fs.accessSync(executable, fs.constants.X_OK);
+    return executable;
+  } catch { return null; }
+}
+
+export function inspectDoubaoCliExecutable(file: string): string | null {
+  if (process.arch !== 'x64' || !isClientFilename('doubaocli', file)) return null;
+  return inspect(file, 'win-x64', 'doubao.exe');
+}
+
+export async function discoverDoubaoCli(): Promise<string | null> {
+  if (process.platform !== 'win32') return findDoubaoCli();
+  const saved = inspectDoubaoCliExecutable(readClientPath('doubaocli'));
+  if (saved) return saved;
+  for (const hint of await discoverWindowsClientPaths('doubaocli')) {
+    const file = isClientFilename('doubaocli', hint) ? hint : path.join(hint, 'doubao.exe');
+    const valid = inspectDoubaoCliExecutable(file);
+    if (valid) return valid;
+  }
+  return findDoubaoCli();
+}
 
 /** Both global and private-prefix npm installs use this per-user native runtime. */
 export function findDoubaoCli(
@@ -19,17 +54,8 @@ export function findDoubaoCli(
   for (const candidate of new Set(dirs)) {
     const dir = candidate.replace(/^"|"$/g, '');
     if (!path.isAbsolute(dir)) continue;
-    try {
-      const executable = fs.realpathSync(path.join(dir, entry));
-      const runtime = path.dirname(executable);
-      const manifest = JSON.parse(fs.readFileSync(path.join(runtime, 'manifest.json'), 'utf8'));
-      if (manifest.schema_version !== 1 || manifest.target !== target || manifest.entrypoint !== entry
-        || typeof manifest.version !== 'string' || !manifest.version
-        || !fs.statSync(path.join(runtime, 'resources', 'js_app', 'cli-manifest.json')).isFile()
-        || !fs.statSync(executable).isFile()) continue;
-      fs.accessSync(executable, fs.constants.X_OK);
-      return executable;
-    } catch { /* Ignore incomplete installations and unrelated commands with the same name. */ }
+    const executable = inspect(path.join(dir, entry), target, entry);
+    if (executable) return executable;
   }
   return null;
 }

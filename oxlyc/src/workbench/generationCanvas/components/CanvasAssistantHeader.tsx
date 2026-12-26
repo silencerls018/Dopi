@@ -1,3 +1,4 @@
+import { getDesktopBridge } from '../../../desktop/bridge'
 import React from 'react'
 import { IconCheck, IconGripVertical, IconHistory, IconPlus, IconSparkles, IconX } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
@@ -66,6 +67,9 @@ export function CanvasAssistantHeader({ disabled, projectId, roleId, onNewConver
       <WorkbenchIconButton label="收起助手" icon={<IconX size={16} />} onClick={onCollapse} />
     </div>
     {onModeChange ? <div className="canvas-assistant__mode-switch" role="group" aria-label={t('generationCommon.workspace.assistantMode')}>
+      {(mode === 'direct' || getDesktopBridge()?.nativeCanvas?.directApi) &&
+        <button className="canvas-assistant__hermes-mode" type="button" aria-label="Dopi API" title="直接使用已配置的文本 API，无需启动 Hermes"
+          aria-pressed={mode === 'direct'} disabled={disabled} onClick={() => { setAgentsOpen(false); onModeChange('direct') }}>Dopi API</button>}
       <button className="canvas-assistant__hermes-mode" type="button" aria-label={t('generationCommon.workspace.hermesMode')}
         title={t('generationCommon.workspace.hermesModeHint')} aria-pressed={mode === 'hermes'}
         disabled={disabled} onClick={() => { setAgentsOpen(false); onModeChange('hermes') }}>Hermes</button>

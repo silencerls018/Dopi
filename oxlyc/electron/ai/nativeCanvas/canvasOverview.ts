@@ -25,5 +25,9 @@ export function initialCanvasOverview(result: CanvasMcpResult, args: Record<stri
     page[next] = count
     changed = true
   }
-  return changed ? { ...result, content: [{ ...block, text: JSON.stringify(page) }] } : result
+  return changed ? {
+    ...result,
+    content: [{ ...block, text: JSON.stringify(page) }],
+    ...(result.structuredContent && { structuredContent: page }),
+  } : result
 }

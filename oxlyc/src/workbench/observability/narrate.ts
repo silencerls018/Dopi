@@ -4,6 +4,7 @@
 // S2 先覆盖生成进度域;错误 hint(classifyGenerationError 七段)按总方案在 S4 迁入。
 // 设计系统铁律呼应:No fake progress——没有真实百分比就不给 percent,用"已等 N 秒"说真话。
 import i18n from '../../i18n'
+import type { CreditRefundNotice } from './creditRefundNotice'
 
 export type GenerationProgressPhase =
   | 'queued' //      已入队,还没开始
@@ -102,6 +103,7 @@ export type GenerationErrorKind =
   | 'auth'
   | 'sixhome-session'
   | 'balance'
+  | 'credit-refund'
   | 'quota'
   | 'poll-timeout'
   | 'network'
@@ -127,6 +129,7 @@ const ERROR_KEY_BY_KIND: Record<GenerationErrorKind, string> = {
   auth: 'auth',
   'sixhome-session': 'sixhomeSession',
   balance: 'balance',
+  'credit-refund': 'creditRefund',
   quota: 'quota',
   'poll-timeout': 'pollTimeout',
   network: 'network',
@@ -149,6 +152,16 @@ const ERROR_KEY_BY_KIND: Record<GenerationErrorKind, string> = {
   unknown: 'unknown',
 }
 
+export function narrateCreditRefund(refund: CreditRefundNotice) {
+  const { reason, hint } = narrateGenerationError('credit-refund')
+  const compactHint = i18n.t('generationCommon.observability.error.creditRefund.estimate', { count: refund.hours })
+  return {
+    reason: refund.imageServiceError ? i18n.t('generationCommon.observability.error.creditRefund.image') : reason,
+    hint: compactHint + ' ' + hint,
+    compactHint,
+  }
+}
+
 export function narrateGenerationError(kind: GenerationErrorKind): { reason: string; hint: string } {
   const key = ERROR_KEY_BY_KIND[kind]
   return {
@@ -164,13 +177,14 @@ export function narrateGenerationError(kind: GenerationErrorKind): { reason: str
 // 重试一万次都是同样结果，那个红按钮在骗用户。分类器早能分 15 类，却没有一类说得出「该干嘛」。
 //
 // 穷举 Record：新增错误类不补动作 → typecheck 直接红（同 NARRATE_PROGRESS 的结构性防失语纪律）。
-// 只有三种动作，因为只有这三件事用户真做得到；「改提示词」不设按钮——提示词框本来就在错误卡
+// 返还通知优先让用户复制凭据。「改提示词」不设按钮——提示词框本来就在错误卡
 // 正下方、一直可编辑，加个按钮是多余（R2：好产品不靠按钮解释），那两类的动作给 retry。
 // ---------------------------------------------------------------------------
 
-export type GenerationErrorAction = 'retry' | 'switch-model' | 'open-model-access'
+export type GenerationErrorAction = 'retry' | 'switch-model' | 'open-model-access' | 'copy-receipt'
 
 const ACTION_BY_KIND: Record<GenerationErrorKind, GenerationErrorAction> = {
+  'credit-refund': 'copy-receipt',
   // 换模型才有救：上游/目录层面就没有这个模型，配置和重试都改不了它。
   'model-unavailable-upstream': 'switch-model',
   'model-retired': 'switch-model',
@@ -214,11 +228,13 @@ export function narrateGenerationErrorActions(kind: GenerationErrorKind): {
   secondary: GenerationErrorAction
 } {
   const primary = ACTION_BY_KIND[kind]
+  if (primary === 'copy-receipt') return { primary, secondary: primary }
   return { primary, secondary: kind === 'runninghub-key-type' || primary === 'retry' ? 'switch-model' : 'retry' }
 }
 
 /** 动作按钮文案（次动作用 `.alt` 变体，如「仍要重试」——避免和主按钮读起来一样重）。 */
-export function narrateErrorActionLabel(action: GenerationErrorAction, variant: 'primary' | 'secondary'): string {
+export function narrateErrorActionLabel(action: GenerationErrorAction, variant: 'primary' | 'secondary', taskId?: string): string {
+  if (action === 'copy-receipt') return i18n.t(taskId ? 'generationCommon.error.copyTaskId' : 'generationCommon.error.copyDetails')
   const key = action === 'switch-model' ? 'switchModel' : action === 'open-model-access' ? 'modelAccess' : 'retry'
   return i18n.t(`generationCommon.observability.action.${key}.${variant === 'secondary' ? 'alt' : 'main'}`)
 }

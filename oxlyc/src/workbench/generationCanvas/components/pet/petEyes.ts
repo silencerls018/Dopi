@@ -20,24 +20,31 @@ export function tracksGaze(pose: Drawing) {
 
 /** Extract just the open eye areas from the original cell once. Composite
  * two moving iris layers in drawing space before moving the head. */
-export function faceTexture(pose: Drawing, art: Uint8ClampedArray, size = RIG_SIZE) {
+export function faceTexture(pose: Drawing, art: Uint8ClampedArray<ArrayBuffer>, size = RIG_SIZE) {
   const pair = eyes[pose]
-  if (!pair) return () => art
+  if (!pair) return { sample: () => art, bounds: undefined }
   const scale = size / 308
   const face = art.slice()
   const mask: { index: number; x: number; y: number; inward: number; blend: number }[] = []
+  let left = size, top = size, right = 0, bottom = 0
   for (const side of [0, 2]) {
     if (!pair[side]) continue
     const cx = pair[side] * scale, cy = pair[side + 1] * scale
-    for (let j = Math.floor(cy - 10.8 * scale); j < cy + 10.8 * scale; j++) {
-      for (let i = Math.floor(cx - 14 * scale); i < cx + 14 * scale; i++) {
+    const x0 = Math.floor(cx - 14 * scale), x1 = Math.ceil(cx + 14 * scale)
+    const y0 = Math.floor(cy - 10.8 * scale), y1 = Math.ceil(cy + 10.8 * scale)
+    left = Math.min(left, x0)
+    top = Math.min(top, y0)
+    right = Math.max(right, x1)
+    bottom = Math.max(bottom, y1)
+    for (let j = y0; j < y1; j++) {
+      for (let i = x0; i < x1; i++) {
         const x = (i + .5 - cx) / scale, y = (j + .5 - cy) / scale
         const blend = opacity(4.5 * (1 - (x / 14) ** 2 - (y / 10.8) ** 2))
         if (blend > 0) mask.push({ index: (j * size + i) * 4, x, y, inward: side ? -1 : 1, blend })
       }
     }
   }
-  return (m: PetMotion) => {
+  function sample(m: PetMotion) {
     const gazeX = m.gazeX * .8 + m.yaw * .2
     const gazeY = m.gazeY * .8 + m.pitch * .2
     for (const { index, x, y, inward, blend } of mask) {
@@ -61,4 +68,5 @@ export function faceTexture(pose: Drawing, art: Uint8ClampedArray, size = RIG_SI
     }
     return face
   }
+  return { sample, bounds: [left, top, right - left, bottom - top] as const }
 }

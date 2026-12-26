@@ -4,7 +4,7 @@ import { annotateModelProps, decideProp, isProductionAsset } from '../../../elec
 import { addIdentityRule, identityUsageKey } from '../../../electron/shared/drama/identity'
 import { buildDramaGenerationPlan } from './generation'
 import { directDramaImageWriting } from './generationReferences'
-import { basicPortraitPrompt, applyGeneratedLooks } from '../../../electron/shared/drama/characterBases'
+import { basicPortraitPrompt, applyGeneratedLooks, ensureCharacterBases } from '../../../electron/shared/drama/characterBases'
 import { dramaAssetImagePrompt, referenceChange } from '../../../electron/shared/drama/wardrobeEdit'
 
 const raw = {
@@ -39,6 +39,25 @@ it('schedules a single-use clue, holds ambiguous props, and replays the human ch
   expect(isProductionAsset(importDramaMasterTable(raw).assets.find(a => a.canonicalName === '水杯')!)).toBe(true)
 })
 
+it('keeps an externally authored portrait separate from the reference edit on import, refresh and reload', () => {
+  const writer = { mode: 'external', source: '用户模板', fingerprint: 'a'.repeat(64) }
+  const prompt = 'Portrait of a commuter in the rain with a bruise on her left cheek.'
+  const editPrompt = 'Add a bruise to the left cheek in image 1.'
+  const input = { ...raw, meta: { asset_prompt_profiles: { 人物资产: { 雨中: writer } } },
+    assets: { ...raw.assets, 人物资产: raw.assets.人物资产.map(row => row[0] === '雨中' ? [row[0], row[1], prompt] : row) },
+    look_edits: { 雨中: { source_asset: '乘客', edit_prompt: editPrompt } } }
+  const imported = importDramaMasterTable(input)
+  const generated = applyGeneratedLooks(input, imported, null, false)
+  const reload = ensureCharacterBases(importDramaMasterTable(generated, imported))
+  const look = reload.assets.find(a => a.canonicalName === '雨中')!
+  expect(look).toMatchObject({ prompt, sourcePrompt: prompt, importedWritingProfile: writer, dependencies: [{ editPrompt }] })
+  expect(look.writingProfile).toBeUndefined()
+  expect(dramaAssetImagePrompt(look)).toBe(editPrompt)
+  expect(reload.assets.find(a => a.canonicalName === '乘客')?.importedWritingProfile).toBeUndefined()
+  const builtin = importDramaMasterTable({ ...input, meta: {} }, reload)
+  expect(builtin.assets.find(a => a.id === look.id)?.importedWritingProfile).toBeUndefined()
+})
+
 it('links an unlinked state to its own role and gives the picture model only the changed costume and injury', () => {
   const library = importDramaMasterTable(raw)
   const looks = library.assets.filter(a => a.category === 'character')
@@ -51,12 +70,12 @@ it('links an unlinked state to its own role and gives the picture model only the
   const staged = { ...raw, asset_versions: { ...raw.asset_versions, 人物资产: { 乘客: { identity_description: '黑眼睛，穿灰大衣' } } } }
   const updated = applyGeneratedLooks(staged, library, null, true)
   const cards = importDramaMasterTable(updated).assets.filter(a => a.category === 'character')
-  expect(cards[0].prompt).toContain('单幅真人电影剧照')
+  expect(cards[0].prompt).toContain('纯灰色背景')
   expect(cards[0].prompt).toContain('单人，黑眼睛，穿灰大衣')
   expect(referenceChange('给图1换上蓝色制服，脸型方正，鼻梁高挺，左颊加一道淤青。')).toBe('给图1换上蓝色制服，左颊加一道淤青。')
   expect(dramaAssetImagePrompt(cards[1])).toContain('左颊淤青')
   expect(dramaAssetImagePrompt(cards[1])).not.toMatch(/五官|黑眼睛/)
-  expect(basicPortraitPrompt('三视图，深棕色眼睛，外穿雨衣。')).toMatch(/单幅真人电影剧照.*深棕色眼睛.*雨衣/)
+  expect(basicPortraitPrompt('三视图，深棕色眼睛，外穿雨衣。')).toMatch(/单人定妆照.*纯灰色背景.*深棕色眼睛.*雨衣/)
   expect(basicPortraitPrompt('头部特写，她靠着车窗向外看。')).toContain('头部特写，她靠着车窗向外看。')
   expect(basicPortraitPrompt('三视图，深棕色眼睛，外穿雨衣。')).not.toContain('三视图')
   expect(basicPortraitPrompt(basicPortraitPrompt('') + '三视图，灰眼睛。')).toBe(basicPortraitPrompt('灰眼睛'))

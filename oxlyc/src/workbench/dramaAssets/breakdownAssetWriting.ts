@@ -23,7 +23,7 @@ export async function finishBreakdownPrompts(initial: BreakdownDraft, materials:
     const category = poolNames[asset.category]
     const key = promptKey(category, asset.canonicalName)
     const candidate = draft.suggestedPrompts?.[key]
-    const context = { title: library.title, libraryAssets: library.assets }
+    const context = { title: library.title, libraryAssets: library.assets, visualProfile: library.visualProfile }
     const writing = { rules, profile, bound: initial.promptRules ? undefined : materials.selectedPromptSkill }
     let change
     let received: string | undefined

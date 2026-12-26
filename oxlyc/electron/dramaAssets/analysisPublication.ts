@@ -1,4 +1,5 @@
 import { ensureCharacterBases } from '../shared/drama/characterBases'
+import { updateVisualAnalysis } from '../shared/drama/visualAnalysis'
 import { assetNeedsWriting, importDramaMasterTable, type DramaAsset, type DramaLibrary } from '../shared/drama/model'
 import { splitBreakdownUnits, type BreakdownUnit } from '../shared/drama/originalBreakdownUnits'
 import { linkKnownCanvases } from '../shared/drama/sceneCanvasLinks'
@@ -34,6 +35,8 @@ function attachUsages(old: DramaAsset, asset: DramaAsset) {
   const sameLook = !old.identityReview && !asset.identityReview && old.subjectId === asset.subjectId &&
     old.dependencies.length === 1 && old.dependencies[0].sourceName === asset.dependencies[0]?.sourceName
   return { ...old, usages, states: appendUnique(old.states, asset.states),
+    ...(!old.ageStage && asset.ageStage && { ageStage: asset.ageStage }),
+    ...(!old.identityFeatures && asset.identityFeatures && { identityFeatures: asset.identityFeatures }),
     ...(sameLook && !old.outfitSuggestions && asset.outfitSuggestions && { outfitSuggestions: asset.outfitSuggestions }),
     ...(old.subjectId.startsWith('role:supplement:') && { subjectId: asset.subjectId }),
     scope: usages.length === old.usages.length ? old.scope : [...new Set(usages.map(u => u.sceneId))].join('、') }
@@ -66,8 +69,10 @@ export function appendAnalysisCards(incoming: DramaLibrary, previous?: DramaLibr
         ? { ...asset, propProduction: { ...prop, decision: 'independent' } } : asset)
     }
   }
+  const visualProfile = updateVisualAnalysis(previous?.visualProfile, incoming.visualProfile, 'segment')
   const library = ensureCharacterBases({
     ...(previous ?? incoming), cast: [...cast.values()], scenes: [...scenes.values()], assets: [...cards.values()],
+    ...(visualProfile && { visualProfile }),
     todos: appendUnique(previous?.todos, incoming.todos),
     characterRelations: appendUnique(previous?.characterRelations, incoming.characterRelations),
   }, previous, true)

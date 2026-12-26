@@ -4,6 +4,8 @@ import { WorkbenchIconButton } from '../../../design'
 import { AuthorSupport } from '../../../ui/support/AuthorSupport'
 import { NativeAccountNetworkSwitch } from '../../settings/NativeAccountNetworkSwitch'
 import { CanvasAccountAction } from '../../settings/CanvasAccountAction'
+import { canChooseClientPath } from '../../settings/canvasAgentSetup'
+import { CanvasClientPathControls } from '../../settings/CanvasClientPathControls'
 import type { CanvasClientSetup } from '../../settings/useCanvasClientSetup'
 import { isCanvasLogoutClient } from '../../../../electron/shared/canvasClientSetup'
 import type { NativeNetworkProvider } from '../../../../electron/ai/nativeAccountNetworkTypes'
@@ -14,10 +16,10 @@ const NETWORK: Partial<Record<NativeCanvasAgent, NativeNetworkProvider>> = {
 }
 
 /** Connection actions live in the header, outside the message composer. */
-export function CanvasConnectionSettings({ agent, name, status, capabilityNote, loading, refreshing, checkingClients, onRefresh, setup, signedIn, busy }: {
+export function CanvasConnectionSettings({ agent, name, status, capabilityNote, loading, refreshing, checkingClients, onRefresh, setup, installed, signedIn, busy }: {
   agent: NativeCanvasAgent; name: string; status: string; loading: boolean; refreshing: boolean; checkingClients: boolean; onRefresh: () => void
   capabilityNote?: string
-  setup: CanvasClientSetup; signedIn: boolean; busy: boolean
+  setup: CanvasClientSetup; installed?: boolean; signedIn: boolean; busy: boolean
 }): JSX.Element {
   const [open, setOpen] = React.useState(false)
   const ref = React.useRef<HTMLDivElement>(null)
@@ -41,6 +43,8 @@ export function CanvasConnectionSettings({ agent, name, status, capabilityNote, 
       <div className="canvas-assistant__connection-status"><span role="status">{loading ? '正在检测…' : checkingClients ? '正在后台刷新…' : refreshing ? '正在更新模型列表…' : status}</span>
         <WorkbenchIconButton label="刷新本机智能体" disabled={loading || refreshing || checkingClients || signingOut} icon={<IconRefresh size={14} />} onClick={onRefresh} /></div>
       <CanvasAccountAction key={agent} agent={agent} setup={setup} signedIn={signedIn} busy={busy} checking={loading || refreshing} />
+      {installed && canChooseClientPath(agent) && <CanvasClientPathControls key={agent} client={agent} details
+        disabled={busy || loading || refreshing || signingOut || setup.connectingDoubao} />}
       {capabilityNote && <p>{capabilityNote}</p>}
       {provider ? <NativeAccountNetworkSwitch key={agent} provider={provider} name={name} /> : null}
       <AuthorSupport context="about" />

@@ -69,6 +69,7 @@ export function applyCanvasChatActivity(message: WorkbenchAiMessage, incoming: C
   const activity = sanitizeCanvasChatActivities([incoming])[0]
   if (!activity) return message
   if (activity.deliveredFile && activity.deliveredFile.projectId !== scope.projectId) return message
+  if (activity.pendingFile && (activity.pendingFile.projectId !== scope.projectId || activity.pendingFile.canvasId !== scope.canvasId)) return message
   const references = (activity.references || []).filter(ref => ref.projectId === scope.projectId
     && (!activity.targetCanvasId || ref.kind === 'node' && ref.canvasId === activity.targetCanvasId)
     && (ref.canvasId === scope.canvasId || isCrossCanvasNodeReceipt(activity, ref)))

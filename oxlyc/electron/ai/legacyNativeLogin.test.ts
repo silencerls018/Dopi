@@ -16,11 +16,11 @@ vi.mock('./workbuddyAgent/workerLaunch', () => ({ describeWorkBuddyFailure: (err
 vi.mock('./workbuddyAgent/officialSdk', () => ({ loginOfficialCodeBuddy: fixture.login }));
 vi.mock('../roles/codexLogin', () => ({ startCodexSignIn: fixture.login }));
 vi.mock('./qoderAgent/service', () => ({
-  resolveConfiguredQoderEntry: () => fixture.entry, prepareQoderCli: fixture.install,
+  discoverConfiguredQoderEntry: async () => fixture.entry, prepareQoderCli: fixture.install,
   getQoderAgentStatus: async () => ({}), configureQoderAgent: vi.fn(), setQoderAgentEnabled: vi.fn(),
 }));
 vi.mock('./workbuddyAgent/service', () => ({
-  resolveConfiguredWorkBuddyEntry: () => fixture.entry, prepareWorkBuddyCli: fixture.install,
+  discoverConfiguredWorkBuddyEntry: async () => fixture.entry, prepareWorkBuddyCli: fixture.install,
   getWorkBuddyAgentStatus: async () => ({}), refreshWorkBuddyAgentStatus: async () => ({}), configureWorkBuddyAgent: vi.fn(), setWorkBuddyAgentEnabled: vi.fn(),
 }));
 vi.mock('./codexAgent/service', () => ({

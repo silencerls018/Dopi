@@ -9,6 +9,13 @@ export function isAstraModel(model: string): boolean {
   return /^(?:openai\/)?gpt-6-astra$/i.test(model.trim());
 }
 
+// A versioned Astra behind a third-party relay can have a different protocol.
+// Use the native Responses policy on OpenAI's endpoint or explicit Responses
+// connections, without rewriting a user's Chat Completions relay.
+export function isVersionedAstra(model: string): boolean {
+  return /^(?:openai\/)?gpt-6\.\d+-astra$/i.test(model.trim());
+}
+
 /** Preserve unrelated models and providers. Astra's agent path requires Responses. */
 export function modelProviderKind(kind: AiSdkProviderKind, model: string): AiSdkProviderKind {
   if (!isAstraModel(model)) return kind;

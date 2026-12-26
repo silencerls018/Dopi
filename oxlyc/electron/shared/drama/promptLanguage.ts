@@ -1,3 +1,5 @@
+import type { DramaAsset } from './model'
+
 export type DramaPromptLanguage = 'en' | 'zh'
 export type DramaPromptText =
   | { kind: 'single'; text: string }
@@ -71,6 +73,64 @@ function hasProse(text: string, lang: DramaPromptLanguage) {
   return lang === 'zh' ? han >= 2 && han >= words : words >= 2 && words > han
 }
 
+// Only these exact production instructions were prepended by the app. They
+// are framing directions, never a second translation of the character.
+const portraitLead = {
+  zh: '单人定妆照，画面中只出现一次该角色。',
+  en: 'Single-character studio portrait. The character appears only once in the frame. ',
+}
+const studioBackdrop = { zh: '纯灰色背景。', en: 'Solid neutral gray background. ' }
+const filmLead = {
+  zh: '单幅真人电影剧照，画面中只出现一次该角色。',
+  en: 'A single live-action film still. The character appears only once in the frame. ',
+}
+const portraitLeads = [
+  portraitLead.zh + studioBackdrop.zh, portraitLead.en + studioBackdrop.en.trimEnd(),
+  portraitLead.zh, portraitLead.en.trimEnd(),
+  filmLead.zh, filmLead.en.trimEnd(),
+  '单人正面全身形象照，人物从头到脚完整入画。',
+]
+
+function splitPortraitLead(text: string) {
+  const start = text.trimStart()
+  const lead = portraitLeads.find(value => start.startsWith(value))
+  if (!lead) return
+  const body = start.slice(lead.length).trimStart()
+  const language: DramaPromptLanguage = /^[A-Z]/u.test(lead) ? 'en' : 'zh'
+  return { body, language, lead, prefix: text.slice(0, text.length - body.length) }
+}
+
+function portraitBodyLanguage(body: string): DramaPromptLanguage | undefined {
+  // A Chinese sign inside an English portrait should not select Chinese framing.
+  // An entirely quoted English subject, however, still has a language of its own.
+  const prose = /\p{Script=Han}/u.test(body) ? maskLiterals(body) : body
+  if (!/\p{Script=Han}/u.test(prose) && hasProse(prose, 'en')) return 'en'
+  if (hasProse(prose, 'zh') && !/[a-z]{2}/iu.test(prose)) return 'zh'
+}
+
+/** Read a known built-in base portrait. Parsing, source files and receipts stay verbatim. */
+export function builtinPortraitText(asset: DramaAsset, text: string, writer = asset.writingProfile ?? asset.importedWritingProfile): string {
+  if (asset.category !== 'character' || asset.dependencies.length || writer?.mode !== 'builtin') return text
+  const previous = splitPortraitLead(text)
+  if (!previous || previous.language !== 'zh' || portraitBodyLanguage(previous.body) !== 'en') return text
+  if (inspectDramaPromptText(text).kind !== 'single') return text
+  const replacement = previous.lead === filmLead.zh ? filmLead.en :
+    previous.lead === portraitLead.zh ? portraitLead.en :
+    previous.lead === portraitLead.zh + studioBackdrop.zh ? portraitLead.en + studioBackdrop.en : undefined
+  if (!replacement) return text
+  const start = text.length - text.trimStart().length
+  const after = text.slice(start + previous.lead.length)
+  return text.slice(0, start) + (/^\s/u.test(after) ? replacement.trimEnd() : replacement) + after
+}
+
+export function portraitPromptParts(text: string, language?: DramaPromptLanguage) {
+  const previous = splitPortraitLead(text)
+  const body = (previous?.body ?? text).trim()
+  const lang = language ?? portraitBodyLanguage(body) ?? previous?.language ?? 'zh'
+  const supplied = /(?:白|黑|灰)色?(?:纯色)?背景|(?:纯?[白黑灰]底)|背景(?:为|是|使用|采用)?纯?[白黑灰]|\b(?:gr[ae]y|white|black) (?:studio )?(?:background|backdrop)\b/iu.test(body)
+  return { form: portraitLead[lang] + (supplied ? '' : studioBackdrop[lang]), body }
+}
+
 const literalLead = /(?:写着|写有|印着|印有|刻着|刻有|文字(?:为|是|如下)|字样(?:为|是|如下)|(?:label|sign|caption|screen|inscription|poster|billboard)\s+(?:reads?|says?|shows?|displays?)|(?:text|caption)\s+(?:is|reads|as follows))[\s:：。.!！]*$/iu
 const visibleCopy = /(?:路牌|招牌|标牌|门牌|标签|标语|字幕|字样|题字|铭牌|印字|屏幕文字|\b(?:sign|label|caption|billboard|lettering|inscription|signage)\b)/iu
 function hasLanguageBody(text: string, language: DramaPromptLanguage) {
@@ -117,13 +177,19 @@ function unlabelledParagraphPair(text: string): Extract<DramaPromptText, { kind:
   return { kind: 'pair', zh: chinese.raw, en: english.raw }
 }
 
-/** Raw prompt text is the only persisted source, including on older or hand-edited asset cards. */
-export function inspectDramaPromptText(text: string): DramaPromptText {
+function inspectPromptBody(text: string, portraitPrefix?: string): DramaPromptText {
   const masked = maskLiterals(text)
   const found = markers(masked)
   const single = { kind: 'single' as const, text }
   const ambiguous = { kind: 'ambiguous' as const, text }
-  if (!found.length) return unlabelledBlocks(masked) ? ambiguous : single
+  if (!found.length) {
+    if (unlabelledBlocks(masked)) return ambiguous
+    // A short description in one language can accompany a longer version.
+    // Keep prior safeguards when both are present outside the framing line.
+    if (portraitPrefix && /\p{Script=Han}/u.test(masked) && /[a-z]{2}/iu.test(masked) &&
+      unlabelledBlocks(portraitPrefix + masked)) return ambiguous
+    return single
+  }
   const parts = { en: [] as { body: string; field?: string }[], zh: [] as { body: string; field?: string }[] }
   const first = found[0]
   const before = masked.slice(0, first.start).trim()
@@ -140,6 +206,7 @@ export function inspectDramaPromptText(text: string): DramaPromptText {
     parts[other].push({ body: text.slice(0, first.start).trim() })
   }
   if (!before && !found.some(m => m.language === other)) {
+    if (portraitPrefix && found.filter(marker => !marker.field).length > 1) return ambiguous
     return unlabelledBlocks(masked.slice(first.end)) ? ambiguous : single
   }
   for (const [index, marker] of found.entries()) {
@@ -159,10 +226,27 @@ export function inspectDramaPromptText(text: string): DramaPromptText {
   return { kind: 'pair', en: join('en'), zh: join('zh') }
 }
 
+function inspectWithPortraitLead(text: string, inspect: (body: string, prefix?: string) => DramaPromptText): DramaPromptText {
+  const parts = splitPortraitLead(text)
+  if (!parts) return inspect(text)
+  const parsed = inspect(parts.body, parts.prefix)
+  if (parsed.kind !== 'pair') return { kind: parsed.kind, text }
+  // Keep each labelled language a contiguous span for single-card edits.
+  // A framing line outside both headings belongs to neither translation.
+  const { prefix, language } = parts
+  return parts.body.startsWith(parsed[language]) ? { ...parsed, [language]: prefix + parsed[language] } : parsed
+}
+
+/** Raw prompt text is the only persisted source, including on older or hand-edited asset cards. */
+export function inspectDramaPromptText(text: string): DramaPromptText {
+  return inspectWithPortraitLead(text, inspectPromptBody)
+}
+
 /** Inspection can show parallel paragraphs. Only explicit version boundaries authorize sending one. */
 export function dramaPromptReadingVersions(versions: DramaPromptText): DramaPromptText {
   if (versions.kind === 'pair' || !versions.text.includes('\n') || markers(maskLiterals(versions.text)).length) return versions
-  return unlabelledParagraphPair(versions.text) ?? versions
+  const inferred = inspectWithPortraitLead(versions.text, body => unlabelledParagraphPair(body) ?? versions)
+  return inferred.kind === 'pair' ? inferred : versions
 }
 
 export function resolveDramaPromptText(text: string, language: DramaPromptLanguage): string {

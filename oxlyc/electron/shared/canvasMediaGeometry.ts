@@ -13,7 +13,7 @@ type MediaFrame = {
 // Seedream 改图模式用 `image_size`（named bucket 格式，见下方映射表）。
 // 比例参数可能用到的 meta key，按常见度排序。
 export const ASPECT_RATIO_KEYS = [
-  "aspect_ratio", "native_aspect_ratio", "codex_prompt_aspect_ratio", "size", "ratio", "image_size",
+  "aspect_ratio", "native_aspect_ratio", "native_AspectRatio", "codex_prompt_aspect_ratio", "size", "ratio", "image_size",
   "aspectRatio", "aspect", "imageSize", "videoSize", "video_size",
 ] as const;
 

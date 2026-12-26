@@ -6,6 +6,7 @@ import { isCategoryId } from './canvasGuards'
 import { canvasLayoutSize } from './canvasLayoutMetrics'
 import { getInsertionViewport } from './insertionViewport'
 import { automaticMediaSize } from '../nodes/mediaPreviewSize'
+import { newNodeGenerationMeta } from '../nodes/composerModelSelection'
 
 type Draft = Pick<GenerationCanvasNode, 'kind' | 'size' | 'categoryId' | 'renderKind' | 'prompt' | 'meta' | 'groupId' | 'shotIndex'> & {
   id?: string
@@ -21,7 +22,8 @@ export function resolveCanvasDraft(input: Draft, defaults: CanvasGenerationDefau
   const categoryId = isCategoryId(input.categoryId) ? input.categoryId : getDefaultCategoryForNodeKind(input.kind)
   const executionDefaults = input.kind === 'video' ? defaults.video : isImageLikeGenerationNodeKind(input.kind) ? defaults.image : undefined
   const explicit = input.meta?.modelKey || input.meta?.videoModel || input.meta?.imageModel
-  const meta = explicit ? input.meta : { ...executionDefaults, ...input.meta }
+  const supplied = explicit ? input.meta : { ...executionDefaults, ...input.meta }
+  const meta = explicit || input.result || executionDefaults ? supplied : newNodeGenerationMeta(input, supplied ?? {})
   const size = automaticMediaSize({ kind: input.kind, renderKind: input.renderKind, categoryId, meta }) ?? input.size
   return { categoryId, executionDefaults, meta, size }
 }

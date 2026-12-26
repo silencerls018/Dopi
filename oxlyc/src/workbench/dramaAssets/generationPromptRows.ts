@@ -1,7 +1,7 @@
 import { includedProps } from '../../../electron/shared/drama/productionRules'
 import type { DramaPromptLanguage } from '../../../electron/shared/drama/promptLanguage'
 import { directDramaImageWriting, rawDirectDramaImageWriting, type DramaReferenceOverrides } from './generationReferences'
-import { dramaWritingSource, resolveDramaImageWriting, type DramaImageWriting } from './generationWriting'
+import { dramaWritingSource, resolveDramaImageWriting, withGenerationDesign, type DramaImageWriting } from './generationWriting'
 import { inspectDramaSubmission, type DramaGenerationPreviewContext } from './generationPreviewSession'
 import { readSavedGenerationPrompt, type SavedGenerationPromptSource } from './savedGenerationPromptDraft'
 import { imagePromptBody } from './imagePromptBody'
@@ -54,7 +54,7 @@ export function generationPromptRows({ doc, byId, language, activeDrafts, notes,
     const { draft, raw, edit } = directInputs(asset, verbatim)
     if (edit) return resolveDramaImageWriting({ ...edit, verbatimPromptFields: true, profile: { mode: 'asset', source: '本次手动编辑', fingerprint: '' } }, language)
     if (draft !== undefined) return { ...raw, verbatimPromptFields: true as const }
-    return directDramaImageWriting(asset, notes[asset.id], batchOutfits[asset.id], assets, undefined, language)
+    return withGenerationDesign(doc, asset, directDramaImageWriting(asset, notes[asset.id], batchOutfits[asset.id], assets, undefined, language))
   }
   const skillPromptRows = [...savedSkillPrompts].map(([id, saved]) => {
     const draftKey = JSON.stringify(['skill', chosenSkill, id])
@@ -65,10 +65,27 @@ export function generationPromptRows({ doc, byId, language, activeDrafts, notes,
       promptLanguage: edit.prompt === saved.prompt ? saved.promptLanguage : undefined,
       profile: { mode: 'asset', source: '本次手动编辑', fingerprint: '' },
       editedFrom: saved.profile.mode === 'asset' ? saved.editedFrom : saved.profile } : saved
-    return { id, name: byId.get(id)!.name, prompt: writing.prompt, negativePrompt: writing.negativePrompt,
+    const asset = byId.get(id)!
+    const submission = inspectDramaSubmission(() => withGenerationDesign(doc, asset, resolveDramaImageWriting(writing, language)))
+    return { id, name: asset.name, prompt: writing.prompt, negativePrompt: writing.negativePrompt,
       source: dramaWritingSource(saved), sourceKey, draftKey, modified: !!edit,
-      submission: inspectDramaSubmission(() => resolveDramaImageWriting(writing, language)) }
+      submission }
   })
+  // A requested look can require earlier looks the user never selected. Keep
+  // invalid inputs editable on this plan, without editing the underlying card.
+  if (studioAsset && (editingAssetText || savedSource.kind === 'template')) {
+    for (const id of plannedSet) {
+      if (selectedIds.includes(id) || savedSkillPrompts.has(id)) continue
+      const asset = byId.get(id)
+      const record = doc.generation[id]
+      if (!asset || record?.runId && (record.status === 'running' || record.status === 'recoverable')) continue
+      const { raw, source, edit } = directInputs(asset, false)
+      const submission = inspectDramaSubmission(() => directText(asset, false))
+      if (!submission.issue && !edit) continue
+      skillPromptRows.push({ id, name: asset.name, prompt: edit?.prompt ?? raw.prompt, negativePrompt: edit ? edit.negativePrompt : raw.negativePrompt,
+        source: raw.profile.source, sourceKey: source, draftKey: id, modified: !!edit, submission })
+    }
+  }
   const reviewedSkillPrompts = new Map(skillPromptRows.map(row => [row.id, row.submission]))
   const invalidSkillPrompt = skillPromptRows.find(row => row.submission.issue || !row.submission.writing?.prompt.trim())
   const visibleSubmissions = new Map(reviewedSkillPrompts)
@@ -82,7 +99,7 @@ export function generationPromptRows({ doc, byId, language, activeDrafts, notes,
       !asset.dependencies.length && !includedProps(id, assets).length ? readSavedGenerationPrompt(doc, asset, savedSource, language) : undefined
     // Match the visible language tab on a single card, just as for a saved Skill.
     const submission = inspectDramaSubmission(() => card?.inferred && studioAsset?.id === id
-      ? { ...raw, prompt: imagePromptBody(card), promptLanguage: language, verbatimPromptFields: true }
+      ? withGenerationDesign(doc, asset, { ...raw, prompt: imagePromptBody(card), promptLanguage: language, verbatimPromptFields: true })
       : directText(asset, true))
     if (card?.bilingual) visibleSubmissions.set(id, submission)
     const prompt = edit?.prompt ?? activeDrafts[id] ?? submission.writing?.prompt ?? raw.prompt

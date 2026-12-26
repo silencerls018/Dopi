@@ -1,5 +1,6 @@
 import { normalizeSceneCode, parseScriptScenes, screenplayHeading, type ScriptScene } from '../../../../electron/shared/drama/screenplayScenes'
 import { turnPurpose } from '../../../../electron/shared/canvasTurnPurpose'
+import { isScriptFileOnly } from '../../../../electron/shared/scriptFileRequest'
 import type { CanvasAttachmentAction } from '../../../../electron/shared/canvasAssistantQueue'
 
 export type ScriptSource = { text: string; fileName?: string }
@@ -23,6 +24,9 @@ export function scriptCommand(message: string) {
   const lines = message.trim().split(/\r?\n/u, 5)
   if (lines.length === 1) return lines[0].normalize('NFKC').slice(0, 800)
   const start = lines.findIndex(line => screenplayHeading(line))
+  // An attachment request can put the delivery constraint on the next
+  // line. It can suppress planning, never add a new operation.
+  if (start < 0 && isScriptFileOnly(message)) return ''
   return lines.slice(0, start < 0 ? 1 : start)
     .filter(line => !/^\s*#*\s*(?:《[^》]+》|(?:片名|剧名|编剧|作者)[:：].*)\s*$/u.test(line))
     .join(' ').normalize('NFKC').trim().slice(0, 800)
@@ -37,7 +41,7 @@ export function scriptWork(command: string, action?: CanvasAttachmentAction): Sc
     return
   }
   const purpose = turnPurpose(command)
-  if (purpose.explanation || purpose.cancelled || purpose.chatOnly ||
+  if (isScriptFileOnly(command) || purpose.explanation || purpose.cancelled || purpose.chatOnly ||
       purpose.readOnly && !/(?:写|制作|生成|补齐|拆)(?:视频提示词|视频节点|分镜表)/u.test(purpose.command)) return
   const noWrite = /(?:不要|不必|不想|别|禁止|无需|不用|暂不|不准|不许|先不|不)[^,。;]{0,16}(?:画布|节点|子项目)|只(?:读|看|要文字|分析|总结|聊天|回复|讨论|在(?:对话|聊天)|贴出|给我文字)|贴给我|仅(?:在聊天|阅读|分析|文字)|不要写词|chat only|read.only|(?:do not|don't) (?:create|modify|add)/iu
   const customTarget = /每集(?:建|创建|新建|一个|一张)|一集一(?:张|个)|(?:放在|放到|放进|只用|都在|建在|写入)(?:当前|同一|这个|一张)|one canvas per episode/iu

@@ -201,7 +201,7 @@ if (params.has('showcase')) {
 function App() {
   const [open, setOpen] = React.useState(true)
   return <MantineProvider forceColorScheme={params.get('theme') === 'light' ? 'light' : 'dark'}><div className="min-h-screen bg-oxlyc-bg p-6 text-oxlyc-ink"><button onClick={() => setOpen(true)}>打开设置</button>
-    {open ? <SettingsDialog initialTab={params.has('libtv') ? 'libtv' : params.has('models') ? 'models' : params.has('ai') ? 'ai' : 'file'} onClose={() => setOpen(false)} /> : null}
+    {open ? <SettingsDialog initialTab={params.has('presets') ? 'presets' : params.has('libtv') ? 'libtv' : params.has('models') ? 'models' : params.has('ai') ? 'ai' : 'file'} onClose={() => setOpen(false)} /> : null}
   </div></MantineProvider>
 }
 createRoot(document.getElementById('root')!).render(<App />)

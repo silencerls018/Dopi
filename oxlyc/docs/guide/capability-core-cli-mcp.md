@@ -1,211 +1,124 @@
-# 用户指南：用 Claude Code / Codex 在本地驱动 oxlyc（CLI + MCP）
+# 用 AI 助手检查和编辑 Dopi 项目
 
-> 让你电脑上的 AI 编程助手（Claude Code、Codex、Cursor…）直接操作你的 oxlyc：建项目、往画布加镜头、改提示词、用你配好的模型**真生成图 / 视频 / 文本**，结果落进 oxlyc 项目，打开就能看。
->
-> 这份是「照着走得通」的完整使用指南。实现原理见 `docs/archive/plan/2026-06-20-capability-core-headless-exposure.md`。
+建议第一次接入时选择 **只读**。请助手检查当前画布上的失败镜头，确认能找到预期项目，再决定是否让它编辑。列项目、查状态、整理草稿都不要求配置生成模型。
 
----
+## 在 Dopi 里直接使用
 
-## 0. 这是什么 / 适合谁
+在画布上选中目标，再发消息。内置画布对话不需要下面的外部接入步骤。可以直接说「把选中的清晨改为晨雾，只改标题。先预览，只涉及这一个节点就提交，最后核实正文没变」。若只想查看影响，请明确说「只预览，不提交」。
 
-oxlyc 主进程内置了一个**能力核**，把「建工程 / 改画布 / 真生成」做成可被外部调用的接口。两种用法：
-
-- **CLI** —— `node scripts/oxlyc.mjs <命令>`。适合 Claude Code 用 Bash 直接调、写脚本批量跑。
-- **MCP** —— 把 oxlyc 挂成 MCP server，Claude Code / Codex 把它当工具，你说人话它自己调。
-
-**开着关着都能用，自动适配**——你不用选模式：
-
-| 情况 | 行为 | 你的体验 |
+| 当前入口 | 可以怎样使用 | 遇到生成中断 |
 |---|---|---|
-| oxlyc **开着** | 走它内部的本地服务（A 模式） | 即时返回 |
-| oxlyc **关着** | 自动拉起一个无窗口后台 oxlyc 把活干完落盘（B 模式） | 命令一样，干完就在那 |
+| Dopi 画布助手，包括直连模型和 Hermes 画布对话 | 按发消息时的选择定位，按本轮授权预演、修改和核对 | 在原画布说明「只查之前那张图，不要再生成」。确认有已保存的结果后，可明确要求补交原节点 |
+| 项目 BOT 的画布工具 | 查询和编辑绑定项目。可用标题、类型等条件定位，不能假定持有某次画布对话的选区 | 能找出带生成记录引用的节点。要查实际订单或补交，回到原画布助手 |
+| 项目 BOT 的剧本工具 | 处理当前项目的剧本与分镜任务 | 不提供通用画布编辑或订单恢复 |
 
-适合：想在终端/编辑器里用一句话指挥 oxlyc 干活的人；想把「拆镜头 → 生成」写成脚本跑的人。
+不同入口可执行的操作以会话实际提供的目录为准。升级后宜开启新一轮对话，以便重新发现能力。已有会话保留原来的工具入口。**查不到节点或结果不代表没有扣费。** 不要通过再生成一次来查询进度。
 
----
+## 接入助手
 
-## 1. 准备工作（一次性）
+1. 在 Dopi 设置中打开「接入 AI 编程助手」，选 Claude Code、Codex 或 Cursor。这里让外部助手使用 Dopi。模型供应商和出图账号在各自的设置里管理。
+2. 选择下表的访问范围。初次接入点「一键接入」。已接入时，更改选项后点「保存设置」。如果提示配置失效，核对所选客户端后点「重新接入」。
+3. **完全退出并重启该助手**，让它重新加载工具。Dopi 显示的工具数量来自本机启动检查。已在运行的助手可能还持有上一次连接。
+4. 先让助手列出 Dopi 项目，或打开一个项目再试下面的例子。已有连接没有主动更改时保留原来的范围。
 
-### 1.1 配好至少一个能用的模型
-在 oxlyc 里接入并启用至少一个模型，且该模型所属渠道**填了 API Key**（生成要花这个 key 的额度）。用 `oxlyc models` 可以看哪些模型可用（见下）。
+| 想让这个助手做什么 | 只读 | 精简画布工具 |
+|---|---|---|
+| 检查画布、模型和本地任务 | 勾选 | 勾选 |
+| 还要查剧本来源和剧组状态 | 勾选 | 不勾选 |
+| 日常画布创作、批改、生成 | 不勾选 | 勾选 |
+| 还要使用剧组交付和独立建图、建视频快捷工具 | 不勾选 | 不勾选 |
 
-### 1.2 拿 token
-外部调用要凭证，防止任意程序偷用你的额度。**正常启动一次 oxlyc**（打开 app 即可），它会自动生成：
+精简模式保留通用的批量加节点能力。它缩小工具目录，仍可在可写连接中删除和生成。只读模式允许读取项目内容，包含节点正文，请仅接入信任的助手。每种助手各自保存选项，切换客户端会丢弃未保存的更改。
 
-```
-~/.oxlyc/capability-core/token
-```
+使用其他支持 stdio 的客户端时，在未接入的选项卡选好范围再「复制配置」。需要 JSON 的客户端可参考 Claude Code 或 Cursor，TOML 可参考 Codex。按对方的设置说明合并 Dopi 条目，保留已有服务。条目名沿用 `oxlyc`。安装版使用 Dopi 自带的程序，无需另装 Node、下载脚本或把个人凭证发给助手。
 
-有这个文件，CLI / MCP 才能调。删掉它，下次启动会重新生成。
+## 可以直接这样说
 
-### 1.3 验证准备就绪
+> 检查《雾港》里哪些镜头失败了，哪些还没有结果。把锁定的单独列出，标明你查完了几页。只给建议。
 
-```bash
-node scripts/oxlyc.mjs status
-```
+> 把《白塔日记》里的文字节点「清晨」和「尾声」改成「晨雾」和「夜航」。不要动正文或同名图片。先预演，确认只会改两个标题后再提交并复查。
 
-```json
-{ "appOpen": false, "endpoint": null, "hasToken": true }
-```
+> 给我选中的三个镜头排成一行。先告诉我选中了哪三个，如果读不到选区就停下。
 
-`hasToken: true` 就绪。`appOpen` 表示 oxlyc 此刻开没开（开着会显示 `endpoint`）。
+> 检查上次那张图是否已受理、待交付或已经交付。只查原任务，别再下单。
 
----
+画布对话使用发消息时的选区。外部助手可读取打开项目的实时选区。后台项目通常没有选区信息，可说出项目全名、节点标题和类型。项目或节点同名时，补充一个能区分的线索即可。
 
-## 2. 完整流程 A —— 用 CLI 从零做一组分镜并出图
+## 什么时候需要打开 Dopi
 
-> 场景：我要给一支咖啡广告做 3 个分镜，每个镜头出一张概念图。
+- 已打开的项目通过桌面端读取和提交。能看到尚在编辑的画布。窗口切换、忙碌或版本冲突时，先刷新画布状态。
+- 关闭窗口后，支持的项目读写可以在后台完成。切换场次、控制视口和使用共享撤销历史等操作需要对应项目处于打开状态。
+- 生成图片、视频、文字或音频可能产生费用。先在 Dopi 启用模型并配置供应商。外部连接通常在 Dopi 确认费用。应用未打开时，仅支持旧版表单确认的客户端可在助手内确认，其他情况先打开 Dopi。不要把「已受理」当成「已交付」。
+- 只读设置控制这一条 MCP 连接。若助手另有命令行或本地文件权限，需要在助手本身管理。项目内容可能随助手请求发送给其模型服务。
 
-**① 看有哪些模型可用，挑一个图模型**
+## 常见问题
 
-```bash
-node scripts/oxlyc.mjs models
-```
+| 现象 | 建议 |
+|---|---|
+| 已接入但没有工具 | 重新打开接入面板看实连检查。换过安装目录、仍指向旧脚本或启动参数不一致时，重新接入并重启助手。 |
+| 提示无法安全合并配置 | 保留原文件和备份。检查对应服务的 JSON 或 TOML 格式。Dopi 识别自己写出的单行内联环境配置。Codex 的工具限制列表需要写在同一行。 |
+| 读不到前台项目或选区 | 打开目标项目，或给出项目全名与节点名称。不能把缺少选区解释为可处理整张画布。 |
+| 缺少修改、剧组或生成工具 | 检查该助手的只读和精简选项。画布对话专属的附件、工作区和原任务恢复操作只能在相应会话中使用。 |
+| 提示画布已变化或节点被锁定 | 重读当前内容、核对目标、重新预演。正在生成的输入或锁定内容应先保留。 |
+| 生成超时、连接断开或结果没出现 | 先用原任务号或节点查本地记录。必要时回到 Dopi 原画布续查或补交。没有查到记录也不能推断未扣费。 |
+| 想停用 | 在对应客户端的接入卡点「撤销接入」，退出并重启助手。已送达供应商的任务需另行核对。 |
 
-```json
-{ "models": [
-  { "vendor": "modelscope", "modelKey": "Tongyi-MAI/Z-Image-Turbo", "kind": "image", "label": "Z-Image-Turbo" },
-  { "vendor": "apimart", "modelKey": "gpt-image-2", "kind": "image", "label": "GPT Image 2" },
-  { "vendor": "modelscope", "modelKey": "Qwen/Qwen3-8B", "kind": "text", "label": "Qwen3-8B" }
-] }
-```
+## 给自动化作者的最小示例
 
-**② 建项目**（记下返回的 `id`）
+先执行 `tools/list` 确认当前连接的工具及参数。旧版程序可能忽略新参数。**若工具声明中没有 `dryRun` 和 `ifRevision`，不要向它发预演请求。**
 
-```bash
-node scripts/oxlyc.mjs project create "咖啡广告"
-# → { "id": "workspace-xxxx", "name": "咖啡广告" }
-```
+如果只看到 `oxlyc_canvas_directory` 和 `oxlyc_canvas_run`，先用前者查询空对象。支持常用改名流程时会看到 `quickEdit`。按需用 `tool` 查单项参数，用 `topic` 查专题。通过后者传入 `{"name":"oxlyc_read_canvas","arguments":{"context":{"selectedOnly":true}}}`。不要将所有步骤塞进同一批，尤其要等预览结果返回后再判断是否提交。
 
-**③ 批量加 3 个镜头节点**（一次加一个；记下每个返回的 `nodeId`）
+丢失任务号时，可在原画布用 `context.hasGenerationTask=true` 找到带引用的节点，结合标题、选区和类型核实。只把结果作为定位线索。外部连接使用 `oxlyc_generation_status` 核对本地记录。具有 `oxlyc_generation_task` 的画布会话可用 `action=status` 和原 `nodeId` 确认，再根据 `actions` 续查或按授权补交。
 
-```bash
-node scripts/oxlyc.mjs canvas add workspace-xxxx image "晨光中的咖啡杯特写，蒸汽升腾，暖色调"
-node scripts/oxlyc.mjs canvas add workspace-xxxx image "咖啡师拉花的手部特写，浅景深"
-node scripts/oxlyc.mjs canvas add workspace-xxxx image "咖啡馆窗边，一个人捧着杯子微笑，逆光"
-# 每条 → { "ids": ["node-aaaa"] } / { "ids": ["node-bbbb"] } / { "ids": ["node-cccc"] }
-```
-
-**④ 看一眼画布，确认都加上了**
-
-```bash
-node scripts/oxlyc.mjs canvas read workspace-xxxx
-# → { "nodes": [ {id, kind, prompt, status, hasResult}, ... ], "edges": [] }
-```
-
-**⑤ 逐个生成**（会花额度，自动轮询到出图）
-
-```bash
-node scripts/oxlyc.mjs generate workspace-xxxx modelscope "Tongyi-MAI/Z-Image-Turbo" image "晨光中的咖啡杯特写，蒸汽升腾，暖色调"
-```
-
-```json
-{ "nodeId": "node-...", "status": "succeeded",
-  "assets": [ { "type": "image",
-    "url": "oxlyc-local://asset/workspace-xxxx/assets/generated/.../image-....png",
-    "providerUrl": "https://.../xxx.png" } ] }
-```
-
-**⑥ 回 oxlyc 看成果**
-打开 oxlyc → 进「咖啡广告」项目 → 画布上镜头都带上了生成的图（图已落进项目 `assets/` 目录）。
-
-> 想出**视频**：把 `image` 换成 `video`、模型换成视频模型（如 `apimart` 的 `doubao-seedance-2.0`）。视频更慢，命令会自动等更久（最长 5 分钟）。
-> 想出**文本**（如让模型写文案）：`generate ... text "..."`，结果在返回的 `text` 字段。
-
----
-
-## 3. 完整流程 B —— 用 Claude Code（MCP）对话式做
-
-**① 配置**（项目级 `.mcp.json` 或全局 `~/.claude.json`）：
+以批改标题为例，以下为 `tools/call` 的 `params`。示例 ID 需换成上一步读取到的实际值。
 
 ```json
 {
-  "mcpServers": {
-    "oxlyc": {
-      "command": "node",
-      "args": ["/你的路径/oxlyc/scripts/oxlyc-mcp.mjs"]
-    }
+  "name": "oxlyc_read_canvas",
+  "arguments": {
+    "projectName": "白塔日记",
+    "context": { "kind": "text", "include": ["version"], "limit": 20 }
   }
 }
 ```
 
-**② 重启 Claude Code**，确认 `oxlyc` 这组工具出现了（`oxlyc_list_models` / `oxlyc_create_project` / `oxlyc_generate` 等 9 个）。
+核对 `projectId`、`targetCanvasId`、节点 ID、类型、锁定状态和 `nextCursor`。结果只包括当前页。标题相同或被截断时按位置、选区或用户意图消歧。保留两条记录的正文 `version`。
 
-**③ 直接说人话**，它自己挑工具完成：
+```json
+{
+  "name": "oxlyc_edit_canvas",
+  "arguments": {
+    "projectId": "workspace-example",
+    "dryRun": true,
+    "operations": [
+      { "type": "update", "nodeId": "text-a", "title": "晨雾" },
+      { "type": "update", "nodeId": "text-b", "title": "夜航" }
+    ]
+  }
+}
+```
 
-> 「在 oxlyc 里新建一个项目叫『咖啡广告』，先列一下我有哪些图模型；然后拆 3 个咖啡主题的镜头加到画布，每个写好提示词；最后用其中的图模型把第一个镜头生成出来。」
+1. 检查 `status=preview`、`performed=false` 及 `impact`。预演也可带首次读取的 `ifRevision` 防止目标漂移。
+2. 核对影响范围符合授权后，保持同一项目与同一批操作，去掉 `dryRun`，加上 `"ifRevision": "预演返回的完整 revision"`。预演本身不预留对象，也不会冻结后续请求参数。
+3. 核对 `status=applied` 和 `verification=matched`。用 `context.nodeIds` 与 `include:["version"]` 读回，核对标题和正文版本。`unchanged` 表示无需写入。`mismatch` 或 `unavailable` 需先查实际结果。
+4. 删除使用 `oxlyc_delete_nodes` 和 `nodeIds`，同样先预演。留意连带删除的边、分组及其他节点变化。写入连接的旧调用仍可直接执行，预演和版本条件由调用者明确使用。
 
-Claude Code 会依次调 `oxlyc_create_project` → `oxlyc_list_models` → `oxlyc_add_nodes` → `oxlyc_generate`，把结果回给你。
+只改名无需读全文。修改提示词前使用 `oxlyc_read_canvas` 的 `nodeId` 精读。长文按同一 `version` 和返回的 `nextOffset` 作为 `promptOffset` 续读到 `complete=true`。不要把摘要当成正文写回。
 
----
+## 源码版 CLI
 
-## 4. 开着 vs 关着 —— 一条要知道的限制
+面向已有开发环境的脚本作者。在项目目录构建 Electron 后使用 `node scripts/oxlyc.mjs` 加以下参数。先正常启动 Dopi 完成本机初始化。CLI 与 MCP 的参数、回执和确认路径各自独立，新版预演示例适用于 MCP。
 
-如果 oxlyc **正开着、而且正打开着你要改的那个项目**，外部的「改画布」命令（加节点 / 连线 / 改提示词 / 删节点）会被**拒绝**并提示原因：
-
-> `该项目正在 oxlyc 中打开；图变更请在 app 内操作，或关闭项目后再用外部调用`
-
-原因：那一刻 app 内存里的状态才是真相，外部直接改文件会被它防抖回盘覆盖掉（防止你的改动丢失）。
-
-**应对**：在 app 里手动改，或先关掉那个项目再用外部命令。**读取、列模型、生成不受此限制。**
-（「外部改动实时反映到打开着的画布」是后续切片。）
-
----
-
-## 5. 命令 / 工具 完整参考
-
-### CLI（`node scripts/oxlyc.mjs ...`）
-
-| 命令 | 作用 |
+| 参数 | 用途 |
 |---|---|
-| `status` | oxlyc 开没开 / token 有没有 |
-| `models` | 列可用模型（vendor / modelKey / kind / label） |
-| `projects` | 列所有项目 |
-| `project create "名字"` | 新建项目 → 返回 id |
-| `canvas read <projectId>` | 读节点与连线 |
-| `canvas add <projectId> <kind> "提示词"` | 加节点（kind=text/image/video/shot/character/scene/audio） |
-| `canvas connect <projectId> <源id> <目标id> [mode]` | 连线（mode 缺省 reference） |
-| `canvas prompt <projectId> <节点id> "新提示词"` | 改提示词 |
-| `canvas delete <projectId> <节点id> [更多...]` | 删节点（连带删边） |
-| `generate <projectId> <vendor> <modelKey> <intent> "提示词"` | 真生成（intent=image/video/text/audio） |
+| `status`、`models`、`projects` | 查连接状态、模型、项目 |
+| `project create "咖啡广告"` | 建项目并取得 ID |
+| `canvas read <projectId>` | 查节点与边 |
+| `canvas add <projectId> <kind> "提示词"` | 加一个草稿 |
+| `canvas connect <projectId> <sourceId> <targetId> [mode]` | 连线 |
+| `canvas prompt <projectId> <nodeId> "新提示词"` | 修改正文 |
+| `canvas delete <projectId> <nodeId> [更多节点]` | 删除并处理关联连线 |
+| `generate <projectId> <vendor> <modelKey> <intent> "提示词"` | 使用已配置模型生成，可能消耗额度 |
 
-### MCP 工具
-
-| 工具 | 对应 |
-|---|---|
-| `oxlyc_list_projects` / `oxlyc_create_project` | 列 / 建项目 |
-| `oxlyc_list_models` | 列可用模型 |
-| `oxlyc_read_canvas` | 读画布 |
-| `oxlyc_add_nodes` / `oxlyc_connect_nodes` | 加节点 / 连线 |
-| `oxlyc_set_node_prompt` / `oxlyc_delete_nodes` | 改提示词 / 删节点 |
-| `oxlyc_generate` | 真生成（含参考图 references、指定 nodeId） |
-
----
-
-## 6. 故障排查（真实错误 → 解法）
-
-| 报错 | 原因 | 解法 |
-|---|---|---|
-| `未找到 token` | 没生成过 token | 启动一次 oxlyc（见 §1.2） |
-| `API key missing: <vendor>` | 该渠道没填 key，或 key 没解开 | 在 oxlyc 里给该渠道填 API Key；确认用的是你平时启动的那个 oxlyc（key 按 app 身份加密，换身份解不开） |
-| `Model is not enabled: <model>` | 模型没启用 | 先 `oxlyc models` 看可用列表，用列出来的 vendor/modelKey |
-| `该项目正在 oxlyc 中打开` | 该项目正在 app 里开着 | 关掉那个项目，或在 app 内改（见 §4） |
-| `headless host 未构建` | dev 下没 build | 先 `pnpm run build:electron` |
-| `vendor and request are required` | 命令参数不全 | 对照 §5 补齐 vendor / modelKey / intent / 提示词 |
-
----
-
-## 7. 安全
-
-- 本地服务**只监听 `127.0.0.1`**（外网 / 局域网够不着）+ **token 校验**。
-- **生成会花你的额度**——目前只过 token 这道门，别把 `~/.oxlyc/capability-core/token` 交给不信任的程序。
-- 外部调用只能做 oxlyc 的领域操作（建工程 / 改画布 / 生成），**不是**任意文件读写。
-
----
-
-## 8. 已知边界（诚实标注）
-
-- **真实视频生成**：图、文已端到端验证；视频走同一条路、命令支持，但还没真跑过一次（更慢更贵）。
-- **打包安装版**：CLI 的「oxlyc 关着自动拉后台」目前走 dev（仓库 + node_modules 里的 Electron）；打包版的等价入口是后续切片。
-- **app 开着时的实时反映**：现在是「拒绝改打开中的项目」（防覆盖）；「外部改动实时显示到画布」待做。
-- **付费确认门**：外部生成只过 token，还没接 app 内「真人确认才花钱」的令牌机制。
+更多细节见 [协议、工具与开发约定](../mcp-architecture.md) 和 [验收记录](../testing/mcp-agent-validation.md)。

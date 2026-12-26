@@ -4,7 +4,14 @@
 
 export type McpClientKey = 'claude' | 'codex' | 'cursor'
 
-export type McpClientInfo = { installed: boolean; configPath: string; snippet: string }
+export type McpPolicy = { readOnly: boolean; canvasProfile: boolean }
+export type McpClientInfo = {
+  installed: boolean
+  configPath: string
+  snippet: string
+  policy?: McpPolicy
+  snippets?: Record<'standard' | 'readOnly' | 'canvas' | 'readOnlyCanvas', string>
+}
 
 export type McpInfo = {
   tokenReady: boolean

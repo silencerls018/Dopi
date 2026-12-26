@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isClientFilename, readClientPath } from '../clientDiscovery/clientPaths';
+import { isWindowsConsoleExecutable } from '../clientDiscovery/pe';
+import { discoverWindowsClientPaths } from '../clientDiscovery/windowsClients';
 import type { RpcLaunch } from '../codexAgent/rpcClient';
 import { buildNativeAccountEnv } from '../nativeAccountNetwork';
 import { AcpRpc, isAcpObject as traeObject, type AcpJson as TraeJson } from './acpRpc';
@@ -8,6 +11,28 @@ import { AcpRpc, isAcpObject as traeObject, type AcpJson as TraeJson } from './a
 export { isAcpObject as traeObject, type AcpJson as TraeJson, type AcpFrame as TraeFrame } from './acpRpc';
 export type TraeEntry = { hostExe: string };
 export const TRAE_INSTALL_MESSAGE = '未找到 TRAE 官方 CLI 2.0；请安装 traecli 并登录有 CLI 权限的企业旗舰账号。SOLO 桌面安装不等于 CLI 已安装。';
+
+export function inspectTraeCliExecutable(file: string): string | null {
+  if (!isClientFilename('trae', file) || !isWindowsConsoleExecutable(file)) return null;
+  try {
+    const resolved = fs.realpathSync(file);
+    return isClientFilename('trae', resolved) ? resolved : null;
+  } catch { return null; }
+}
+
+export async function discoverTraeCanvasEntry(): Promise<TraeEntry | null> {
+  if (process.platform !== 'win32' || process.env.OXLYC_TRAE_CLI_PATH) return resolveTraeCanvasEntry();
+  const saved = inspectTraeCliExecutable(readClientPath('trae'));
+  if (saved) return { hostExe: saved };
+  for (const hint of await discoverWindowsClientPaths('trae')) {
+    const paths = isClientFilename('trae', hint) ? [hint] : [path.join(hint, 'bin', 'traex.exe'), path.join(hint, 'traex.exe')];
+    for (const file of paths) {
+      const hostExe = inspectTraeCliExecutable(file);
+      if (hostExe) return { hostExe };
+    }
+  }
+  return resolveTraeCanvasEntry();
+}
 
 /** Official installer publishes traecli.cmd beside traex.exe. Never launch the SOLO desktop or a shell. */
 export function resolveTraeCanvasEntry(env: NodeJS.ProcessEnv = process.env, platform = process.platform): TraeEntry | null {

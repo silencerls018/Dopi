@@ -35,7 +35,7 @@ vi.mock('electron', async importActual => ({
   },
 }));
 vi.mock('../doubaoAgent/runtime', () => ({
-  resolveDoubaoLocation: () => ({}),
+  discoverDoubaoLocation: async () => ({}),
   probeDoubaoMedia: async () => ({ account: 'a'.repeat(64), version: '1.0.0', options: {
     image: [
       { id: 'seedream-5.5', name: 'Seedream 5.5', model: 'image-key', ratios: ['auto', '16:9', '1:1'], backgrounds: ['disable', 'enable'] },

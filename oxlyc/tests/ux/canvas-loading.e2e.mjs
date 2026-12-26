@@ -74,10 +74,20 @@ await withProductionFixture('tests/ux/canvas-loading.fixture.tsx', 'canvas-loadi
   await page.evaluate(() => window.loadingTest.canvas.getState().addNode({ kind: 'text', position: { x: 120, y: 140 }, select: true }))
   await page.waitForTimeout(400)
   assert.equal(await page.locator('.canvas-loading-overlay').count(), 0)
+  // Fast reads still protect the old project, without flashing a progress bar.
   for (const kind of ['empty', 'text']) {
-    await page.evaluate(kind => window.loadingTest.load(kind), kind)
+    await page.evaluate(kind => {
+      window.progressShown = false
+      window.progressObserver = new MutationObserver(() => {
+        if (document.querySelector('.canvas-loading-bar')) window.progressShown = true
+      })
+      window.progressObserver.observe(document.body, { subtree: true, childList: true })
+      window.loadingTest.load(kind, 0)
+    }, kind)
     await page.waitForFunction(() => !document.querySelector('.canvas-loading-overlay') && !window.loadingTest.opening.getState().reading)
     assert.equal(await page.locator('.canvas-loading-underlay').evaluate(el => el.inert), false)
+    assert.equal(await page.evaluate(() => { window.progressObserver.disconnect(); return window.progressShown }), false)
+    assert.equal(await page.locator('.canvas-loading-underlay').evaluate(el => getComputedStyle(el).opacity), '1')
   }
   // A failed media response must release the gate through the existing fallback.
   await page.route('**/image/**', route => route.fulfill({ status: 404, body: '' }))
@@ -86,11 +96,26 @@ await withProductionFixture('tests/ux/canvas-loading.fixture.tsx', 'canvas-loadi
   await page.unroute('**/image/**')
   // A pending old project must not complete or hide the next project's loader.
   await page.route('**/image/**', route => { held.push(route) })
-  await page.evaluate(() => window.loadingTest.load('slow'))
-  await page.waitForTimeout(600)
+  await page.evaluate(() => window.loadingTest.load('slow', 650))
+  await page.waitForSelector('.canvas-loading-underlay[inert]')
+  assert.equal(await page.locator('.canvas-loading-bar').count(), 0)
+  assert.equal(await page.locator('.generation-canvas-v2').count(), 0, 'outgoing project is not editable behind the deferred progress bar')
+  await page.waitForFunction(() => document.querySelector('.canvas-loading-detail')?.textContent === '读取项目')
+  await page.waitForFunction(() => document.querySelector('.canvas-loading-detail')?.textContent.includes('首屏预览'))
   await page.evaluate(() => window.loadingTest.load('new'))
-  await page.waitForTimeout(700)
+  await page.waitForFunction(() => document.querySelector('.canvas-loading-detail')?.textContent.includes('首屏预览'))
   assert.equal(await page.locator('.canvas-loading-underlay').evaluate(el => el.inert), true)
+  // Bypass the first scene's pending media from the sidebar, then return before it loads.
+  await page.evaluate(() => window.loadingTest.switchProjectCanvas('empty'))
+  await page.waitForFunction(() => document.querySelector('.generation-canvas-v2')?.dataset.viewportReady === 'true' && !document.querySelector('[data-node-id]'))
+  assert.equal(await page.locator('.canvas-loading-overlay').count(), 0)
+  await page.evaluate(() => window.loadingTest.switchProjectCanvas('main'))
+  await page.locator('[data-node-id="n0"] img').first().waitFor({ state: 'attached' })
+  assert.equal(await page.locator('.canvas-loading-underlay').evaluate(el => el.inert), false)
+  assert.equal(await page.locator('.canvas-loading-overlay').count(), 0)
+  await page.evaluate(() => window.loadingTest.canvas.getState().selectNode('n0'))
+  await page.keyboard.press('Delete')
+  await page.waitForFunction(() => !window.loadingTest.canvas.getState().nodes.some(n => n.id === 'n0'))
   await page.unroute('**/image/**')
   await Promise.all(held.splice(0).map(route => route.continue().catch(() => {})))
   await page.waitForFunction(() => !document.querySelector('.canvas-loading-overlay'))
@@ -128,7 +153,7 @@ await withProductionFixture('tests/ux/canvas-loading.fixture.tsx', 'canvas-loadi
     window.restoreCanvasContext = () => { HTMLCanvasElement.prototype.getContext = original }
     HTMLCanvasElement.prototype.getContext = function(type, ...args) { return type === 'webgl2' ? null : original.call(this, type, ...args) }
   })
-  await page.evaluate(() => window.loadingTest.load('empty'))
+  await page.evaluate(() => window.loadingTest.load('empty', 750))
   await page.waitForFunction(() => document.querySelector('.canvas-loading-bar canvas')?.dataset.backend === 'css')
   await page.waitForFunction(() => !document.querySelector('.canvas-loading-overlay'))
   await page.evaluate(() => window.restoreCanvasContext())

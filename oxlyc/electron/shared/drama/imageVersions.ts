@@ -1,4 +1,4 @@
-type ProjectImage = { projectId: string; url: string; mediaKey?: string }
+type ProjectImage = { projectId: string; url: string; mediaKey?: string; uploadBatch?: string }
 export type DramaImageVersions<T extends ProjectImage = ProjectImage> = {
   selected?: T
   /** The user returned the final to candidates. A single remaining candidate is not the default. */
@@ -29,13 +29,34 @@ export function effectiveDramaImage<T extends ProjectImage>(record?: DramaImageV
 
 export function dramaCardImage<T extends ProjectImage>(record?: DramaImageVersions<T>) {
   if (isFinalDramaTurnaround(record)) return { image: record?.selected, role: 'turnaround' as const, label: '正式三视图' }
-  const image = record?.provisional ?? record?.selected ?? record?.history?.[0]
+  const history = record?.history
+  let cover = history?.[0]
+  // A new upload is one group. Its first numbered image is the cover unless the user picked another.
+  if (history && cover?.uploadBatch) {
+    for (let i = 1; i < history.length && history[i].uploadBatch === cover.uploadBatch; i++) cover = history[i]
+  }
+  const image = record?.provisional ?? record?.selected ?? cover
   if (record?.provisional) return { image, role: 'provisional' as const, label: '暂用图' }
   if (record?.selected) return { image, role: 'selected' as const, label: '定稿图' }
   return image ? { image, role: 'candidate' as const, label: '候选图' } : { image, role: 'empty' as const, label: '暂无图片' }
 }
 
 const imageId = (image: ProjectImage) => JSON.stringify([image.projectId, image.mediaKey || image.url])
+
+/** Keep the current image first and recent groups near it, preserving order within each upload. */
+export function galleryImageOrder<T extends { current: boolean; image: ProjectImage }>(versions: readonly T[]) {
+  const result = versions.filter(version => version.current)
+  const alternatives = versions.filter(version => !version.current)
+  let end = alternatives.length
+  while (end) {
+    let start = end - 1
+    const batch = alternatives[start].image.uploadBatch
+    if (batch) while (start && alternatives[start - 1].image.uploadBatch === batch) start--
+    for (let i = start; i < end; i++) result.push(alternatives[i])
+    end = start
+  }
+  return result
+}
 
 export function dramaReservedAssetNames(assets: readonly { name: string; archived?: boolean }[]) {
   return new Set(assets.filter(asset => !asset.archived).map(asset => asset.name))

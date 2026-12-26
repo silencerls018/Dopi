@@ -1,4 +1,4 @@
-import { screenplayDialogueLines, screenplayHeading } from './screenplayScenes'
+import { normalizeSceneCode, parseScriptScenes, screenplayDialogueLines, screenplayHeading } from './screenplayScenes'
 
 export interface BreakdownUnit {
   id: string
@@ -18,14 +18,37 @@ export function isScriptHeading(line: string) {
   return !!screenplayHeading(line)
 }
 
+function numberedLocation(title: string) {
+  const line = strippedHeading(title)
+  const number = locationHeading.exec(line)
+  if (number) return number
+  // “场 1 地点 内景 日” is a location slug to the screenplay parser. The
+  // upstream checker needs the whole literal line to bind its scene number.
+  const slate = /^场\s+(\d{1,4})\s+\S/u.exec(line)
+  return slate && screenplayHeading(line)?.scene ? slate : undefined
+}
+
+/** A missing citation can only be repaired within a single explicitly numbered scene. */
+export function singleSceneSource(script: string, sc: string, sourceHeading: unknown) {
+  const scenes = parseScriptScenes(script)
+  if (scenes.length !== 1 || scenes[0].inferred) return
+  const { heading, startLine, endLine } = scenes[0]
+  if (sourceHeading !== undefined && (typeof sourceHeading !== 'string' || sourceHeading.trim() !== heading)) return
+  const code = screenplayHeading(heading)?.scene?.code || numberedLocation(heading)?.[1]
+  if (!code || normalizeSceneCode(sc) !== normalizeSceneCode(code)) return
+  return script.split(/\r\n?|\n/u).slice(startLine, endLine + 1).join('\n')
+}
+
 /** Give the original checker the literal source line only when its numbered heading is unambiguous. */
 export function withLocationHeadings(raw: Record<string, unknown>, script: string) {
   if (!Array.isArray(raw.scene_index)) return raw
   const headings = new Map<number, string[]>()
   const inlineActions = new Map<string, string | null>()
   const lines = script.split(/\r\n|[\r\n]/u).map(line => line.trim())
-  for (const title of lines) {
-    const match = locationHeading.exec(strippedHeading(title))
+  const dialogue = screenplayDialogueLines(lines)
+  for (const [index, title] of lines.entries()) {
+    if (dialogue.has(index)) continue
+    const match = numberedLocation(title)
     const action = title.indexOf('△')
     const heading = action < 0 ? title : title.slice(0, action).trimEnd()
     const stripped = strippedHeading(heading)

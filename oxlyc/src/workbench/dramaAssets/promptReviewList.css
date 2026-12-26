@@ -129,9 +129,8 @@
 }
 .prompt-review-pair strong {
   display: block;
-  margin-bottom: 8px;
   color: var(--oxlyc-ink-60);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
 }
 .prompt-review-pair > :last-child strong { color: var(--oxlyc-accent); }

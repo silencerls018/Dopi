@@ -1,3 +1,5 @@
+import { IMAGE_PORTRAIT_RATIOS } from '../../../../electron/shared/imagePortraitRatios'
+import type { ModelOption } from '../../../config/models'
 import { findModelOptionByIdentifier } from '../adapters/modelOptionsAdapter'
 import { isImageLikeGenerationNodeKind, isVideoLikeGenerationNodeKind } from '../model/generationNodeKinds'
 import { buildNodeModelChangePatch, type BuildNodeModelChangePatchInput } from './buildNodeModelChangePatch'
@@ -6,6 +8,22 @@ import { modelAspectRatioPatch } from './controls/parameterControlModel'
 import { buildAspectRatioNodePatch } from './nodeSizing'
 import { parseAspectRatioValue } from './aspectRatio'
 import { markdownDurationSetting, markdownResolutionPatch, titleDurationSeconds } from './markdownVideoSettings'
+
+const markdownRatios = ['16:9', '9:16', '21:9', '1:1', '4:3', '3:4']
+
+/** Keep the original video menu and only add portrait choices the image picker can apply. */
+export function markdownBatchAspectSettings(kind: 'image' | 'video', model: ModelOption | undefined, saved: unknown) {
+  if (kind === 'video' || !model) {
+    return { options: markdownRatios, value: markdownRatios.find(ratio => ratio === saved) ?? markdownRatios[0] }
+  }
+  const controls = resolveRenderedControls(model, {}, true, false)
+  const supported = [...markdownRatios, ...IMAGE_PORTRAIT_RATIOS].filter(ratio =>
+    Object.keys(modelAspectRatioPatch(controls, ratio)).length > 0)
+  const options = [...markdownRatios, ...IMAGE_PORTRAIT_RATIOS.filter(ratio => supported.includes(ratio))]
+  // A previous model's saved choice must not survive invisibly behind the select's first item.
+  const value = supported.find(ratio => ratio === saved) ?? supported[0] ?? options[0]
+  return { options, value, supported }
+}
 
 export function buildBatchModelAspectPatch(input: BuildNodeModelChangePatchInput, ratio: string, resolution = '') {
   const option = findModelOptionByIdentifier(input.modelOptions, input.value, input.vendor)
