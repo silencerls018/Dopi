@@ -1,3 +1,4 @@
+import { chatText } from '../../shared/canvasChatCopy'
 import path from 'node:path'
 import { beginCanvasAssistantTurn } from '../../capabilityCore/canvasAssistantScope'
 import { asksForCanvasFile } from '../../shared/canvasFileRequest'
@@ -21,7 +22,7 @@ function readSkill(skill: ResolvedNativeCanvasSkill): PreparedNativeCanvasSkill 
   const pkg = skill.id.startsWith('user:') ? readInstalledNativeSkillPackage(skill.id).pkg
     : describeNativeSkill(readSkillDirectory(path.dirname(skill.path)), skill.name)
   const entry = pkg.files.find(f => f.relativePath === 'SKILL.md')
-  if (!entry) throw new Error('所选 Skill 缺少入口文件，请重新导入。')
+  if (!entry) throw new Error(chatText('所选 Skill 缺少入口文件，请重新导入。', 'The skill entry file is missing. Import the skill again.'))
   return { ...skill, content: Buffer.from(entry.bytes).toString('utf8') }
 }
 
@@ -49,7 +50,7 @@ export async function runDirectCanvasTurn({ directApi, ...input }: DirectCanvasT
     const plainChat = historyOnly || host.plainChat
     const skills = historyOnly ? [] : input.skills.map(readSkill)
     const paged = skills.length ? await host.pagedSkillInstruction(skills) : undefined
-    if (!paged && skills.some(skill => skill.content.length > 128_000)) throw new Error('所选 Skill 过长，无法按页读取，请检查画布工具。')
+    if (!paged && skills.some(skill => skill.content.length > 128_000)) throw new Error(chatText('所选 Skill 过长，无法按页读取，请检查画布工具。', 'The skill is too long to read without paging. Check the canvas tools.'))
     const guidance = explanation
       ? '仅回答工具调用出错的疑问。画布助手通常会向模型接口提供查询可用操作、执行所选操作两个入口。接口可能在选择具体操作前拒绝请求。没有对应回执时，不推断已调用哪项工具或已完成哪些操作。'
       : input.assetFeedback
@@ -75,7 +76,7 @@ export async function runDirectCanvasTurn({ directApi, ...input }: DirectCanvasT
       for (const skill of skills) input.onEvent({ type: 'skill-loaded', skillId: skill.id })
     }
     const result = await (deps.run ?? runDirectCanvas)({
-      ...directApi, message: input.message, system, reasoningEffort: input.reasoningEffort,
+      ...directApi, message: input.message, system, reasoningEffort: input.reasoningEffort, scriptRouting: input.scriptRouting,
       client: host.client, plainChat, signal: input.signal, expectsDelivery: video || wantsFile,
       onStatus: label => input.onEvent({ type: 'runtime-status', label }),
       onDelta: delta => {

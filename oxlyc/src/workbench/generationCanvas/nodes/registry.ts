@@ -11,12 +11,12 @@ export type GenerationNodeRenderProps<TNode = unknown> = {
   secondHop?: boolean
   readOnly?: boolean
   focusFlash?: boolean
-  /** 新落点（add/paste/Agent）一次性弹入动画；开项目已有节点不传（不齐闪）。 */
+  /** 新建节点的可见时长提醒，独立于节点定位和选择。 */
   appear?: boolean
 }
 
 export type GenerationNodeComponent = ComponentType<GenerationNodeRenderProps<unknown>>
-export type GenerationNodeExecutionKind = 'image' | 'video' | 'text' | 'audio' | 'model3d'
+export type GenerationNodeExecutionKind = 'image' | 'video' | 'text' | 'audio'
 export type GenerationNodeIconKey =
   | 'text'
   | 'character'
@@ -26,9 +26,8 @@ export type GenerationNodeIconKey =
   | 'video'
   | 'shot'
   | 'output'
-  | 'panorama'
   | 'scene3d'
-  | 'model3d'
+  | 'file'
   | 'whiteboard'
   | 'audio'
   | 'cthink'
@@ -203,17 +202,17 @@ export const GENERATION_NODE_PLUGINS = defineGenerationNodePlugins([
     promptPlaceholder: 'Add output notes...',
   },
   {
+    // Read existing projects without making the retired types creatable or executable.
     kind: 'panorama',
-    label: 'Panorama',
-    menuLabel: 'Panorama',
+    label: 'Image',
+    menuLabel: 'Image',
     component: loadBaseGenerationNode,
-    icon: 'panorama',
-    defaultTitle: 'Panorama',
+    icon: 'image',
+    defaultTitle: 'Image',
     defaultSize: { width: 480, height: 270 },
     catalogKind: 'image',
-    quickAdd: true,
+    quickAdd: false,
     providesImageReference: true,
-    promptPlaceholder: 'Add a panorama reference...',
   },
   {
     kind: 'scene3d',
@@ -244,20 +243,15 @@ export const GENERATION_NODE_PLUGINS = defineGenerationNodePlugins([
     promptPlaceholder: 'Draw a reference...',
   },
   {
-    // 3D 模型：文生 / 图生 3D 生成节点（RunningHub 混元/HiTem/Meshy，输出 .glb）。是**生成节点**
-    // （拿 composer），区别于 scene3d 编辑器节点。body 走 model3d-card（懒加载 Model3DViewer，
-    // 使用独立 R3F useGLTF 预览栈）。composer 挂载放行。
     kind: 'model3d',
-    label: '3D Model',
-    menuLabel: '3D Model',
+    label: 'File',
+    menuLabel: 'File',
     component: loadBaseGenerationNode,
-    icon: 'model3d',
-    defaultTitle: '3D Model',
+    icon: 'file',
+    defaultTitle: 'File',
     defaultSize: { width: 320, height: 300 },
-    catalogKind: 'model3d',
-    executionKind: 'model3d',
-    quickAdd: true,
-    promptPlaceholder: 'Describe the 3D model...',
+    catalogKind: 'image',
+    quickAdd: false,
   },
   {
     // 素材：导入图 / 文件树拖入 / 本地切图裁剪旋转衍生物。它就是一张图，不是生成节点：

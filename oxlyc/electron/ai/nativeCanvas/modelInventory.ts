@@ -2,6 +2,7 @@ import type { NativeCanvasAgent, NativeCanvasModels } from '../../shared/nativeC
 import { getCodexAgentStatus, invalidateCodexAccount, refreshCodexAgentModels } from '../codexAgent/service'
 import { getWorkBuddyAgentStatus, invalidateWorkBuddyAccount, resolveConfiguredWorkBuddyEntry } from '../workbuddyAgent/service'
 import { getOfficialCodeBuddyModelInventorySnapshot, type OfficialCodeBuddyModelInventory } from '../workbuddyAgent/officialSdk'
+import { workBuddyCliEfforts } from '../workbuddyAgent/workerLaunch'
 import { nativeReasoning } from './reasoning'
 import { canvasContextWindow } from '../../shared/canvasContextWindow'
 import { invalidateNativeAccount, nativeAccountGuard } from '../nativeAccountGuard'
@@ -10,6 +11,17 @@ import { invalidateNativeAccount, nativeAccountGuard } from '../nativeAccountGua
 // while this turn is being prepared. Never accept a binary path from the renderer.
 const catalogClients = new WeakMap<NativeCanvasModels, string>()
 export const codexClientForCatalog = (catalog: NativeCanvasModels) => catalogClients.get(catalog)
+
+// WorkBuddy's SDK often recommends high/max. Preserve the existing conservative
+// canvas default for unpinned users without manufacturing an unsupported tier.
+function workBuddyReasoning(model?: OfficialCodeBuddyModelInventory['models'][number]) {
+  if (!model || model.supportsReasoning === false) return {}
+  const levels = workBuddyCliEfforts(model.reasoning?.supportedEfforts)
+  const declared = model.reasoning?.defaultEffort || model.reasoning?.effort
+  const economical = ['minimal', 'low', 'medium'].filter(level => levels.includes(level))
+  const preferred = declared && economical.includes(declared) ? declared : economical.at(-1) ?? levels[0]
+  return nativeReasoning(levels, preferred)
+}
 
 function codexCatalog(status: Awaited<ReturnType<typeof getCodexAgentStatus>>, error?: string): NativeCanvasModels {
   const catalog: NativeCanvasModels = {
@@ -82,7 +94,7 @@ export function createNativeCanvasModelInventory() {
           const native = metadata?.models.find(value => value.id === (model.id === 'auto' ? metadata.defaultModelId : model.id))
           return { id: model.id, name: model.name, isDefault: model.id === (status.model || 'auto'),
             ...canvasContextWindow(native?.contextWindow?.supportedLengths, native?.contextWindow?.defaultLength, native?.maxInputTokens),
-            ...nativeReasoning(native?.reasoning?.supportedEfforts, native?.reasoning?.defaultEffort || native?.reasoning?.effort) }
+            ...workBuddyReasoning(native) }
         }) : [] }
     }
     // Status can carry the last catalog indefinitely. Only a model-list read

@@ -30,11 +30,11 @@ vi.mock('./processStop', async importOriginal => {
 type Send = (frame: WorkBuddyFrame) => void;
 function fixture(onPrompt: (frame: WorkBuddyFrame, send: Send, requests: WorkBuddyFrame[]) => void,
   onReply?: (frame: WorkBuddyFrame, send: Send) => void, beforeSession?: () => void,
-  context?: { tiers: number[]; ignoreSet?: boolean }, loadedSessionId?: string) {
+  context?: { tiers: number[]; ignoreSet?: boolean; resetReasoning?: boolean }, loadedSessionId?: string) {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
     exitCode: null, signalCode: null, kill: vi.fn(() => { child.emit('close', 0); return true; }) }) as unknown as RpcChild;
   const requests: WorkBuddyFrame[] = [], send: Send = frame => { child.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n'); };
-  let buffer = '';
+  let buffer = '', currentModel = 'default-model', currentEffort = 'enabled';
   child.stdin.on('data', chunk => {
     buffer += chunk.toString(); let end: number;
     while ((end = buffer.indexOf('\n')) >= 0) {
@@ -47,13 +47,17 @@ function fixture(onPrompt: (frame: WorkBuddyFrame, send: Send, requests: WorkBud
           send({ id: frame.id, result: { sessionId: frame.method === 'session/new' ? 'native:workbuddy-1' : loadedSessionId, models: { currentModelId: 'default-model' },
             configOptions: [{ id: 'thought_level', currentValue: 'enabled', options: [{ value: 'low' }, { value: 'high' }, { value: 'enabled' }] },
               ...(context ? [{ id: 'context_window', currentValue: '300000', options: context.tiers.map(value => ({ value: String(value) })) }] : [])] } });
-        } else if (frame.method === 'session/set_model') send({ id: frame.id, result: {} });
-        else if (frame.method === 'session/set_config_option') send({ id: frame.id, result: { configOptions: [{ id: 'thought_level',
-          currentValue: frame.params?.configId === 'thought_level' ? frame.params.value : 'enabled', options: [{ value: 'low' }, { value: 'high' }, { value: 'enabled' }] },
-          { id: 'model', currentValue: frame.params?.configId === 'model' ? frame.params.value : 'chosen-model' },
+        } else if (frame.method === 'session/set_model') send({ id: frame.id, result: { modelId: frame.params?.modelId } });
+        else if (frame.method === 'session/set_config_option') {
+          if (frame.params?.configId === 'model') currentModel = String(frame.params.value);
+          if (frame.params?.configId === 'thought_level') currentEffort = String(frame.params.value);
+          if (frame.params?.configId === 'context_window' && context?.resetReasoning) currentEffort = 'enabled';
+          send({ id: frame.id, result: { configOptions: [{ id: 'thought_level',
+          currentValue: currentEffort, options: [{ value: 'low' }, { value: 'high' }, { value: 'enabled' }] },
+          { id: 'model', currentValue: currentModel },
           ...(context ? [{ id: 'context_window', currentValue: frame.params?.configId === 'context_window' && !context.ignoreSet ? frame.params.value : '300000',
             options: context.tiers.map(value => ({ value: String(value) })) }] : [])] } });
-        else if (frame.method === 'session/prompt') onPrompt(frame, send, requests);
+        } else if (frame.method === 'session/prompt') onPrompt(frame, send, requests);
         else onReply?.(frame, send);
       });
     }
@@ -83,19 +87,24 @@ function deps(f: ReturnType<typeof fixture>, overrides = {}) {
     createMcpClient: () => ({ listTools: async () => tools, callTool: vi.fn(async () => ({ content: [{ type: 'text', text: '真实工具结果' }] })) }), ...overrides };
 }
 
-async function steeringFixture(supported = true) {
+async function steeringFixture(supported: boolean | 'silent' = true, steerTimeoutMs?: number) {
   const ready = vi.fn<NonNullable<NativeCanvasTurnInput['onSteerReady']>>();
   const f = fixture(() => undefined, (frame, send) => {
     if (frame.method === 'session/steer' && !frame.params?.sessionId) {
+      if (supported === 'silent') return;
       const error = supported ? { code: -32602, message: 'Steer operation requires "sessionId"' }
         : { code: -32601, message: 'Method not found' };
       send({ id: frame.id, error });
     }
   });
-  const result = runWorkBuddyCanvasTurn({ ...input(), onSteerReady: ready }, deps(f));
+  const result = runWorkBuddyCanvasTurn({ ...input(), onSteerReady: ready }, deps(f, { steerTimeoutMs, steerProbeTimeoutMs: 25 }));
   await vi.waitFor(() => expect(f.requests.some(r => r.method === 'session/prompt')).toBe(true));
   const prompt = f.requests.find(r => r.method === 'session/prompt')!;
   const sessionId = String(prompt.params!.sessionId);
+  expect(ready).not.toHaveBeenCalled();
+  f.send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_thought_chunk',
+    content: { type: 'text', text: '准备中' }, _meta: { 'codebuddy.ai/conversationRequestId': 'owner-1' } } } });
+  if (supported === true) await vi.waitFor(() => expect(ready.mock.calls[0]?.[0]).toBeTypeOf('function'));
   const steerRequest = async (messageId: string) => {
     const find = () => f.requests.find(r => r.method === 'session/steer' && r.params?.clientUserMessageId === messageId);
     await vi.waitFor(() => expect(find()).toBeDefined());
@@ -179,13 +188,16 @@ describe('native WorkBuddy canvas ACP', () => {
     const delivered = vi.fn();
     const first = steer('queued-1', '保留原台词').then(delivered);
     const request = await steerRequest('queued-1');
-    expect(request.params).toMatchObject({ sessionId, clientUserMessageId: 'queued-1',
+    expect(request.params).toMatchObject({ sessionId, clientUserMessageId: 'queued-1', expectedRequestId: 'owner-1',
       contentBlocks: [{ type: 'text', text: '保留原台词' }] });
     f.send({ id: request.id, result: { steered: true, ownerRequestId: 'owner-1' } });
     receipt('another-message');
     receipt('queued-1', {}, 'other-session');
     receipt('queued-1', { 'codebuddy.ai/historyReplay': true });
     await new Promise(resolve => setImmediate(resolve));
+    receipt('queued-1', { 'codebuddy.ai/conversationRequestId': 'another-owner' });
+    receipt('queued-1', { 'codebuddy.ai/messageId': 'another-id' });
+    await expect(steer('queued-1', '保留原台词')).rejects.toThrow('等待');
     expect(delivered).not.toHaveBeenCalled();
     receipt('queued-1');
     await first;
@@ -215,18 +227,35 @@ describe('native WorkBuddy canvas ACP', () => {
     await Promise.all([result, missing]);
     expect(ready).toHaveBeenLastCalledWith(null);
   });
-  it('keeps normal chat available on an older CLI without session/steer', async () => {
-    const { ready, result, finish } = await steeringFixture(false);
+  it.each([false, 'silent'] as const)('keeps normal chat available if session/steer is unavailable (%s)', async capability => {
+    const { ready, result, finish } = await steeringFixture(capability);
     finish();
     await result;
     expect(ready.mock.calls.some(([handler]) => typeof handler === 'function')).toBe(false);
   });
-  it('accepts the acknowledgment from older steer implementations without injection receipts', async () => {
-    const { f, ready, result, steerRequest, finish } = await steeringFixture();
+  it('waits for the injection receipt even if a legacy acknowledgment omits ownerRequestId', async () => {
+    const { f, ready, result, steerRequest, receipt, finish } = await steeringFixture();
     const steer = ready.mock.calls.find(([handler]) => handler)![0]!;
-    const pending = steer('queued', '保留原台词');
+    const accepted = vi.fn();
+    const pending = steer('queued', '保留原台词').then(accepted);
     f.send({ id: (await steerRequest('queued')).id, result: { steered: true } });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(accepted).not.toHaveBeenCalled();
+    receipt('queued');
     await pending;
+    finish();
+    await result;
+  });
+  it.each([true, false])('times out a missing WorkBuddy receipt without stopping or resending (ack=%s)', async ack => {
+    const { f, ready, result, steerRequest, receipt, finish } = await steeringFixture(true, 100);
+    const steer = ready.mock.calls.find(([handler]) => handler)![0]!;
+    const pending = expect(steer('pending', '保留原台词')).rejects.toThrow('确认');
+    const request = await steerRequest('pending');
+    if (ack) f.send({ id: request.id, result: { steered: true } });
+    await pending;
+    receipt('pending');
+    expect(f.requests.filter(frame => frame.params?.clientUserMessageId === 'pending')).toHaveLength(1);
+    expect(f.requests.some(frame => frame.method === 'session/cancel')).toBe(false);
     finish();
     await result;
   });
@@ -382,6 +411,12 @@ describe('native WorkBuddy canvas ACP', () => {
     const automatic = fixture(complete);
     await runWorkBuddyCanvasTurn({ ...data, contextWindow: undefined }, deps(automatic));
     expect(automatic.requests.some(r => r.params?.configId === 'context_window')).toBe(false);
+    expect(automatic.args).not.toContain('--effort');
+  });
+  it('cancels before inference if changing the context discarded the chosen reasoning effort', async () => {
+    const f = fixture(complete, undefined, undefined, { tiers: [300_000, 1_000_000], resetReasoning: true });
+    await expect(runWorkBuddyCanvasTurn({ ...input(), contextWindow: 1_000_000, reasoningEffort: 'low' }, deps(f))).rejects.toThrow('未应用');
+    expect(f.requests.some(r => r.method === 'session/prompt')).toBe(false);
   });
   it.each([false, true])('does not prompt when native context capability or its application disagrees (echo=%s)', async ignoreSet => {
     const data = input(); data.contextWindow = 1_000_000;

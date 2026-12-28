@@ -73,7 +73,7 @@ export function useNodeVisualTagMenu({
   const { t } = useTranslation()
   const projectId = useProjectCanvasStore(state => state.projectId)
   const trim = useAudioTrimDialog(projectId, refreshedByAssetEvent)
-  const updateNodes = useGenerationCanvasStore((state) => state.updateNodes)
+  const { updateNodes } = useGenerationCanvasStore.getState()
   const [menuSnapshot, setMenuSnapshot] = React.useState<MenuSnapshot | null>(null)
   const menuRef = React.useRef<HTMLDivElement>(null)
   const menuOwnerRef = React.useRef<object>({})

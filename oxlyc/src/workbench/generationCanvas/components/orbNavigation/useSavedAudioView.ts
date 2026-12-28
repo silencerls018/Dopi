@@ -55,12 +55,12 @@ export function savedAudioViewport(state: OrbBoardState, node: Board['layout']['
 
 /** The library is virtualized: resolve against its model before the destination element exists. */
 export function useSavedAudioView({ request, board, filterRail, allAssets, filter, onFilter, loading, refresh }: {
-  request?: SavedAudioRequest; board: Board; filterRail: React.RefObject<HTMLElement>
+  request?: SavedAudioRequest; board: Board; filterRail: React.RefObject<HTMLElement | null>
   allAssets: AssetRef[]; filter: AssetBrowserTab; onFilter: (filter: AssetBrowserTab) => void
   loading: boolean; refresh: () => void
 }) {
   const { t } = useTranslation()
-  const refreshed = React.useRef<SavedAudioRequest>()
+  const refreshed = React.useRef<SavedAudioRequest>(undefined)
   const { current, layout, setSelected, size, update } = board
   React.useEffect(() => {
     if (!request) return

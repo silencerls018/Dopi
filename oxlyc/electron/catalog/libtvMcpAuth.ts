@@ -3,9 +3,8 @@ import { randomBytes } from 'node:crypto'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { shell } from 'electron'
-import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js'
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js'
+import type { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
 import {
   LIBTV_MCP_URL, clearLibtvMcpCredentials, libtvMcpEnabled, readLibtvMcpCredentials,
@@ -80,6 +79,8 @@ export function getLibtvMcpAccessToken(force = false): Promise<string> {
   if (!force && (data.expiresAt === undefined || data.expiresAt > Date.now() + 60_000)) return Promise.resolve(data.tokens.access_token)
   const currentEpoch = epoch
   refreshPending = (async () => {
+    const { auth } = await import('@modelcontextprotocol/sdk/client/auth.js')
+    if (currentEpoch !== epoch) throw new Error('LibTV authorization changed')
     const result = await auth(providerFor(data, { epoch: currentEpoch, persist: true }), {
       serverUrl: LIBTV_MCP_URL, scope: SCOPES, fetchFn: libtvMcpFetch,
     })
@@ -109,10 +110,14 @@ export async function libtvMcpStatus(): Promise<LibtvMcpStatus> {
 export async function getLibtvMcpTools(force = false): Promise<Tool[]> {
   if (!force && toolCache?.epoch === epoch && toolCache.expiresAt > Date.now()) return toolCache.tools
   const currentEpoch = epoch
+  const [{ Client }, { StreamableHTTPClientTransport: Transport }] = await Promise.all([
+    import('@modelcontextprotocol/sdk/client/index.js'), import('@modelcontextprotocol/sdk/client/streamableHttp.js'),
+  ])
+  if (currentEpoch !== epoch) throw new Error('LibTV authorization changed')
   const client = new Client({ name: 'oxlyc-libtv-check', version: '1.0.0' })
   let transport: StreamableHTTPClientTransport | undefined
   try {
-    transport = new StreamableHTTPClientTransport(new URL(LIBTV_MCP_URL), {
+    transport = new Transport(new URL(LIBTV_MCP_URL), {
       fetch: async (input, init) => {
         const headers = new Headers(init?.headers)
         headers.set('Authorization', `Bearer ${await getLibtvMcpAccessToken()}`)
@@ -184,6 +189,8 @@ async function login(): Promise<{ ok: boolean; message: string }> {
     const data: LibtvMcpCredentials = { redirectUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/callback` }
     const provider = providerFor(data, { epoch: currentEpoch, state, signal: controller.signal, redirect: async url => { await shell.openExternal(url.toString()) } })
     const fetchFn: typeof fetch = (input, init) => libtvMcpFetch(input, { ...init, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]) })
+    const { auth } = await import('@modelcontextprotocol/sdk/client/auth.js')
+    controller.signal.throwIfAborted()
     const result = await auth(provider, { serverUrl: LIBTV_MCP_URL, scope: SCOPES, fetchFn })
     if (result === 'REDIRECT') {
       await auth(provider, { serverUrl: LIBTV_MCP_URL, authorizationCode: await code, scope: SCOPES, fetchFn })

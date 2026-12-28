@@ -3,16 +3,15 @@ import type { DramaAsset, DramaLibrary } from './model'
 import { manualLookDefaultPrompt } from './manualLookPrompt'
 import { isUserPromptTemplate } from './importedPromptProfile'
 import { isWardrobeEdit, referenceChange, wardrobeEditPrompt } from './wardrobeEdit'
-import { portraitPromptParts, type DramaPromptLanguage } from './promptLanguage'
+import { portraitPromptParts, portraitSubject, type DramaPromptLanguage } from './promptLanguage'
+import { buildFilmPrompt, filmParts } from './filmTemplate'
+import { mergeVisualProfile } from './visualProfile'
 
 // Normalize layouts only for the built-in portrait writer. Authored skills own the entire draft.
 export function basicPortraitPrompt(text: string, language?: DramaPromptLanguage) {
+  if (filmParts(text)) return text
   const { form, body } = portraitPromptParts(text, language)
-  const layout = /(?:三视图|多视图|多角度视图|三面图|转面图|九宫格|四宫格|拼图|turnaround|three[- ]view|multi[- ]view|contact sheet|[234]×[234]|FACE (?:FRONT|SIDE)|BODY FRONT|正侧背)/iu
-  if (!layout.test(body)) return form + body
-  const details = body.replace(/【(?:左侧|右侧|中间)】/gu, '。')
-    .split(/[。；;，,\n]+/u).map(s => s.trim()).filter(s => s && !layout.test(s) && !/^(?:正面脸部特[写像]|侧面全身像|从左到右排列)/u.test(s))
-  return form + details.join('。')
+  return form + portraitSubject(body)
 }
 
 function object(value: unknown): RawProject {
@@ -23,7 +22,7 @@ function object(value: unknown): RawProject {
 export function applyGeneratedLooks(raw: RawProject, library: DramaLibrary, prior: RawProject | null, builtin: boolean, analysisOnly = false) {
   const pools = object(raw.assets)
   const rows = pools.人物资产
-  if (!Array.isArray(rows) || !rows.length) return raw
+  if (!Array.isArray(rows)) return raw
   const earlier = object(prior?.assets).人物资产
   const existing = new Set(Array.isArray(earlier) ? earlier.filter(Array.isArray).map(row => row[0]) : [])
   const byName = new Map(library.assets.filter(a => a.category === 'character' && !a.archived).map(a => [a.canonicalName, a]))
@@ -39,13 +38,30 @@ export function applyGeneratedLooks(raw: RawProject, library: DramaLibrary, prio
     const description = object(Object.prototype.hasOwnProperty.call(versions, name) ? versions[name] : undefined).identity_description
     const keepBody = isUserPromptTemplate(asset.writingProfile ?? asset.importedWritingProfile) && asset.prompt.trim()
     const prompt = analysisOnly ? '' : dep && !keepBody && (builtin || isWardrobeEdit(asset)) ? dep.editPrompt : builtin && !keepBody
-      ? basicPortraitPrompt(asset.prompt.trim() || (typeof description === 'string' ? description : '')) : asset.prompt
+      ? buildFilmPrompt(asset, asset.prompt.trim() || (typeof description === 'string' ? description : ''),
+        mergeVisualProfile(library.visualProfile, asset.visualProfile)) : asset.prompt
     if (dep) edits.set(name, { ...object(edits.get(name)), source_asset: dep.sourceName,
       ...(dep.editKind && { edit_kind: dep.editKind }), ...(!analysisOnly && dep.editPrompt && { changes: dep.editPrompt, edit_prompt: dep.editPrompt }) })
     updated.set(name, prompt)
     return [name, row[1], prompt]
   })
-  return { ...raw, assets: { ...pools, 人物资产: people }, ...(edits.size && { look_edits: Object.fromEntries(edits) }),
+  const versionsByType: RawProject = { ...pools, 人物资产: people }
+  if (builtin && !analysisOnly) {
+    for (const [key, category] of [['场景资产', 'scene'], ['道具资产', 'prop']] as const) {
+      const input = pools[key]
+      if (!Array.isArray(input)) continue
+      const old = object(prior?.assets)[key]
+      const preserved = new Set(Array.isArray(old) ? old.filter(Array.isArray).map(row => row[0]) : [])
+      const cards = new Map(library.assets.filter(a => a.category === category && !a.archived).map(a => [a.canonicalName, a]))
+      versionsByType[key] = input.map(row => {
+        if (!Array.isArray(row) || preserved.has(row[0])) return row
+        const card = cards.get(row[0])
+        if (!card || card.dependencies.length) return row
+        return [row[0], row[1], buildFilmPrompt(card, card.prompt, mergeVisualProfile(library.visualProfile, card.visualProfile))]
+      })
+    }
+  }
+  return { ...raw, assets: versionsByType, ...(edits.size && { look_edits: Object.fromEntries(edits) }),
     rows: Array.isArray(raw.rows) ? raw.rows.map(row => updated.has(row.asset) && typeof row.prompt === 'string'
       ? { ...row, prompt: updated.get(row.asset) } : row) : raw.rows }
 }

@@ -1,3 +1,5 @@
+import { chatText } from '../../../../electron/shared/canvasChatCopy'
+import { activityText } from '../agent/canvasActivityText'
 import { useSyncExternalStore } from 'react'
 import useSWR from 'swr'
 import { analysisDeliveryStatus } from '../../../../electron/shared/drama/projectAnalysis'
@@ -14,8 +16,8 @@ export function DramaAnalysisDelivery({ projectId, taskId, receipt }: { projectI
   const current = analysisDeliveryStatus(applied ? 'published' : task?.status)
   const published = applied || task?.status === 'published'
   const summary = published && receipt.includes('已入库，') ? receipt.split(' · ').at(-1) : undefined
-  return <section className="canvas-chat__notice" role="note" aria-label="拆解交稿回执">
-    <strong>{current ? '全剧资产库当前状态' : '拆解交稿回执'}</strong>
-    <p>{summary ?? current ?? receipt}</p>
+  return <section className="canvas-chat__notice" role="note" aria-label={chatText('拆解交稿回执', 'Asset breakdown receipt')}>
+    <strong>{current ? chatText('全剧资产库当前状态', 'Project asset library status') : chatText('拆解交稿回执', 'Asset breakdown receipt')}</strong>
+    <p>{activityText(summary ?? current ?? receipt)}</p>
   </section>
 }

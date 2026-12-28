@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
 import type { Model, Vendor } from "../../catalog/types";
 import type { RoleApiRuntime } from "../../roles/roleProfileStore";
-import { streamTextTask } from "../streamTextTask";
 import type { HermesAgentTurnResult } from "./agentRuntime";
 
 export type DirectTextFallbackInput = {
@@ -39,6 +38,7 @@ export async function runDirectTextFallback(input: DirectTextFallbackInput): Pro
   if (input.apiRuntime.provider === 'openai-codex') {
     throw new Error('Codex 登录通道需要 Hermes 原生会话，请重试连接。');
   }
+  const { streamTextTask } = await import("../streamTextTask");
   const timestamp = new Date().toISOString();
   const vendorKey = "oxlyc-hermes-network-fallback";
   const vendor: Vendor = {

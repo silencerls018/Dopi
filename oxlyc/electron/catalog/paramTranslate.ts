@@ -11,7 +11,8 @@
 // 不变量（paramConsistency.test.ts）靠 consumedCanonicalKeys + bodyReferencedParamKeys 机器校验
 // 「档案每个 canonical 参数都被 codec 覆盖或显式 drop」，把从前全人肉的对齐变成 CI 看门狗。
 import { isJsonRecord, type JsonRecord } from "../jsonUtils";
-import { isImagePortraitRatio } from "../shared/imagePortraitRatios";
+import { isImageTask } from "../shared/canvasImageReceipt";
+import { isImagePortraitRatio, isRequestedImageRatio, portraitPixelSize } from "../shared/imagePortraitRatios";
 
 /** 一条翻译规则：产出一个 wire 字段。三种形态（可序列化）。 */
 export type ParamMapRule =
@@ -41,7 +42,7 @@ const TIER_LONG_EDGE: Record<string, number> = { "1k": 1024, "2k": 2048, "4k": 3
  * 中性 (比例, 清晰度档位) → OpenAI 兼容像素 size。比例 auto/空 → undefined（省略 size，由站默认）。
  * 按档位取长边，短边按比例缩放并夹到 16 倍数，超像素预算则整体等比降直至合规（1:1·4K 会被降到 ~2880）。
  */
-export function ratioResToOpenAiSize(values: Array<string | undefined>): string | undefined {
+export function ratioResToOpenAiSize(values: Array<string | undefined>, taskKind = "text_to_image"): string | undefined {
   const ratio = (values[0] || "").trim().toLowerCase();
   const res = (values[1] || "").trim().toLowerCase();
   if (!ratio || ratio === "auto") return undefined;
@@ -61,6 +62,10 @@ export function ratioResToOpenAiSize(values: Array<string | undefined>): string 
   if (isImagePortraitRatio(ratio) && width * height < OPENAI_MIN_PIXELS) {
     const block = 16 * Math.ceil(Math.sqrt(OPENAI_MIN_PIXELS / (a * b)) / 16);
     return `${a * block}x${b * block}`;
+  }
+  // At 2K/4K, align both edges together so 9:21 remains exactly 3:7. Video uses the legacy rounding.
+  if (isImageTask(taskKind) && isRequestedImageRatio(ratio)) {
+    return portraitPixelSize(ratio, longEdge * longEdge * ratioMinOverMax);
   }
   // 像素预算夹取：超了就等比缩长边再算，最多几轮收敛。
   let guard = 0;
@@ -133,7 +138,7 @@ export function agnesVideoNumFrames(values: Array<string | undefined>): number |
 
 /** 命名转换注册表。新增一种转换在此登记，op 用其 id 引用。值转换可返回 string 或 number
  *  （number 用于严格类型的 wire 字段,如 AGNES Go 后端的 int width/height/num_frames）。 */
-export const PARAM_TRANSFORMS: Record<string, (values: Array<string | undefined>) => string | number | undefined> = {
+export const PARAM_TRANSFORMS: Record<string, (values: Array<string | undefined>, taskKind?: string) => string | number | undefined> = {
   ratioResToOpenAiSize,
   toLowerCase,
   agnesVideoWidth,
@@ -153,7 +158,7 @@ function asStringOrUndefined(value: unknown): string | undefined {
  * 把 paramMap 套到 canonical params 上，返回**注入 wire 键后的新 params**（原 canonical 键保留——
  * body 只读它引用的键，无害）。无 paramMap → 原样返回。transform id 不在注册表 → 跳过该规则（不崩）。
  */
-export function applyParamMap(paramMap: ParamMap | undefined, params: JsonRecord): JsonRecord {
+export function applyParamMap(paramMap: ParamMap | undefined, params: JsonRecord, taskKind?: string): JsonRecord {
   if (!paramMap || !Array.isArray(paramMap.rules) || paramMap.rules.length === 0) return params;
   const out: JsonRecord = { ...params };
   for (const rule of paramMap.rules) {
@@ -170,7 +175,7 @@ export function applyParamMap(paramMap: ParamMap | undefined, params: JsonRecord
     const fn = PARAM_TRANSFORMS[rule.transform];
     if (!fn) continue;
     const inputs = rule.fromMany.map((k) => asStringOrUndefined(params[k]));
-    const result = fn(inputs);
+    const result = fn(inputs, taskKind);
     if (result !== undefined && result !== null && result !== "") out[rule.wire] = result;
   }
   return out;

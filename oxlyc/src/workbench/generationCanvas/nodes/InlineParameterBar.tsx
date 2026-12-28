@@ -70,7 +70,7 @@ type InlineParameterBarProps = {
 
 /** 比例文本（"16:9"）→ 宽高比小图形（描边矩形，最长边 18px）。
  *  value 和 label 都试（图片模型 size 值常是像素 "1024x1024"，label 才是 "16:9"——只看 value 会漏画）。 */
-function ratioShape(isAuto: boolean, ...candidates: string[]): JSX.Element | null {
+function ratioShape(isAuto: boolean, ...candidates: string[]): React.JSX.Element | null {
   if (isAuto) return <IconAspectRatio aria-hidden size={18} stroke={1.6} />
   for (const candidate of candidates) {
     const m = /^(\d{1,3}):(\d{1,3})$/.exec(String(candidate || '').trim())
@@ -99,7 +99,7 @@ function ratioShape(isAuto: boolean, ...candidates: string[]): JSX.Element | nul
 /** 组级双行 label：图形槽（固定 18px 高，无图形项留空占位）+ 文字——跨项等高，文字基线对齐。
  *  只要组内任一项画得出图形，整组统一双行（此前有/无图形混排 → 项目高低参差，2026-07-17 用户截图）。
  *  槽高 inline style（不用 h-[18px] 任意值类——dev tailwind 缓存缺类会静默塌）。 */
-function shapedGroupLabel(text: string, shape: JSX.Element | null): React.ReactNode {
+function shapedGroupLabel(text: string, shape: React.JSX.Element | null): React.ReactNode {
   return (
     <>
       <span className="flex items-center justify-center" style={{ height: 18 }} aria-hidden>
@@ -153,7 +153,7 @@ export default function InlineParameterBar({
   modeChoices = [],
   activeModeId = '',
   onModeSelect,
-}: InlineParameterBarProps): JSX.Element {
+}: InlineParameterBarProps): React.JSX.Element {
   const { t } = useTranslation()
   const nativeNotice = (meta.nativeMedia as { parameterNotice?: string } | undefined)?.parameterNotice
   const parameterListId = React.useId()
@@ -260,7 +260,15 @@ export default function InlineParameterBar({
     panelDocument.addEventListener('pointerdown', onPointerDown, true)
     view.addEventListener('keydown', onKeyDown, true)
     if (portalTarget) view.addEventListener('resize', onResize)
+    const editor = activeTriggerRef.current?.closest('[data-expanded-node-prompt]')
+    const observer = editor && new ResizeObserver(onResize)
+    if (editor && observer) {
+      observer.observe(editor)
+      const panel = editor.querySelector('.expanded-prompt')
+      if (panel) observer.observe(panel)
+    }
     return () => {
+      observer?.disconnect()
       panelDocument.removeEventListener('pointerdown', onPointerDown, true)
       view.removeEventListener('keydown', onKeyDown, true)
       if (portalTarget) view.removeEventListener('resize', onResize)
@@ -309,7 +317,7 @@ export default function InlineParameterBar({
     value: string,
     rawOptions: { value: string; text: string }[],
     onChange: (value: string) => void,
-  ): JSX.Element => {
+  ): React.JSX.Element => {
     const hasRatios = rawOptions.some(option => ratioShape(false, option.value, option.text) !== null)
     let entries = rawOptions.map((option) => {
       const localized = localizeAutoOption(
@@ -357,7 +365,7 @@ export default function InlineParameterBar({
   }
 
   // 面板参数组：候选项 → 分段；boolean → Switch；数值带 min/max → 滑杆；其余自由数值/文本 → 输入行。
-  const renderPanelGroup = (control: DynamicModelControl): JSX.Element => {
+  const renderPanelGroup = (control: DynamicModelControl): React.JSX.Element => {
     // boolean → Switch 行（label 左、开关右，2026-07-17 用户拍板）；组标题即行标题，不再另起。
     const toggleValues = parameterToggleValues(control)
     if (toggleValues && parameterGroup(control) !== 'audio') {
@@ -379,7 +387,7 @@ export default function InlineParameterBar({
         </div>
       )
     }
-    const body = ((): JSX.Element => {
+    const body = ((): React.JSX.Element => {
       if (parameterGroup(control) === 'audio' && toggleValues) {
         return renderSegmented(control.label, parameterValue(control, meta), [{ value: toggleValues.on, text: t('generationCommon.parameters.audioOn') }, { value: toggleValues.off, text: t('generationCommon.parameters.audioOff') }], value => {
           if (isParameterControl(control)) onParameterControlChange(control, value)
@@ -528,7 +536,7 @@ export default function InlineParameterBar({
         title={activeMode?.hint}
         value={activeModeId}
         options={modeChoices.map(mode => ({ value: mode.id, label: mode.vendorTerm }))}
-        onChange={value => onModeSelect?.(value)} position="top-start" allowFlip={false}
+        onChange={value => onModeSelect?.(value)} position="top-start" allowFlip={Boolean(portalTarget)}
       /> : null}
       {/* 变体（型号）小下拉：紧跟模型芯片（身份级，恒内联）。有变体的模型才显示。 */}
       {!inline && variantChoices && variantChoices.length > 1 ? (
@@ -595,6 +603,7 @@ export default function InlineParameterBar({
                   ref={panelRef}
                   role="dialog"
                   data-generation-parameter-panel
+                  data-canvas-keyboard-lock="true"
                   data-canvas-wheel-lock="true"
                   aria-label={t(activeControl === 'advanced' ? 'generationCommon.parameters.advancedSettings' : 'generationCommon.parameters.panel')}
                   // zIndex/尺寸全走 inline：z-[600] 这类新任意值类在 dev 的 tailwind 缓存里可能不存在

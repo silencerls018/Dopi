@@ -9,7 +9,7 @@ import { getNodeSizeBounds, resolveNodeVisualSize } from './nodeSizing'
 /** Diagnostic replacement, not a normal node. No media, editor or node-body hooks. */
 export const DiagnosticEmptyNode = React.memo(function DiagnosticEmptyNode({ node, readOnly }: {
   node: GenerationCanvasNode; readOnly: boolean
-}): JSX.Element {
+}): React.JSX.Element {
   useTranslation()
   const state = useGenerationCanvasStore.getState()
   const visualSize = resolveNodeVisualSize(node)

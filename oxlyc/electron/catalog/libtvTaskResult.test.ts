@@ -67,6 +67,29 @@ it('submits just once through the existing model profile and returns the reason 
   expect(commands[2]).toEqual(original);
 });
 
+it.each([['text2image', '1:2'], ['image2image', '9:21']])('sends %s with ratio %s once and reports a LibTV rejection', async (modeType, ratio) => {
+  const schema = {
+    properties: { ratio: ['1:1', '9:16', '16:9', '3:4', '4:3', '3:2', '2:3', '21:9'], quality: ['1.5K', '2K', '3K'], count: [1, 2, 4] },
+    config: { settings: ['quality', 'ratio'] },
+  };
+  const rejection = `Error: unsupported ratio ${ratio}`;
+  mock.bind.mockResolvedValue('canvas-A');
+  mock.cli.mockResolvedValueOnce(shell(JSON.stringify({ schema })))
+    .mockResolvedValueOnce(shell('', rejection, 1));
+  await expect(executeProcessOperation({
+    projectId: 'project-A', writeAsset: vi.fn(), process: LIBTV_CURATED_MAPPINGS[0].create.process!,
+    context: {
+      model: { kind: 'image', meta: { modelName: 'Seedream 5.5' } },
+      request: { prompt: 'sample', params: { ratio, quality: '2K', modeType } },
+    },
+  })).rejects.toThrow(rejection);
+  const commands = mock.cli.mock.calls.map(([args]) => args);
+  expect(commands).toHaveLength(2);
+  expect(commands[0]).toEqual(['model', 'Seedream 5.5']);
+  expect(commands[1]).toEqual(expect.arrayContaining(['create', `modeType=${modeType}`, 'quality=2K', '--run']));
+  expect(commands[1].filter((arg: string) => arg.startsWith('ratio='))).toEqual([`ratio=${ratio}`]);
+});
+
 it('persists pending ownership, ignores partial images, and only reads the original node on resume', async () => {
   mock.cli.mockResolvedValueOnce(shell(packet({ status: 1, loading: true, taskId: task }, [partial])));
   const pending = await submit(shell(packet()));

@@ -216,7 +216,7 @@ describe('canvas task authorization remains scoped to the active lease', () => {
     expect(urls[2]).toBe(urls[holdFirst?0:1])
     expect(run.mock.calls[0][0]).toMatchObject({vendor:'sixhome',request:{kind:'text_to_image',extras:{modelKey:sun}}})
     expect(run.mock.calls[1][0]).toMatchObject({vendor:'sixhome',request:{kind:'image_edit',extras:{modelKey:gemini,referenceImages:[urls[0]]}}})
-    const startLine=before.nodes.find(n=>n.id===move)?.prompt?.split('\n').find(line=>line.startsWith('起始站位图'))
+    const startLine=before.nodes.find(n=>n.id===move)?.prompt?.split('\n').find(line=>line.includes('这是人物站位参考图（开场）'))
     expect(startLine).toContain('宁')
     expect(startLine).toContain('青绿色')
     expect(before.nodes.find(n=>n.id===move)?.prompt).toContain(encodeURIComponent(urls[0]))

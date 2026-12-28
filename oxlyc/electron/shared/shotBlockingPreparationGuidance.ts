@@ -1,18 +1,21 @@
 import { blockingContinuityGuidance } from './blockingLineArt'
+import { shotDiagramWritingGuidance } from './shotDiagramInstruction'
 
 export const shotBlockingScopeGuidance = '站位图默认不制作。分镜、写提示词、建节点或生成视频时，直接完成用户要的内容。多人走位、镜头接戏也不用补图或询问是否需要站位图。用户只要站位说明或绘图提示词时，只交付文字。已选中作为本镜输入的参考图照常使用。只有用户明确要求画站位图或改图时才启动制图。站位专项操作说明可通过 oxlyc_scene_blocking 的 sources 读取。'
 
 /** Shared by native canvas agents, Hermes and the project BOT. */
-export const shotBlockingPreparationGuidance = '用户要求生成站位图，就按剧本动作排镜，确定此刻入画的人。用 oxlyc_scene_blocking read 传 roleIds 取 penColors；绘图词和逐镜 cue 沿用同一份姓名与固定线色、相对地标的位置和朝向。空镜只画场地。' +
+export const shotBlockingPreparationGuidance = '用户要求生成站位图时，按剧本动作定入画者。oxlyc_scene_blocking read 传 roleIds 取 penColors。绘图词和逐镜 cue 沿用姓名与固定线色、相对地标的位置和朝向。空镜只画场地。' +
   '查目录和 shotBlockingModelPreferences。本机分别记住首图和垫图选择，跨画布沿用 selected 的 vendor/modelKey；unavailable 或缺少的阶段须选择，明确更换时只更新该阶段。首图 imageTaskKinds 须含 text_to_image，垫图须含 image_edit。只列当前目录中该阶段有 shotBlockingChoices 的已连接 API 或平台模型，显示供应商和模型名。只有一项也等用户选择。没有候选时直接说明当前没有支持该阶段的已连接生图模型。只问怎么选时举例“首图用［模型名］”；只问有哪些模型时按阶段列出。要求先选或阶段未定，发选择卡并等回复。' +
   '首次放图前说明所选模型。新空间做首图；移位用前一镜已选的真实成图作唯一底图编辑；原位直接复用同一文件，免选模型。已确认的阶段无需再问。' +
-  '交付或复用后核对本镜视频[素材引用]的原生 @ 图片和说明，写清开场或收场、人物（线色）、位置和朝向；首尾同图用一次。镜号和同步状态留在画布。能看成图就核对差异，看不到时说明依据来自调度记录。'
+  '交付或复用后核对本镜视频的原生 @ 图片、人物（线色）、位置和朝向。首尾同图用一次。站位按原文并入[场景与动作连续性]，缺段保留站位说明。镜号和同步状态留在画布。见图核对差异，未见图说明依据调度记录。'
 
 /** Read through the blocking tool when the user specifically requests diagram work. */
 export const canvasShotBlockingDrawingGuidance = [
   '以下步骤仅用于用户明确要求制作、修改或复用站位图。本次只要文字时交付文字。画布助手使用 oxlyc_scene_canvas，项目 BOT 使用其 oxlyc_shot_blocking 工具。',
   blockingContinuityGuidance,
   shotBlockingPreparationGuidance,
+  shotDiagramWritingGuidance,
+  '已有[场景与动作连续性]时，按「开场状态」「空间与朝向」「动作连续性」「结束状态」原文确定出场时点、动作和道具状态。中途入画的人从出场时定位。将相对地标的站位和朝向并入「空间与朝向」，移动后的落点并入「结束状态」，只补缺失信息。没有连续性段时把位置与朝向写在本镜站位说明中。只在站位图小节保留原生 @ 图片、线色与姓名对照和辅助标记禁止入画说明。只有文字时，省略图片标题和 @ 图片引用。核对工具回写，避免重复追加。',
   '站位模型选择卡用 oxlyc_ask_user，传 question 和 shotModelPicker，phase 为 initial（首图）或 edit（垫图改图）。用户说“让我选”“直接列出所有”时立即发对应阶段的完整可点击目录。在 includeVendors 或 excludeVendors 传用户明确指定或排除的目录 vendor，沿用前文筛选。宿主用 shotBlockingChoices.initial 或 shotBlockingChoices.edit 构建真实选项。筛选只影响展示，发卡后结束本轮等用户选择。',
   '逐镜新图和改图先取 oxlyc_list_models 的同一条记录，将其中 vendor、modelKey 原样用于 place 草稿与后续 generate，避免同名模型落到另一家。免费复用只指定来源镜。',
   '直接按镜头提示和剧本制作站位图，视频尚未生成、正在生成或已经生成均可照常建图、出图和复用。cueWriteBlockReason 只影响视频节点的站位回写。place 返回 deferredVideoSync 时，使用已就位的图片节点继续制图。需要前镜底图时核对前镜的站位图片。',

@@ -1,4 +1,7 @@
+import { useTranslation } from 'react-i18next'
+import { flowLabel, flowSource, flowStatus } from './assetFlowLabels'
 import { useEffect, useMemo, useState } from 'react'
+import { ReplaceAnalysis } from './ReplaceAnalysis'
 import type { AnalysisDetail, ProjectAnalysisSummary } from '../../../electron/shared/drama/projectAnalysis'
 import type { DramaSkillSource } from '../../../electron/shared/dramaSkill'
 import { getDesktopBridge } from '../../desktop/bridge'
@@ -73,6 +76,7 @@ type Props = {
   resume: ResumeAnalysis
 }
 export function ChatAnalysisPanel({ id, session, doc, close, applied, resume }: Props) {
+  useTranslation()
   const [task, setTask] = useState<AnalysisDetail>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -90,7 +94,7 @@ export function ChatAnalysisPanel({ id, session, doc, close, applied, resume }: 
     async function refresh() {
       try {
         const api = bridge()
-        if (!api) throw new Error('请在桌面端打开项目')
+        if (!api) throw new Error(flowLabel('请在桌面端打开项目'))
         const t = await api.analysis(projectId, id)
         if (!live) return
         setTask(t)
@@ -113,6 +117,8 @@ export function ChatAnalysisPanel({ id, session, doc, close, applied, resume }: 
     ? library : undefined
   const missingPrompts = draft?.assets.filter(assetNeedsWriting).length ?? 0
   const canAddCards = !!draft?.scenes.length && missingPrompts > 0 && task?.mode === 'analysis' && !task.error
+  const canReplace = !!doc?.library.assets.length && !!task?.isWhole && !task.error &&
+    (task.status === 'analysis' || task.status === 'ready') && task.completed === task.total && !!library?.assets.length
   const hasPendingProps = draft?.assets.some(a => a.propProduction?.status === 'review' && !a.propProduction.decision)
   // A published draft retains its own cast and scenes. Replay the project's
   // saved merge/split decisions when locating those costumes in today's library.
@@ -131,7 +137,7 @@ export function ChatAnalysisPanel({ id, session, doc, close, applied, resume }: 
   }
   async function prepare() {
     const api = bridge()
-    if (!api) throw new Error('请重新启动桌面端')
+    if (!api) throw new Error(flowLabel('请重新启动桌面端'))
     await session.load()
     const state = session.snapshot()
     if (state.error) throw new Error(state.error)
@@ -141,30 +147,30 @@ export function ChatAnalysisPanel({ id, session, doc, close, applied, resume }: 
       await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(previous ?? null))),
     )
     if (Array.from(bytes, (v) => v.toString(16).padStart(2, '0')).join('') !== result.base)
-      throw new Error('资产库已变化，请刷新入库预览')
+      throw new Error(flowLabel('资产库已变化，请刷新入库预览'))
     setPreview({ source: result.source, library: importDramaMasterTable(result.source.raw, previous), previous })
     setDecisions([])
   }
   async function publishCards() {
     if (!task || !canAddCards) return
-    if (useProjectCanvasStore.getState().projectId !== projectId) throw new Error('请返回分析所属项目')
+    if (useProjectCanvasStore.getState().projectId !== projectId) throw new Error(flowLabel('请返回分析所属项目'))
     const api = bridge()
-    if (!api?.publishAnalysisCards) throw new Error('请重新启动桌面端后再入库')
+    if (!api?.publishAnalysisCards) throw new Error(flowLabel('请重新启动桌面端后再入库'))
     await api.publishAnalysisCards(projectId, id, task.revision)
     setCardsSaved(true)
     await session.load()
     const state = session.snapshot()
     if (state.error || !state.document?.appliedAnalysisTasks?.includes(id))
-      throw new Error('资产卡已保存，请重新载入资产库。' + state.error)
+      throw new Error(flowLabel('资产卡已保存，请重新载入资产库。') + state.error)
     applied()
   }
   async function commit() {
     if (!preview || !task) return
     const active = useProjectCanvasStore.getState()
-    if (active.projectId !== projectId) throw new Error('请返回分析所属项目')
+    if (active.projectId !== projectId) throw new Error(flowLabel('请返回分析所属项目'))
     await session.update(
       (current) => {
-        if (current?.library !== preview.previous) throw new Error('资产库已变化，请刷新入库预览')
+        if (current?.library !== preview.previous) throw new Error(flowLabel('资产库已变化，请刷新入库预览'))
         const next: LibraryDocument = {
           ...current,
           version: 1,
@@ -201,7 +207,7 @@ export function ChatAnalysisPanel({ id, session, doc, close, applied, resume }: 
           writing: task.writing,
           apply: async (raw) => {
             const api = bridge()
-            if (!api) throw new Error('请重新启动桌面端')
+            if (!api) throw new Error(flowLabel('请重新启动桌面端'))
             const updated = await api.analysisPrompts(projectId, id, task.revision, raw)
             setTask(updated)
             setView('summary')
@@ -211,32 +217,32 @@ export function ChatAnalysisPanel({ id, session, doc, close, applied, resume }: 
       />
     )
   if (view === 'html' && task?.source)
-    return <HtmlReference source={{ name: '全场次总表', html: task.source.html }} close={() => setView('summary')} />
+    return <HtmlReference source={{ name: flowLabel('全场次总表'), html: task.source.html }} close={() => setView('summary')} />
   return (
-    <section aria-label="对话分析结果" className="drama-sheet drama-analysis-sheet">
+    <section aria-label={flowLabel('对话分析结果')} className="drama-sheet drama-analysis-sheet">
       <header>
-        <h2>{task ? taskTitle(task) : '项目分析'}</h2>
-        <button disabled={busy} onClick={close}>返回资产库</button>
+        <h2>{task ? taskTitle(task) : flowLabel('项目分析')}</h2>
+        <button disabled={busy} onClick={close}>{flowLabel('返回资产库')}</button>
       </header>
-      <div className="drama-analysis-content" role="region" aria-label="分析与入库核对" tabIndex={0}>
+      <div className="drama-analysis-content" role="region" aria-label={flowLabel('分析与入库核对')} tabIndex={0}>
         {task && (
           <>
             <p>
-              {published ? '已入库' : taskStatus(task)} · 已收 {task.completed} / {task.total} 段
-              {task.status !== 'analysis' && ' · ' + task.promptSource}
+              {published ? flowLabel('已入库') : taskStatus(task)}{flowLabel(' · 已收 {0} / {1} 段', task.completed, task.total)}
+              {task.status !== 'analysis' && ' · ' + flowSource(task.promptSource)}
             </p>
             {library && (
               <p>
-                {library.scenes.length} 场 · {library.assets.length} 项资产
-                {missingPrompts > 0 && ' · ' + missingPrompts + ' 项待写词'}
+                {library.scenes.length}{flowLabel(' 场 · ')}{library.assets.length}{flowLabel(' 项资产')}
+                {missingPrompts > 0 && ' · ' + missingPrompts + flowLabel(' 项待写词')}
               </p>
             )}
             {library && task.status === 'analysis' && (
               <details>
-                <summary>{published ? '查看入库时的清单' : '查看资产草稿'}</summary>
+                <summary>{published ? flowLabel('查看入库时的清单') : flowLabel('查看资产草稿')}</summary>
                 {library.assets.map((asset) => (
                   <p key={asset.id}>
-                    {asset.name} · {asset.scope || '制作参考'} · {assetNeedsWriting(asset) ? '待写词' : '已写词'}
+                    {asset.name} · {asset.scope || flowLabel('制作参考')} · {assetNeedsWriting(asset) ? flowLabel('待写词') : flowLabel('已写词')}
                   </p>
                 ))}
               </details>
@@ -245,11 +251,11 @@ export function ChatAnalysisPanel({ id, session, doc, close, applied, resume }: 
             {task.raw && (
               <div className="drama-segments">
                 <button aria-pressed={view === 'graph'} onClick={() => setView(view === 'graph' ? 'summary' : 'graph')}>
-                  人物关系图
+                  {flowLabel('人物关系图')}
                 </button>
                 {task.source && (
                   <>
-                    <button onClick={() => setView('html')}>打开全屏总表</button>
+                    <button onClick={() => setView('html')}>{flowLabel('打开全屏总表')}</button>
                     <button
                       disabled={busy}
                       onClick={() =>
@@ -262,36 +268,36 @@ export function ChatAnalysisPanel({ id, session, doc, close, applied, resume }: 
                         })
                       }
                     >
-                      导出离线 HTML
+                      {flowLabel('导出离线 HTML')}
                     </button>
                   </>
                 )}
                 {draft && !canAddCards && <button onClick={() => setView('write')}>
-                  {missingPrompts ? '补写缺失提示词' : '校核已有提示词'}
+                  {missingPrompts ? flowLabel('补写缺失提示词') : flowLabel('校核已有提示词')}
                 </button>}
               </div>
             )}
             {view === 'graph' && task.raw && <CharacterRelations raw={task.raw} library={graphLibrary} document={doc} script={task.script} />}
             {task.status === 'collecting' && !published && <>
               {task.finalReviewError ? <>
-                <p>末段工作稿已保存，总表校验需要修正。</p>
+                <p>{flowLabel('末段工作稿已保存，总表校验需要修正。')}</p>
                 <p role="alert">{task.finalReviewError}</p>
-              </> : task.nextUnitLabel && <p>下一段 · {task.nextUnitLabel}</p>}
+              </> : task.nextUnitLabel && <p>{flowLabel('下一段 · ')}{task.nextUnitLabel}</p>}
               {task.error && !(task.finalReviewError && task.error.startsWith(task.finalReviewError)) &&
-                <p role="alert">上次提交遇到的问题：{task.error}</p>}
+                <p role="alert">{flowLabel('上次提交遇到的问题：')}{flowStatus(task.error)}</p>}
               <ContinueAnalysisButton id={id} resume={resume} />
             </>}
-            {task.status !== 'collecting' && task.error && <p role="alert">{task.error}</p>}
+            {task.status !== 'collecting' && task.error && <p role="alert">{flowStatus(task.error)}</p>}
             {task.source && !published && (
               <button disabled={busy} onClick={() => void perform(prepare)}>
-                {preview ? '刷新入库预览' : '预览入库'}
+                {preview ? flowLabel('刷新入库预览') : flowLabel('预览入库')}
               </button>
             )}
           </>
         )}
         {preview && !published && (
           <>
-            <button onClick={() => setSupplementing(true)}>补漏</button>
+            <button onClick={() => setSupplementing(true)}>{flowLabel('补漏')}</button>
             <ImportSummary
               language={language ?? doc?.imagePromptLanguage} onLanguageChange={setLanguage}
               previous={preview.previous}
@@ -303,24 +309,26 @@ export function ChatAnalysisPanel({ id, session, doc, close, applied, resume }: 
           </>
         )}
       </div>
-      {(error || canAddCards || (preview && !published)) && (
+      {(error || canAddCards || canReplace || (preview && !published)) && (
         <footer className="drama-analysis-actions">
           {error && <p role="alert">{error}</p>}
+          {canReplace && task && library && doc && <ReplaceAnalysis key={id} task={task} session={session} old={doc}
+            incoming={library} busy={busy} perform={perform} applied={applied} />}
           {canAddCards && <>
             <p className="drama-analysis-card-note" id="drama-analysis-card-note">
-              保留已有内容，新增资产会放到画布的角色、场景和道具分类。入库时不写词、不生成图片。
-              {hasPendingProps && <span>新道具单独建卡，可在「道具制作取舍」中调整。</span>}
+              {flowLabel('追加入库会保留旧清单和图片，合并新增内容。入库时不写词、不生成图片。')}
+              {hasPendingProps && <span>{flowLabel('新道具单独建卡，可在「道具制作取舍」中调整。')}</span>}
             </p>
             <div className="drama-analysis-card-actions">
-              <button disabled={busy} onClick={() => setView('write')}>补写缺失提示词</button>
+              <button disabled={busy} onClick={() => setView('write')}>{flowLabel('补写缺失提示词')}</button>
               <button className="primary" disabled={busy} aria-describedby="drama-analysis-card-note" onClick={() => void perform(publishCards)}>
-                {busy ? '正在入库…' : '铺入资产库'}
+                {busy ? flowLabel('正在入库…') : canReplace ? flowLabel('追加入库') : flowLabel('铺入资产库')}
               </button>
             </div>
           </>}
           {preview && !published && (
             <button className="primary" disabled={busy} onClick={() => void perform(commit)}>
-              铺入资产库
+              {flowLabel('铺入资产库')}
             </button>
           )}
         </footer>

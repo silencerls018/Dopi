@@ -4,6 +4,7 @@ import type { GenerationCanvasNode } from '../generationCanvas/model/generationC
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
 import { audioDisplayName, type AssetRef } from './assetTypes'
+import { organizeMediaFile } from './organizeMediaFile'
 
 export async function renameManagedAudioAsset(projectId: string, canvasId: string, asset: AssetRef, value: string) {
   const organize = getDesktopBridge()?.assets?.organize
@@ -13,7 +14,7 @@ export async function renameManagedAudioAsset(projectId: string, canvasId: strin
     renameAudioAsset(projectId, canvasId, asset, value)
     return
   }
-  const updated = await organize({ ...target, title: name })
+  const updated = await organizeMediaFile(organize, { ...target, title: name })
   renameAudioAsset(projectId, canvasId, asset, asset.origin.source === 'canvas' ? name : updated?.title || name)
 }
 

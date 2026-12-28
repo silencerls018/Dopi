@@ -1,0 +1,78 @@
+.canvas-scene-switcher .scene-generation-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--oxlyc-warning);
+  pointer-events: none;
+}
+.scene-generation-mark[data-phase=done] {
+  color: var(--oxlyc-track-video);
+}
+.canvas-scene-switcher .scene-generation-mark svg { width: 100%; height: 100%; }
+.canvas-scene-switcher > [data-episode] .scene-generation-mark,
+.scene-picker[data-grid=true] [data-choice] .scene-generation-mark {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 10px;
+  height: 10px;
+}
+.canvas-scene-switcher > [data-episode] .scene-generation-mark { width: 9px; height: 9px; }
+.scene-picker[data-grid=true] [data-three-digits] .scene-generation-mark {
+  top: 1px;
+  width: 8px;
+  height: 8px;
+}
+.scene-picker[data-grid=false] [data-choice] .scene-generation-mark { margin-left: auto; }
+.scene-generation-mark[data-phase=running] {
+  background: radial-gradient(color-mix(in srgb, currentColor 17%, transparent), transparent 72%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  button[data-generation=running] .scene-generation-mark svg {
+    animation: scene-generation-rotate 1.55s linear infinite;
+  }
+}
+@keyframes scene-generation-rotate { to { transform: rotate(1turn); } }
+
+.scene-generation-summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 4px clamp(8px, 4cqi, 20px);
+  color: var(--oxlyc-ink-80);
+  margin-top: 8px;
+  padding-block: 9px 2px;
+  border-top: 1px solid var(--oxlyc-line);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.scene-generation-summary > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.scene-generation-summary b { color: var(--oxlyc-ink); font-weight: 600; }
+.scene-generation-summary .scene-generation-current {
+  position: relative;
+  width: 14px;
+  height: 13px;
+  color: var(--scene-accent);
+  background: var(--scene-fill);
+  border: 1px solid color-mix(in srgb, currentColor 65%, transparent);
+  border-radius: 4px;
+}
+.scene-generation-current::after {
+  content: "";
+  position: absolute;
+  inset: auto 3px 1px;
+  height: 2px;
+  background: currentColor;
+  border-radius: 2px;
+}
+@container (max-width: 320px) {
+  .scene-generation-summary > span > svg { display: none; }
+}

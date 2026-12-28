@@ -23,7 +23,7 @@ function imageCreateOp(extraBody: Record<string, unknown> = {}): HttpOperation {
 }
 
 /** 改图 op：输入图走 image_url（vendor inline-base64 把 oxlyc-local 转成 data URL 数组再铺进 body）。
- *  输出尺寸跟随输入图，故不带 size。真实 E2E 验证（Qwen-Image-Edit-2511，2026-06-19）。 */
+ *  默认跟随输入图。只有手选两种竖幅时才在请求层尝试传同一生图端点的 size。 */
 function imageEditOp(): HttpOperation {
   return {
     method: "POST",
@@ -36,6 +36,7 @@ function imageEditOp(): HttpOperation {
 }
 
 const SIZE = "{{request.params.size}}"; // 像素 WxH，由档案 size 枚举给
+export const MODELSCOPE_EDIT_TEMPLATE = imageEditOp()
 
 /** 一个魔搭图片模型的 curated 定义（catalog 行 + 档案指针 + mapping）。 */
 export type ModelscopeImageModel = {
@@ -76,7 +77,7 @@ export const MODELSCOPE_IMAGE_MODELS: ModelscopeImageModel[] = [
       id: "seed-modelscope-qwen-image-edit-image_edit",
       taskKind: "image_edit",
       name: "Qwen-Image · 改图",
-      create: imageEditOp(),
+      create: MODELSCOPE_EDIT_TEMPLATE,
     }],
   },
 ];

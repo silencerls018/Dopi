@@ -1,3 +1,4 @@
+import { assetText } from './assetText'
 import React from 'react'
 import { useOxlycColorScheme } from '../../theme/colorScheme'
 import type { LibraryDocument } from './librarySession'
@@ -106,7 +107,7 @@ export function OriginalReport(props: Props) {
     try {
       const report = originalReportDocument({ html, doc, projectId })
       const result = await exportDramaLibrary(projectId, doc.library.title + ' · 原版总表.html', report)
-      if (!result.canceled) props.notify('已导出含定稿图片的原版离线总表。')
+      if (!result.canceled) props.notify(assetText('已导出含定稿图片的原版离线总表。'))
     } catch (error) {
       props.notify(error instanceof Error ? error.message : String(error))
     } finally {
@@ -114,15 +115,15 @@ export function OriginalReport(props: Props) {
     }
   }
   return (
-    <section className="drama-original" aria-label="原版全剧总表">
+    <section className="drama-original" aria-label={assetText('原版全剧总表')}>
       <header>
-        <strong>{doc.library.title} · 原版总表</strong>
+        <strong>{doc.library.title} {assetText('· 原版总表')}</strong>
         <div>
           <button type="button" disabled={exporting || !!source.error} onClick={() => void save()}>
-            {exporting ? '正在导出…' : '导出离线 HTML'}
+            {exporting ? assetText('正在导出…') : assetText('导出离线 HTML')}
           </button>
           <button type="button" onClick={props.close}>
-            返回资产库
+            {assetText('返回资产库')}
           </button>
         </div>
       </header>
@@ -130,7 +131,7 @@ export function OriginalReport(props: Props) {
         <p role="alert">{source.error}</p>
       ) : (
         <iframe
-          title="原版全剧总表阅读器"
+          title={assetText('原版全剧总表阅读器')}
           ref={frame}
           sandbox="allow-scripts allow-modals"
           referrerPolicy="no-referrer"

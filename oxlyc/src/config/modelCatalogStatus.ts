@@ -12,9 +12,6 @@ export function resolveCatalogKind(kind?: NodeKind): BillingModelKind {
   if (kind === 'audio') {
     return 'audio'
   }
-  if (kind === 'model3d') {
-    return 'model3d'
-  }
   return 'text'
 }
 

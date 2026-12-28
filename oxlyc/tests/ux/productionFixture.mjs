@@ -2,6 +2,8 @@ import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import path from 'node:path'
 import http from 'node:http'
+import { once } from 'node:events'
+import { randomInt } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 
@@ -34,7 +36,8 @@ export async function withProductionFixture(entry, artifactName, run, options = 
     if (req.url.startsWith('/canvas-scenes/') || req.url.startsWith('/vendors/') || req.url.startsWith('/brand/')) {
       const asset = path.resolve(root, 'public', '.' + req.url.split('?')[0])
       if (asset.startsWith(path.join(root, 'public') + path.sep) && fs.existsSync(asset)) {
-        const mime = asset.endsWith('.svg') ? 'image/svg+xml' : asset.endsWith('.webp') ? 'image/webp' : 'image/png'
+        const mime = asset.endsWith('.bin') ? 'application/octet-stream'
+          : asset.endsWith('.svg') ? 'image/svg+xml' : asset.endsWith('.webp') ? 'image/webp' : 'image/png'
         res.writeHead(200, { 'content-type': mime }); res.end(fs.readFileSync(asset)); return
       }
     }
@@ -51,7 +54,13 @@ export async function withProductionFixture(entry, artifactName, run, options = 
     if (req.url === '/style.css') { res.writeHead(200, { 'content-type': 'text/css' }); res.end(fs.readFileSync(path.join(root, 'public/tailwind.generated.css'))); return }
     res.end('<!doctype html><html><head><meta charset="UTF-8"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/bundle.css"></head><body><div id="root"></div><script type="module" src="/bundle.js"></script></body></html>')
   })
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  // Windows can choose a browser-blocked port (e.g. 6000) for listen(0).
+  for (let attempt = 0; ; attempt++) {
+    const ready = once(server, 'listening')
+    server.listen(randomInt(20_000, 60_000), '127.0.0.1')
+    try { await ready; break }
+    catch (error) { if (error.code !== 'EADDRINUSE' || attempt >= 15) throw error }
+  }
   const base = `http://127.0.0.1:${server.address().port}`
   let browser
   try {

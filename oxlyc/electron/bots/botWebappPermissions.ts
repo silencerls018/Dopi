@@ -1,4 +1,5 @@
 import { dialog, systemPreferences, type BrowserWindow, type Session, type WebContents } from 'electron'
+import { getUiTextLocale } from '../i18n/uiText'
 
 type Permission = 'media' | 'notifications'
 type Guest = { owner: BrowserWindow; origin: string; visible: () => boolean }
@@ -10,14 +11,25 @@ function getOrigin(url: string | undefined) {
   return url && URL.canParse(url) ? new URL(url).origin : undefined
 }
 
-async function ask(owner: BrowserWindow, permission: Permission | 'clipboard-read'): Promise<boolean> {
-  const message = {
+const permissionLabels = {
+  'zh-CN': {
     media: '允许本项目的 Hermes 使用麦克风吗？',
     notifications: '允许本项目的 Hermes 显示系统通知吗？',
     'clipboard-read': '允许本项目的 Hermes 读取一次剪贴板内容吗？',
-  }[permission]
-  const choice = await dialog.showMessageBox(owner, { type: 'question', title: 'Hermes', message,
-    buttons: [permission === 'clipboard-read' ? '仅允许这一次' : '允许', '暂不允许'], defaultId: 1, cancelId: 1, noLink: true })
+    allowOnce: '仅允许这一次', allow: '允许', decline: '暂不允许',
+  },
+  en: {
+    media: 'Allow Hermes to use the microphone in this project?',
+    notifications: 'Allow Hermes to show system notifications for this project?',
+    'clipboard-read': 'Allow Hermes to read the clipboard once in this project?',
+    allowOnce: 'Allow once', allow: 'Allow', decline: 'Not now',
+  },
+}
+
+async function ask(owner: BrowserWindow, permission: Permission | 'clipboard-read'): Promise<boolean> {
+  const labels = permissionLabels[getUiTextLocale()]
+  const choice = await dialog.showMessageBox(owner, { type: 'question', title: 'Hermes', message: labels[permission],
+    buttons: [permission === 'clipboard-read' ? labels.allowOnce : labels.allow, labels.decline], defaultId: 1, cancelId: 1, noLink: true })
   if (choice.response !== 0) return false
   if (permission === 'media' && process.platform === 'darwin') return systemPreferences.askForMediaAccess('microphone')
   return true

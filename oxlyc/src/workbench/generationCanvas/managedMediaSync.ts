@@ -1,6 +1,7 @@
 import { getDesktopBridge } from '../../desktop/bridge'
 import { parseOxlycLocalAssetUrl } from '../../media/oxlycLocalAssetUrl'
 import { toast } from '../../ui/toast'
+import { organizeMediaFile } from '../assets/organizeMediaFile'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
 import { useGenerationCanvasStore } from './store/generationCanvasStore'
 import { readNodeVisualTag, type NodeVisualTag } from './nodes/nodeVisualTag'
@@ -84,7 +85,7 @@ export function initManagedMediaSync() {
       submitted.set(url, { title: node.title, tag })
       const request = {}
       latest.set(url, request)
-      void organize({ ...file, title: node.title, tag }).then(result => {
+      void organizeMediaFile(organize, { ...file, title: node.title, tag }).then(result => {
         if (!result || latest.get(url) !== request) return
         applying = true
         try { publishMediaDetails(file.projectId, url, result.title, tag) }

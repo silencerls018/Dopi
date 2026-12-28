@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import { flowCategory, flowLabel } from './assetFlowLabels'
 import { useMemo, useState } from 'react'
 import { parseBreakdownReply } from './originalBreakdown'
 import { readStatePrompts } from './model'
@@ -11,6 +13,7 @@ function deliveredStates(versions: unknown, category: string, name: string) {
 }
 
 export function BreakdownDelivery({ text, raw }: { text?: string; raw?: Record<string, unknown> | null }) {
+  useTranslation()
   const [expanded, setExpanded] = useState(false)
   const rows = useMemo(() => {
     let table = raw
@@ -24,13 +27,13 @@ export function BreakdownDelivery({ text, raw }: { text?: string; raw?: Record<s
   }, [text, raw])
   return rows.length ? (
     <details onToggle={event => setExpanded(event.currentTarget.open)}>
-      <summary>查看已交付的 {rows.length} 条资产提示词</summary>
+      <summary>{flowLabel('查看已交付的 {0} 条资产提示词', rows.length)}</summary>
       {expanded && rows.map((row, index) => <details key={index}>
-        <summary>{row.category} · {row.name}</summary>
+        <summary>{flowCategory(row.category)} · {row.name}</summary>
         {row.states?.length ? row.states.map(state => <details key={state.label}>
           <summary>{state.label}</summary>
           <p style={{ whiteSpace: 'pre-wrap' }}>{imagePromptBody(state)}</p>
-          {state.editPrompt && state.editPrompt !== state.prompt && <p style={{ whiteSpace: 'pre-wrap' }}>参考图编辑词<br />{state.editPrompt}</p>}
+          {state.editPrompt && state.editPrompt !== state.prompt && <p style={{ whiteSpace: 'pre-wrap' }}>{flowLabel('参考图编辑词')}<br />{state.editPrompt}</p>}
         </details>) : <p style={{ whiteSpace: 'pre-wrap' }}>{row.prompt}</p>}
       </details>)}
     </details>

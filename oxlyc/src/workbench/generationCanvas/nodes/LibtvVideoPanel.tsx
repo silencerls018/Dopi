@@ -10,7 +10,7 @@ import type { LibtvVideoAction, LibtvVideoJob, LibtvVideoModels } from '../../..
 import { addLibtvVideoResult, libtvVideoSource } from './libtvVideoResult';
 import './libtvVideoPanel.css';
 
-export default function LibtvVideoPanel({ node, onClose }: { node: GenerationCanvasNode; onClose: () => void }): JSX.Element {
+export default function LibtvVideoPanel({ node, onClose }: { node: GenerationCanvasNode; onClose: () => void }): React.JSX.Element {
   const { t } = useTranslation();
   const label = (key: string) => t(`generationCommon.libtvVideo.${key}`);
   const bridge = getDesktopBridge()?.libtv?.video;

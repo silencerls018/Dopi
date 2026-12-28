@@ -24,7 +24,7 @@ export function PromptCoverAssetDialog({
   promptType?: 'image' | 'video'
   onPick: (asset: AssetRef) => void
   onClose: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const { assets, loading } = useAllProjectAssets()
   const [query, setQuery] = React.useState('')

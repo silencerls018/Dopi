@@ -2,6 +2,7 @@ import React from 'react'
 import { demoSettings } from '../../../../vendor/react-bits/demoSettings'
 import { loaders, type SceneComponent, type SceneRuntime } from '../../../../vendor/react-bits/loaders'
 import type { LightScene } from './preferences'
+import { canvasMotion } from './canvasMotion'
 import { createRuntime, type Playback } from './render'
 import './lightSceneBackground.css'
 
@@ -94,7 +95,7 @@ export function SceneSurface({ mode, poster, brightness, animated, follow, pause
       data-light-status={status} data-light-tracking={follow} style={{ opacity: brightness / 100 }}>
       <img src={poster} draggable={false} alt="" />
       {active && <SceneBoundary fail={active.fail}>
-        <active.Component runtime={active.runtime} {...demoSettings[mode]} />
+        <active.Component runtime={active.runtime} {...demoSettings[mode]} {...canvasMotion[mode]} />
       </SceneBoundary>}
     </div>
     {status === 'fallback' && notice}

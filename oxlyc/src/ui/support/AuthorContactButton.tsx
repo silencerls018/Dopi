@@ -153,7 +153,7 @@ function ContactDialog({ dismiss }: { dismiss: () => void }) {
   )
 }
 
-export function AuthorContactButton({ place }: { place: Place }): JSX.Element {
+export function AuthorContactButton({ place }: { place: Place }): React.JSX.Element {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const about = place === 'about'

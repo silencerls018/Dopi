@@ -1,3 +1,4 @@
+import { app } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { isSeq, parseDocument } from 'yaml';
@@ -10,9 +11,10 @@ import {
   ensureRoleApiServerDisabled,
   migrateLegacySkillAutoLoad,
 } from "../ai/hermes/roleProfileConfig";
-import { DRAMA_BOT_ID, newDramaBot, provisionDramaSkills, provisionBundledBotSkills } from "./dramaBot";
+import { DRAMA_BOT_ID, DRAMA_BOT_PROFILE, DRAMA_SKILL_BUNDLE, newDramaBot, provisionDramaSkills, provisionBundledBotSkills } from "./dramaBot";
 
-import { VISUAL_BOT_ID, newVisualDirectorBot } from "./visualDirectorBot";
+import { VISUAL_BOT_ID, VISUAL_BOT_PROFILE, newVisualDirectorBot } from "./visualDirectorBot";
+import { installFreshBundledSkills } from './bundledSkillProvision';
 import { provisionBlenderBot } from './blenderBot';
 import { migrateBotPersona } from './botPersonaMigration';
 
@@ -72,12 +74,12 @@ function botById(id: string): BotProfile {
   return bot;
 }
 
-function ensureBotConfig(bot: BotProfile): void {
+function ensureBotConfig(bot: BotProfile, preserveSoul = false): void {
   const home = hermesProfileHome(bot.profile);
   ensureProfileDirs(home);
   releaseNativeSkillOwnership(home);
   fs.writeFileSync(path.join(home, BOT_MARKER), JSON.stringify({ id: bot.id, profile: bot.profile }) + "\n", "utf8");
-  fs.writeFileSync(path.join(home, "SOUL.md"), bot.soul.trim() + "\n", "utf8");
+  if (!preserveSoul) fs.writeFileSync(path.join(home, "SOUL.md"), bot.soul.trim() + "\n", "utf8");
 
   const configFile = path.join(home, "config.yaml");
   let config = "model:\n  default: \"\"\n";
@@ -96,6 +98,19 @@ function ensureBotConfig(bot: BotProfile): void {
   ensureRoleProfileApiKey(bot.profile);
 }
 
+const VISUAL_SKILL_BUNDLE = ["visual-director-bot", "ai-visual-director", "镜仔"] as const;
+
+/** Finish one bundle at a time so large asset buffers do not overlap. */
+export async function prepareFreshBotSkills(signal: AbortSignal): Promise<void> {
+  for (const [profile, resource, provenance, name] of [
+    [DRAMA_BOT_PROFILE, ...DRAMA_SKILL_BUNDLE],
+    [VISUAL_BOT_PROFILE, ...VISUAL_SKILL_BUNDLE],
+  ]) {
+    const source = path.join(app.getAppPath(), 'resources', resource);
+    await installFreshBundledSkills(source, hermesProfileHome(profile), provenance, name, signal);
+  }
+}
+
 export function ensureBuiltinBotProfiles(): void {
   for (const profile of ['oxlyc', 'film-director', 'cinematographer', 'gaffer', 'production-designer', 'screenwriter', 'storyboard-artist', 'blender-u5927-u5e08', 'oxlyc-bot-jubao', 'oxlyc-bot-jingzai']) {
     migrateBotPersona(profile, hermesProfileHome(profile));
@@ -107,9 +122,10 @@ export function ensureBuiltinBotProfiles(): void {
     const bot = existing ? { ...existing, profile: defaults.profile, permanent: true } : defaults;
     const home = hermesProfileHome(bot.profile);
     // The native Profile is authoritative, including migrated or user-edited SOUL.
-    if (existing && fs.existsSync(path.join(home, 'SOUL.md'))) bot.soul = fs.readFileSync(path.join(home, 'SOUL.md'), 'utf8').trim();
+    const hasSoul = fs.existsSync(path.join(home, 'SOUL.md'));
+    if (hasSoul) bot.soul = fs.readFileSync(path.join(home, 'SOUL.md'), 'utf8').trim();
     if (bot.id === DRAMA_BOT_ID) provisionDramaSkills(home);
-    else provisionBundledBotSkills(home, "visual-director-bot", "ai-visual-director", "镜仔");
+    else provisionBundledBotSkills(home, ...VISUAL_SKILL_BUNDLE);
     if (!fs.existsSync(path.join(home, "config.yaml"))) {
       // Inherit only the local model on first creation, never crew tool configuration.
       let model = 'model:\n  default: ""\n';
@@ -121,7 +137,7 @@ export function ensureBuiltinBotProfiles(): void {
       const mainEnv = path.join(hermesProfileHome(hermesActiveProfile()), ".env");
       if (fs.existsSync(mainEnv) && !fs.existsSync(path.join(home, ".env"))) fs.copyFileSync(mainEnv, path.join(home, ".env"));
     }
-    if (!existing || !fs.existsSync(path.join(home, "SOUL.md"))) ensureBotConfig(bot);
+    if (!existing || !hasSoul) ensureBotConfig(bot, hasSoul);
     if (!existing) index.bots.push(bot);
     else index.bots[index.bots.indexOf(existing)] = bot;
     if (!existing || existing.profile !== bot.profile || existing.permanent !== true || existing.soul !== bot.soul) writeIndex(index);

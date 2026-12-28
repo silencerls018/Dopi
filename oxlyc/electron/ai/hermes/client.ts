@@ -135,6 +135,7 @@ function parseRunStatus(value: unknown): HermesRunStatus {
     error: stringValue(root.error),
     usage: recordValue(root.usage),
     lastEvent: stringValue(root.last_event),
+    ...(typeof root.pending_steer === 'string' && root.pending_steer && { pendingSteer: root.pending_steer }),
     createdAt: numberValue(root.created_at),
     updatedAt: numberValue(root.updated_at),
   };
@@ -261,7 +262,8 @@ export class HermesClient {
         ...(request.instructions ? { instructions: request.instructions } : {}),
         ...(request.model ? { model: request.model } : {}),
         ...(request.provider ? { provider: hermesModelProvider({ provider: request.provider, model: request.model || '', apiType: request.apiType, baseUrl: request.baseUrl }) } : {}),
-        ...(request.reasoningEffort ? { model_options: { reasoning: { effort: isAstraModel(request.model || '') ? astraEffort(request.reasoningEffort) : request.reasoningEffort } } } : {}),
+        ...(request.reasoningEffort && request.reasoningEffort !== 'default'
+          ? { model_options: { reasoning: { effort: isAstraModel(request.model || '') ? astraEffort(request.reasoningEffort) : request.reasoningEffort } } } : {}),
         ...(request.baseUrl ? { base_url: request.baseUrl } : {}),
         ...(request.apiKey ? { api_key: request.apiKey } : {}),
         ...(request.conversationHistory ? { conversation_history: request.conversationHistory } : {}),
@@ -278,7 +280,9 @@ export class HermesClient {
 
   async getRun(runId: string, signal?: AbortSignal): Promise<HermesRunStatus> {
     assertRunId(runId);
-    return this.requestJson(`/v1/runs/${runId}`, { method: "GET" }, signal).then(parseRunStatus);
+    const status = parseRunStatus(await this.requestJson(`/v1/runs/${runId}`, { method: "GET" }, signal));
+    if (status.runId !== runId) throw new HermesClientError('invalid-response', 'Hermes returned the status of another run');
+    return status;
   }
 
   async streamRun(
@@ -330,7 +334,10 @@ export class HermesClient {
       body: JSON.stringify({ input: text }),
     }, signal);
     const root = recordValue(value);
-    return { runId: stringValue(root?.run_id) || runId, accepted: root?.accepted === true };
+    if (root?.object !== 'hermes.run.steer' || root.run_id !== runId || typeof root.accepted !== 'boolean') {
+      throw new HermesClientError('invalid-response', 'Hermes 未确认追加到当前任务，请核对聊天记录。');
+    }
+    return { runId, accepted: root.accepted };
   }
 
   /**

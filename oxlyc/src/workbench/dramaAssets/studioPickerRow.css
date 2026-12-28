@@ -41,16 +41,18 @@
 .studio-picker-value small[data-warning=true] { color: var(--oxlyc-warning); }
 
 .drama-workspace dialog.studio-picker-dialog {
+  --picker-height: min(90dvh, 640px);
+  --picker-padding: 12px;
   position: fixed;
   inset: auto;
   width: 380px;
   max-width: calc(100dvw - 24px);
-  max-height: min(90dvh, 640px);
+  max-height: var(--picker-height);
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   margin: 0;
-  padding: 12px;
+  padding: var(--picker-padding);
   border: 1px solid var(--oxlyc-line);
   border-radius: 14px;
   box-shadow: var(--drama-shadow);
@@ -79,9 +81,15 @@
   padding-right: 36px;
   font-size: 15px;
 }
+/* Reserve space for the title and actions. Only the choices scroll as the menu fills. */
+.studio-picker-dialog .writing-skill-cards {
+  max-height: calc(var(--picker-height) - 2 * var(--picker-padding) - 2px);
+  grid-template-rows: auto minmax(52px, 1fr);
+}
 .studio-picker-dialog .writing-skill-choices {
   grid-template-columns: minmax(0, 1fr);
   max-height: min(48dvh, 360px);
+  overscroll-behavior: auto;
   gap: 1px;
   scrollbar-width: thin;
 }
@@ -91,10 +99,22 @@
 }
 .studio-picker-dialog .writing-skill-row:has(input:enabled):hover { background: var(--oxlyc-ink-05); }
 .studio-picker-dialog .writing-skill-row[data-selected] { background: var(--oxlyc-accent-soft); }
-.drama-sheet .studio-picker-dialog .writing-skill-cards label.writing-skill-card { gap: 10px; }
+.studio-picker-dialog .writing-skill-cards label.writing-skill-card {
+  gap: 10px;
+  min-height: 52px;
+  padding-inline-end: 10px;
+}
 .studio-picker-dialog .writing-skill-row .writing-skill-symbol { background: transparent; }
 .studio-picker-dialog .writing-skill-identity strong { font-size: 14px; font-weight: 500; }
-.studio-picker-dialog .writing-skill-identity small { font-size: 12px; }
+.studio-picker-dialog .writing-skill-identity small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  font-size: 12px;
+}
 .studio-picker-dialog .writing-skill-add { padding-block-start: 10px; border-top: 1px solid var(--oxlyc-line); }
 .studio-picker-dialog .drama-prompt-directory > small { flex-basis: 100%; }
 .drama-workspace dialog.studio-picker-dialog:has(.drama-execution-picker) { width: 612px; }

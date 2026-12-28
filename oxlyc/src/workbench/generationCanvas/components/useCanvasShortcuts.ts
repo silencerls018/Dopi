@@ -46,7 +46,7 @@ export function isCanvasNumberedGroupShortcut(input: {
  */
 export function useCanvasShortcuts(opts: {
   readOnly: boolean
-  stageRef: React.RefObject<HTMLDivElement>
+  stageRef: React.RefObject<HTMLDivElement | null>
   selectedNodeIds: readonly string[]
   selectedGroupCount: number
   activeCategoryId: string
@@ -95,7 +95,7 @@ export function useCanvasShortcuts(opts: {
       pasteFallbackTimerRef.current = null
     }
     const shouldIgnoreCanvasShortcut = (target: EventTarget | null): boolean => {
-      if (document.querySelector('[data-screenshot-crop]') || stageRef.current?.querySelector('.canvas-end-time__camera-surface')) return true
+      if (document.querySelector('[data-screenshot-crop]') || stageRef.current?.querySelector('.canvas-end-time__camera-surface, [data-expanded-node-prompt]')) return true
       if (useCanvasOpeningStore.getState().reading || stageRef.current?.closest('[inert]')) return true
       // Derived canvases own their selection and viewport; never edit hidden main-canvas selections.
       if (stageRef.current?.closest('.generation-canvas-v2__main')?.querySelector('[data-canvas-orb-board]')) return true

@@ -18,7 +18,7 @@ type Props = {
 
 // 图片 / 视频节点共用的放大预览。图片同视频一样 Portal 到 document.body：
 // 视觉上覆盖整个应用窗口，DOM 上也不再处于无限画布的事件捕获链中。
-export default function NodeMediaPreviewDialog({ node, mediaType, url, title, onClose }: Props): JSX.Element {
+export default function NodeMediaPreviewDialog({ node, mediaType, url, title, onClose }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const mediaInfoVisible = useMediaInfoVisible()
   const canvasViewport =

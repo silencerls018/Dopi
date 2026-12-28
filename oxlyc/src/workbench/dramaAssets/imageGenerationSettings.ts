@@ -36,7 +36,9 @@ export function dramaHasNegativeControl(option: ModelOption, meta: Record<string
 /** A batch may contain both portraits and edits. Only copy controls supported by this asset's mode. */
 export function dramaImageParameterPatch(option: ModelOption, meta: Record<string, unknown>, settings: Record<string, unknown>) {
   const patch: Record<string, unknown> = {}
-  for (const control of resolveRenderedControls(option, meta, true, false)) {
+  // Resolve dependent controls (e.g. LibTV resolution) with the selected ratio, keeping this asset's input mode.
+  const view = { ...meta, ...settings, archetype: meta.archetype }
+  for (const control of resolveRenderedControls(option, view, true, false)) {
     const value = settings[control.key]
     const parameter = isParameterControl(control)
     if (parameter && control.optional && (value === null || value === '')) {

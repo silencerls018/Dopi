@@ -56,7 +56,7 @@ async function normalizeCursorFile(file: File): Promise<string> {
   return canvas.toDataURL('image/png')
 }
 
-export function CanvasCursorSection(): JSX.Element {
+export function CanvasCursorSection(): React.JSX.Element {
   const { t } = useTranslation()
   const selected = useCanvasCursorPreference()
   const customCursor = useCustomCanvasCursor()

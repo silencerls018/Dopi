@@ -123,6 +123,16 @@ export function builtinPortraitText(asset: DramaAsset, text: string, writer = as
   return text.slice(0, start) + (/^\s/u.test(after) ? replacement.trimEnd() : replacement) + after
 }
 
+/** The regular portrait writer has its own single frame. Dedicated turnaround jobs do not pass here. */
+export function portraitSubject(text: string) {
+  const body = (splitPortraitLead(text)?.body ?? text).trim()
+  const layout = /(?:三视图|多视图|多角度视图|三面图|转面图|九宫格|四宫格|拼图|turnaround|three[- ]view|multi[- ]view|contact sheet|[234]×[234]|FACE (?:FRONT|SIDE)|BODY FRONT|正侧背)/iu
+  if (!layout.test(body)) return body
+  return body.replace(/【(?:左侧|右侧|中间)】/gu, '。')
+    .split(/[。；;，,\n]+/u).map(s => s.trim()).filter(s => s && !layout.test(s) && !/^(?:正面脸部特[写像]|侧面全身像|从左到右排列)/u.test(s))
+    .join(/\p{Script=Han}/u.test(body) ? '。' : ', ')
+}
+
 export function portraitPromptParts(text: string, language?: DramaPromptLanguage) {
   const previous = splitPortraitLead(text)
   const body = (previous?.body ?? text).trim()

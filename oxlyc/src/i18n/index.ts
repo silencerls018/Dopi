@@ -1,50 +1,12 @@
 import i18n from 'i18next'
 import { initReactI18next } from 'react-i18next'
-import { resources } from './resources'
 import { getDesktopBridge } from '../desktop/bridge'
 import { setUiTextLocale } from '../../electron/i18n/uiText'
 
-export const SUPPORTED_LOCALES = ['zh-CN', 'en'] as const
-export type AppLocale = (typeof SUPPORTED_LOCALES)[number]
+import { DEFAULT_LOCALE, isAppLocale, LOCALE_STORAGE_KEY, SUPPORTED_LOCALES, type AppLocale } from './locale'
+import { initialLocale, initialResources, loadedLocales, loadLocalePack } from './localePacks'
 
-export const DEFAULT_LOCALE: AppLocale = 'zh-CN'
-export const LOCALE_STORAGE_KEY = 'oxlyc:locale:v1'
-
-export function isAppLocale(value: unknown): value is AppLocale {
-  return typeof value === 'string' && (SUPPORTED_LOCALES as readonly string[]).includes(value)
-}
-
-/** 已存储的用户语言偏好；从未存过（首启）返回 null，交由系统语言探测。 */
-function readStoredLocaleRaw(): AppLocale | null {
-  try {
-    const stored = window.localStorage.getItem(LOCALE_STORAGE_KEY)
-    return isAppLocale(stored) ? stored : null
-  } catch {
-    return null
-  }
-}
-
-export function readStoredLocale(): AppLocale {
-  return readStoredLocaleRaw() ?? DEFAULT_LOCALE
-}
-
-// 首启（无存储偏好）探测系统语言：中文系统留中文，其余一律给英文（#40 国际可达性——
-// 非中文系统进中文界面等于换一种语言的「语言墙」，英文是唯一另一支持语言、也是国际通用兜底）。
-// 仅真 Electron 经桥能拿到 OS locale；jsdom/无桥环境（含 vitest）返回 null → 回落默认中文，测试不受影响。
-function detectSystemLocale(): AppLocale | null {
-  try {
-    const raw = getDesktopBridge()?.i18n?.getSystemLocale?.()
-    if (!raw) return null
-    return raw.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en'
-  } catch {
-    return null
-  }
-}
-
-function resolveInitialLocale(): AppLocale {
-  if (typeof window === 'undefined') return DEFAULT_LOCALE
-  return readStoredLocaleRaw() ?? detectSystemLocale() ?? DEFAULT_LOCALE
-}
+export { DEFAULT_LOCALE, isAppLocale, LOCALE_STORAGE_KEY, readStoredLocale, SUPPORTED_LOCALES, type AppLocale } from './locale'
 
 function syncDocumentLocale(locale: AppLocale): void {
   if (typeof document !== 'undefined') document.documentElement.lang = locale
@@ -54,12 +16,11 @@ function syncDesktopLocale(locale: AppLocale): void {
   if (typeof window !== 'undefined') getDesktopBridge()?.i18n?.setLocale(locale)
 }
 
-const initialLocale = resolveInitialLocale()
 setUiTextLocale(initialLocale)
 i18n.on('languageChanged', setUiTextLocale)
 
 void i18n.use(initReactI18next).init({
-  resources,
+  resources: initialResources,
   lng: initialLocale,
   fallbackLng: DEFAULT_LOCALE,
   supportedLngs: [...SUPPORTED_LOCALES],
@@ -72,7 +33,22 @@ void i18n.use(initReactI18next).init({
 syncDocumentLocale(initialLocale)
 syncDesktopLocale(initialLocale)
 
-export function setAppLocale(locale: AppLocale): void {
+let switchRequest = 0
+
+export async function setAppLocale(locale: AppLocale): Promise<void> {
+  const request = ++switchRequest
+  if (!loadedLocales.has(locale)) {
+    // Keep the working language (including native UI and preference) until the new dictionary is ready.
+    try {
+      const pack = await loadLocalePack(locale)
+      if (request !== switchRequest) return
+      i18n.addResourceBundle(locale, 'translation', pack[locale].translation)
+      loadedLocales.add(locale)
+    } catch (error) {
+      if (request !== switchRequest) return
+      throw error
+    }
+  }
   try {
     window.localStorage.setItem(LOCALE_STORAGE_KEY, locale)
   } catch {
@@ -80,7 +56,7 @@ export function setAppLocale(locale: AppLocale): void {
   }
   syncDocumentLocale(locale)
   syncDesktopLocale(locale)
-  void i18n.changeLanguage(locale)
+  await i18n.changeLanguage(locale)
 }
 
 export function getAppLocale(): AppLocale {

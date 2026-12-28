@@ -11,7 +11,7 @@ import './canvasNodeMenu.css'
 const QUICK_ADD_NODE_ITEMS = getQuickAddGenerationNodePlugins()
 const MENU_ICONS: Partial<Record<GenerationNodeKind, DotMatrixIconName>> = {
   text: 'tasks', image: 'media-image', video: 'preview', audio: 'media-audio',
-  model3d: 'model3d', whiteboard: 'creation', panorama: 'panorama', cthink: 'generation', comfyui: 'workflow',
+  whiteboard: 'creation', cthink: 'generation', comfyui: 'workflow',
 }
 
 // Agent/storyboard-only node types stay outside the manual creation menu.
@@ -70,7 +70,7 @@ function MenuSeparator() {
 export function NodeAddMenu({
   className, style, kinds, onAddNode, onUpload, onContextMenu, onPointerDown,
   topAction, topActions, bottomAction,
-}: NodeAddMenuProps): JSX.Element {
+}: NodeAddMenuProps): React.JSX.Element {
   const { t } = useTranslation()
   const menuRef = React.useRef<HTMLDivElement>(null)
   const items = React.useMemo(() => {

@@ -7,6 +7,7 @@ import { provisionBundledSkills } from "./bundledSkillProvision";
 
 export const DRAMA_BOT_ID = "bot-jubao";
 export const DRAMA_BOT_PROFILE = "oxlyc-bot-jubao";
+export const DRAMA_SKILL_BUNDLE = ["drama-bot", "drama-skills", "剧宝"] as const;
 
 export function newDramaBot(): BotProfile {
   const now = new Date().toISOString();
@@ -22,7 +23,7 @@ export function newDramaBot(): BotProfile {
 
 /** Bundle upstream files and provenance so fresh installations work offline. */
 export function provisionDramaSkills(home: string): void {
-  provisionBundledBotSkills(home, "drama-bot", "drama-skills", "剧宝");
+  provisionBundledBotSkills(home, ...DRAMA_SKILL_BUNDLE);
 }
 
 export function provisionBundledBotSkills(home: string, resource: string, provenance: string, name: string): void {

@@ -25,8 +25,8 @@ const SCAN_DIRS = ["src", "electron"];
 // 现存巨壳的基线行数（棘轮上限）。清空此表 = 巨壳债还清。
 // 改小某个数 = 你成功瘦身后锁定的新上限。新增条目应经人工评审。
 const ALLOWLIST = {
-  "electron/runtime.ts": 450, // 543 → 450，任务结果组装和素材落盘移到 tasks/profileTaskResult.ts。
-  "src/workbench/generationCanvas/nodes/BaseGenerationNode.tsx": 725, // …→ 734（2026-08-09）→ 725（2026-08-22 节点标题统一外置并删除旧图内标题）
+  "electron/runtime.ts": 438, // 450 → 438，提交前的任务校验归入 tasks/taskRequest.ts。
+  "src/workbench/generationCanvas/nodes/BaseGenerationNode.tsx": 634, // 645 → 634，选择和新建提醒由 NodeFrame 单独渲染。
   // PR#21 白板节点引入（2026-06-25）：WhiteboardDrawingTool（1032）与 WhiteboardLeaferCanvas（3406）两巨壳
   // 已按 Rule 9 全部拆完、双双出白名单。LeaferCanvas → whiteboardCanvasTypes/Export/NodeOps/Geometry 四纯模块
   // + whiteboardSceneRender（渲染树）+ useWhiteboardDrawing/BoxSelection/SelectionActions/SceneSync 四交互 hook，

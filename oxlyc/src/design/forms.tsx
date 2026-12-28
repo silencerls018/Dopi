@@ -24,7 +24,7 @@ export type DesignNumberInputProps = NumberInputProps
 export type DesignSegmentedControlProps = SegmentedControlProps
 export type DesignSwitchProps = SwitchProps
 
-export function DesignCheckbox({ className, radius = 'sm', ...props }: DesignCheckboxProps): JSX.Element {
+export function DesignCheckbox({ className, radius = 'sm', ...props }: DesignCheckboxProps): React.JSX.Element {
   const rootClassName = cn(
     'tc-design-checkbox',
     'text-body-sm',
@@ -34,7 +34,7 @@ export function DesignCheckbox({ className, radius = 'sm', ...props }: DesignChe
   return <Checkbox {...props} className={rootClassName} radius={radius} />
 }
 
-export function DesignFileInput({ className, radius = 'sm', ...props }: DesignFileInputProps): JSX.Element {
+export function DesignFileInput({ className, radius = 'sm', ...props }: DesignFileInputProps): React.JSX.Element {
   const rootClassName = cn(
     'tc-design-file-input',
     'text-body-sm',
@@ -44,7 +44,7 @@ export function DesignFileInput({ className, radius = 'sm', ...props }: DesignFi
   return <FileInput {...props} className={rootClassName} radius={radius} />
 }
 
-export function DesignTextInput({ className, radius = 'sm', ...props }: DesignTextInputProps): JSX.Element {
+export function DesignTextInput({ className, radius = 'sm', ...props }: DesignTextInputProps): React.JSX.Element {
   const rootClassName = cn(
     'tc-design-text-input',
     'text-body-sm',
@@ -54,7 +54,7 @@ export function DesignTextInput({ className, radius = 'sm', ...props }: DesignTe
   return <TextInput {...props} className={rootClassName} radius={radius} />
 }
 
-export function DesignTextarea({ className, radius = 'sm', autosize = true, ...props }: DesignTextareaProps): JSX.Element {
+export function DesignTextarea({ className, radius = 'sm', autosize = true, ...props }: DesignTextareaProps): React.JSX.Element {
   const rootClassName = cn(
     'tc-design-textarea',
     'text-body-sm',
@@ -64,7 +64,7 @@ export function DesignTextarea({ className, radius = 'sm', autosize = true, ...p
   return <Textarea {...props} autosize={autosize} className={rootClassName} radius={radius} />
 }
 
-export function DesignNumberInput({ className, radius = 'sm', ...props }: DesignNumberInputProps): JSX.Element {
+export function DesignNumberInput({ className, radius = 'sm', ...props }: DesignNumberInputProps): React.JSX.Element {
   const rootClassName = cn(
     'tc-design-number-input',
     'text-body-sm',
@@ -78,7 +78,7 @@ export function DesignSegmentedControl({
   className,
   radius = 'sm',
   ...props
-}: DesignSegmentedControlProps): JSX.Element {
+}: DesignSegmentedControlProps): React.JSX.Element {
   const rootClassName = cn(
     'tc-design-segmented-control',
     'text-body-sm',
@@ -94,7 +94,7 @@ export function DesignSwitch({
   size = 'md',
   onLabel = '✓',
   ...props
-}: DesignSwitchProps): JSX.Element {
+}: DesignSwitchProps): React.JSX.Element {
   const rootClassName = cn(
     'tc-design-switch',
     'text-body-sm',

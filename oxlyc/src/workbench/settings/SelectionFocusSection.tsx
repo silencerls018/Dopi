@@ -12,7 +12,7 @@ import {
 import { AppearanceLandscape } from './AppearanceLandscape'
 import './canvasAppearanceSettings.css'
 
-export function SelectionFocusSection(): JSX.Element {
+export function SelectionFocusSection(): React.JSX.Element {
   const { t } = useTranslation()
   const name = useId()
   const selected = useSelectionFocusMode()

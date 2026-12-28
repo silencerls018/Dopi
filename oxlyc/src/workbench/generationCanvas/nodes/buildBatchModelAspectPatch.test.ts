@@ -35,7 +35,7 @@ describe('MD batch model and aspect settings', () => {
       ] },
     ] } }
     expect(markdownBatchAspectSettings('image', model, '6:11'))
-      .toEqual({ options: [...originalRatios, '9:21'], value: '9:16', supported: ['9:16', '9:21'] })
+      .toEqual({ options: [...originalRatios, '1:2', '9:21'], value: '9:16', supported: ['9:16', '1:2', '9:21'] })
   })
 
   it.each(['ratio', 'size', 'aspect_ratio', 'image_size'])(

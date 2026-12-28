@@ -12,10 +12,10 @@ export function ConversationHistoryPopover({
   onClose,
   children,
 }: {
-  anchorRef: React.RefObject<HTMLElement>
+  anchorRef: React.RefObject<HTMLElement | null>
   onClose: () => void
   children: React.ReactNode
-}): JSX.Element {
+}): React.JSX.Element {
   const popRef = React.useRef<HTMLDivElement>(null)
   const [pos, setPos] = React.useState<{ top: number; left: number } | null>(null)
 

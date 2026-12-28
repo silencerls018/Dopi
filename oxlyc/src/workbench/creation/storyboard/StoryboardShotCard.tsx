@@ -38,7 +38,7 @@ type Props = {
   onDragEnd?: () => void
 }
 
-export default function StoryboardShotCard(props: Props): JSX.Element {
+export default function StoryboardShotCard(props: Props): React.JSX.Element {
   const { t } = useTranslation()
   const { shot, anchors, modelOptions, danglingIds, onUpdate, onToggleAnchor, onRemove, promptInvalid, onApplyParamsToAll } = props
   const [pickerOpen, setPickerOpen] = React.useState(false)

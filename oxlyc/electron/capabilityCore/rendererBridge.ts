@@ -40,8 +40,9 @@ function notifyGenerationActivity(): void {
 }
 
 /** Track the actual job even while another project is open or the renderer reloads. */
-export async function followCanvasGeneration<T>(projectId: string, canvasId: string | undefined, job: Promise<T>): Promise<T> {
-  const owner = { projectId, canvasId: !canvasId || canvasId === 'legacy' ? 'canvas-1-1' : canvasId }
+export async function followCanvasGeneration<T>(projectId: string, canvasId: string | undefined,
+  { runId, mediaKind }: Required<Pick<GenerationCanvasScope, 'runId' | 'mediaKind'>>, job: Promise<T>): Promise<T> {
+  const owner = { projectId, canvasId: !canvasId || canvasId === 'legacy' ? 'canvas-1-1' : canvasId, runId, mediaKind }
   activeGenerations.add(owner)
   notifyGenerationActivity()
   try {

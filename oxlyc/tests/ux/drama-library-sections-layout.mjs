@@ -88,14 +88,6 @@ export async function verifyLibrarySectionsLayout(app, page, exampleJson, errors
     await reachable(button('备份资产库', management))
     await click(name, management)
   }
-  const productionTool = async name => {
-    const tools = lib.locator('details.drama-production-tools')
-    const trigger = tools.locator(':scope > summary')
-    await reachable(trigger)
-    await trigger.click()
-    await click(name, tools)
-    assert.equal(await tools.getAttribute('open'), null)
-  }
   const sizes = [[1280, 760, 1], [1024, 640, 1.25], [800, 560, 1.5], [640, 480, 1.5]]
   async function resize(width, height, zoom) {
     const size = await host.evaluate((win, { width, height, zoom }) => {
@@ -132,7 +124,7 @@ export async function verifyLibrarySectionsLayout(app, page, exampleJson, errors
   await click('关闭提示')
   for (const size of sizes) {
     await resize(...size)
-    await click('资产列表')
+    await click('总览')
     if (size[0] === 1280) {
       const progress = lib.getByRole('progressbar', { name: '全剧选图进度' })
       assert.equal(await progress.evaluate(el => el.value), 0)
@@ -162,7 +154,7 @@ export async function verifyLibrarySectionsLayout(app, page, exampleJson, errors
     await reachable(identity.getByRole('button', { name: /拆分|创建/ }).last())
     await click('关闭', identity)
 
-    await productionTool('补漏')
+    await menu('资产补漏')
     const supplement = lib.getByRole('region', { name: '资产补漏' })
     await click('复核本场', supplement)
     await supplement.getByLabel('本场剧本原文').fill('窗外是一座车站。')
@@ -170,7 +162,7 @@ export async function verifyLibrarySectionsLayout(app, page, exampleJson, errors
     await fitsWidth(supplement)
     await click('关闭', supplement)
 
-    await productionTool('道具制作取舍')
+    await menu('道具制作取舍')
     const propSheet = lib.locator('.drama-sheet').filter({ has: child.getByRole('heading', { name: '道具制作取舍' }) })
     const resolved = propSheet.locator('summary').filter({ hasText: '查看已分类道具' })
     if (await resolved.count()) await resolved.click()
@@ -178,7 +170,7 @@ export async function verifyLibrarySectionsLayout(app, page, exampleJson, errors
     await reachable(propSheet.getByRole('button', { name: '单独做道具' }).last())
     await click('关闭', propSheet)
 
-    await click('分析剧本')
+    await menu('分析剧本')
     const script = lib.getByRole('region', { name: '用全场次总表拆剧本' })
     await script.getByRole('textbox', { name: '剧本原文' }).fill('场一。雨夜的站台。')
     await script.locator('summary').filter({ hasText: '分析设置' }).click()
@@ -189,9 +181,14 @@ export async function verifyLibrarySectionsLayout(app, page, exampleJson, errors
     await click('人物关系')
     const graph = lib.getByRole('region', { name: '人物关系' })
     await fitsWidth(graph)
-    await graph.getByLabel('聚焦人物').selectOption({ index: 1 })
+    await graph.getByRole('combobox', { name: '聚焦人物', exact: true }).selectOption('ZHOU')
+    await fitsWidth(graph.locator('.dr-focus-map'))
+    await click('全剧总览', graph)
+    await fitsWidth(graph.locator('.dr-rel-directory'))
+    await click('查看连线图', graph)
     await click('放大关系图', graph)
     await click('重置关系图布局', graph)
+    await click('人物聚焦', graph)
     await reachable(graph.locator('aside button').first())
     await click('按场制作')
     const production = lib.getByRole('region', { name: '按场制作' })
@@ -226,10 +223,10 @@ export async function verifyLibrarySectionsLayout(app, page, exampleJson, errors
     await fitsWidth(report.locator('.dr-report-scroll'))
     await click('制作本场', report)
     await production.waitFor()
-    await click('资产列表')
+    await click('资产档案')
     console.log('Verified categories, scrollable library and menus, identity, supplement, script analysis, graph, scene production and report at', size)
   }
-  await click('分析剧本')
+  await menu('分析剧本')
   await click('已有工作稿')
   await lib.getByLabel('原版工作稿 JSON', { exact: true }).setInputFiles(exampleJson)
   await click('校核并预览')

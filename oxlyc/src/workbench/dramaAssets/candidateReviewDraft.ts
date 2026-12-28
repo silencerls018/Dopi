@@ -1,3 +1,4 @@
+import { flowLabel } from './assetFlowLabels'
 import { activeDramaGenerationAssets, addDramaCandidate, canReviewDramaImages, selectDramaImage, type DramaGenerationRecord } from './generation'
 import { isProductionAsset } from '../../../electron/shared/drama/productionRules'
 import { isDramaImageKey } from '../../../electron/shared/drama/managedImageKey'
@@ -18,9 +19,9 @@ export function clearProvisionalChoice(doc: LibraryDocument | null, projectId: s
   const record = doc?.generation[assetId]
   const current = record?.provisional
   if (!doc || !record || !current || projectId !== image.projectId || !sameImage(current, image) ||
-      !doc.library.assets.some(asset => asset.id === assetId && !asset.archived)) throw Error('暂用图已变化，请重新打开选图。')
+      !doc.library.assets.some(asset => asset.id === assetId && !asset.archived)) throw Error(flowLabel('暂用图已变化，请重新打开选图。'))
   if (record.status === 'running' || record.status === 'recoverable' || activeDramaGenerationAssets(projectId)?.has(assetId)) {
-    throw Error('请先完成或找回当前生成任务。')
+    throw Error(flowLabel('请先完成或找回当前生成任务。'))
   }
   const status = record.status === 'failed' ? 'failed' : record.selected ? 'ready' : 'review'
   const next: DramaGenerationRecord = { ...record, status, provisional: undefined, history: addDramaCandidate(record.history ?? [], current) }
@@ -28,22 +29,22 @@ export function clearProvisionalChoice(doc: LibraryDocument | null, projectId: s
 }
 
 export function dramaCandidateRemovalIssue(record: DramaGenerationRecord | undefined, image: DramaImageRef): string | undefined {
-  if (!record || !image.mediaKey) return '候选图已移除或发生变化，请重新选择。'
-  if (record.status === 'running' || record.status === 'recoverable') return '请先完成或找回当前生成任务。'
-  if (sameImage(record.selected, image)) return '请先选定另一张定稿图，再移除这张图片。'
+  if (!record || !image.mediaKey) return flowLabel('候选图已移除或发生变化，请重新选择。')
+  if (record.status === 'running' || record.status === 'recoverable') return flowLabel('请先完成或找回当前生成任务。')
+  if (sameImage(record.selected, image)) return flowLabel('请先选定另一张定稿图，再移除这张图片。')
   const versions = [record.selected, record.provisional, ...(record.history ?? [])]
-  if (!versions.some(version => sameImage(version, image))) return '候选图已移除或发生变化，请重新选择。'
+  if (!versions.some(version => sameImage(version, image))) return flowLabel('候选图已移除或发生变化，请重新选择。')
   if (versions.some(version => version?.projectId === image.projectId && version.mediaKey !== image.mediaKey &&
       record.turnaroundSources?.[version.mediaKey] === image.mediaKey)) {
-    return '这张底图仍用于三视图，请先移除由它生成的三视图。'
+    return flowLabel('这张底图仍用于三视图，请先移除由它生成的三视图。')
   }
 }
 
 /** Remove an asset's association with the image. Canvas references and shared on-disk media remain independent. */
 export function removeDramaCandidate(doc: LibraryDocument | null, projectId: string, assetId: string, image: DramaImageRef): LibraryDocument {
-  if (!doc || !doc.library.assets.some(asset => asset.id === assetId && !asset.archived)) throw Error('资产已归档或移除，请重新选择。')
-  if (image.projectId !== projectId) throw Error('候选图不属于当前项目。')
-  if (activeDramaGenerationAssets(projectId)?.has(assetId)) throw Error('请先完成当前生成任务。')
+  if (!doc || !doc.library.assets.some(asset => asset.id === assetId && !asset.archived)) throw Error(flowLabel('资产已归档或移除，请重新选择。'))
+  if (image.projectId !== projectId) throw Error(flowLabel('候选图不属于当前项目。'))
+  if (activeDramaGenerationAssets(projectId)?.has(assetId)) throw Error(flowLabel('请先完成当前生成任务。'))
   const record = doc.generation[assetId]
   const issue = dramaCandidateRemovalIssue(record, image)
   if (issue) throw Error(issue)
@@ -105,13 +106,13 @@ export async function unavailableCandidate(doc: LibraryDocument, projectId: stri
 }
 
 function assertUnchanged(doc: LibraryDocument, id: string, expected?: CandidateChoice) {
-  if (!sameChoice(doc.candidateReviewChoices?.[id], expected)) throw Error('这项选图已更新，请核对后再试。')
+  if (!sameChoice(doc.candidateReviewChoices?.[id], expected)) throw Error(flowLabel('这项选图已更新，请核对后再试。'))
 }
 
 export function setCandidateChoice(doc: LibraryDocument, projectId: string, id: string,
   expected: CandidateChoice | undefined, next?: CandidateChoice): LibraryDocument {
   assertUnchanged(doc, id, expected)
-  if (next && !candidateImage(doc, projectId, id, next)) throw Error('候选图或定稿已变化，请重新选择。')
+  if (next && !candidateImage(doc, projectId, id, next)) throw Error(flowLabel('候选图或定稿已变化，请重新选择。'))
   const choices = { ...doc.candidateReviewChoices }
   if (next) choices[id] = next
   else delete choices[id]
@@ -125,7 +126,7 @@ export function commitCandidateChoices(doc: LibraryDocument, projectId: string, 
   for (const [id, choice] of Object.entries(shown)) {
     assertUnchanged(doc, id, choice)
     const image = candidateImage(doc, projectId, id, choice)
-    if (!image) throw Error('候选图或定稿已变化，请核对后再保存。')
+    if (!image) throw Error(flowLabel('候选图或定稿已变化，请核对后再保存。'))
     generation[id] = selectDramaImage(generation[id], image)
     delete choices[id]
   }

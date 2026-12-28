@@ -6,7 +6,7 @@ import { cn } from '../../utils/cn'
 import type { useAssetBrowserUpload } from './useAssetBrowserUpload'
 
 export function AssetBrowserUploadButton({ disabled, uploading, category, accept, upload }:
-  ReturnType<typeof useAssetBrowserUpload>['buttonProps']): JSX.Element {
+  ReturnType<typeof useAssetBrowserUpload>['buttonProps']): React.JSX.Element {
   const { t } = useTranslation()
   const inputRef = React.useRef<HTMLInputElement>(null)
   return (

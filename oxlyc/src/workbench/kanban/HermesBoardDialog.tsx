@@ -11,7 +11,7 @@ export function HermesBoardDialog({
 }: {
   projectId?: string | null
   onClose: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   useTranslation()
   const frame = React.useRef<HTMLIFrameElement>(null)
   const [board, setBoard] = React.useState('')

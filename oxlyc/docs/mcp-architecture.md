@@ -43,6 +43,14 @@
 5. **业务执行**。`dispatcher.ts` 路由到画布、剧组和任务模块。`gateway.ts` 协调 renderer 与磁盘，`capabilityApplyHandler.ts` 访问实际画布 store。`canvasContext.ts`、`canvasMutation.ts` 和 `canvasRevision.ts` 共享真实文档。`mcpErrors.ts` 和 `mcpCanvasResults.ts` 将业务结果变成客户端可消费的回执。
 6. **原生助手**。`ai/nativeCanvas/canvasDirectory.ts` 保留目录与执行入口，按需提供本轮可用的参数。已保存会话会依赖原生注册信息，不能随意改变其指纹。服务端执行仍按连接和最新回合授权核对。
 
+### 桌面端接入流程
+
+「设置 → 画布 MCP」按需加载 `CanvasMcpSection`，通过 `mcpInfoAsync` 读取本机状态。旧入口共用 `ConnectAssistantCard`。`canvasMcpClients.ts` 根据当前助手、已保存的权限和未保存的选择，从主进程生成的模板中选取一份。新接入默认完整操作和全部工具。切换助手丢弃草稿，模板不包含用户现有文件中的其他服务、密钥或自定义启动命令。
+
+- Codex、Claude Code、Cursor 支持显式合并和撤销。用户没有修改权限时不传入覆盖值，写入前从磁盘重新读取已有策略。无法确定原策略时标记当前客户端的 `configIssue`，禁止一键覆盖和复制猜测的权限。WorkBuddy、Qoder 与其他客户端使用独立生成的 JSON 模板，Dopi 不读取它们的配置。
+- `verifyMcpTemplate` 只接收两个布尔值。`verifyMcp` 对比现有启动配置。两者都用当前应用自身完成 stdio 握手与工具发现，不执行用户文件指定的命令。超时可直接重试，只有启动配置过期时才提示重新接入。最终验证由外部助手查询实时选区完成。
+- 新增手动接入指引可在 `canvasMcpClients.ts`、`ConnectAssistantCard.tsx` 和 `locales/canvasMcp.ts` 扩展。新增自动写入能力还需在主进程限定客户端、固定路径、定义合并规则，并验证备份、撤销和原审批设置。
+
 ### 连接与授权矩阵
 
 | 入口 | 绑定与能力 | 失效时的处理 |

@@ -10,13 +10,15 @@ export const dramaLibraryLink = (projectId: string, taskId?: string) => 'https:/
   + (isDramaTaskId(taskId) ? '?task=' + taskId : '')
 
 export const dramaPromptPreviewLink = (projectId: string) => dramaLibraryLink(projectId) + '?panel=rewrite'
-export type DramaLibraryRequest = { taskId?: string; openSkill?: boolean; openRewrite?: boolean; assetId?: string }
+export const dramaMissingPreviewLink = (projectId: string) => dramaLibraryLink(projectId) + '?panel=missing-images'
+export type DramaLibraryRequest = { taskId?: string; openSkill?: boolean; openRewrite?: boolean; openMissing?: boolean; assetId?: string }
 
 export function readDramaLibraryLink(href: string | undefined, projectId: string): ({ projectId: string } & DramaLibraryRequest) | null {
   if (!href || !projectId) return null
   const base = dramaLibraryLink(projectId)
   if (href === base) return { projectId }
   if (href === dramaPromptPreviewLink(projectId)) return { projectId, openRewrite: true }
+  if (href === dramaMissingPreviewLink(projectId)) return { projectId, openMissing: true }
   const taskId = href.slice((base + '?task=').length)
   return href.startsWith(base + '?task=') && isDramaTaskId(taskId) ? { projectId, taskId } : null
 }
@@ -31,7 +33,11 @@ export const canvasBreakdownGuidance = [
   '只按实际回执简短报告结果，只有 published 才能说已入库。遇到待核对项，告知数量及全剧资产库入口，不重做拆解。',
 ].join('')
 
-const publicationGuidance = '画布拆解以最后一次 submit 或复用任务的 start 返回值为准。已入库的任务不再 publish。用户明确要求把已有分析清单加入全剧资产库时，本轮先查原任务 status(taskId)。已收齐且为 analysis 时，核对原话和 edit 操作，直接调用 publish，顶层传同一 taskId 和 status 返回的 revision，保留空提示词和已有图片。查询进度、要求草稿或仅铺到画布时不得入库。ready 仍由用户预览确认。项目 BOT 仅交稿。'
+const publicationGuidance = [
+  '画布拆解以最后一次 submit 或复用任务的 start 返回值为准。普通拆解追加。用户要重新扫描时重新 start，不接续旧稿。按用户原话决定整剧替换或保图替换，由程序备份后一次切换。不先删卡，不手动改场号绕过冲突。',
+  '用户明确要求采用已有清单，先查本轮原任务 status(taskId)，核对 edit 操作，再用同一 taskId 和 revision 调用 publish。普通已入库任务不重复发布。选择按钮必须写明替换范围及是否保留原图。不把查询、草稿或仅铺到画布当作入库授权。ready 由用户预览确认。项目 BOT 仅交稿。',
+  '只想补缺图时用 missing_images。拆解后需补缺图时先确认已入库，再转达 missingPreviewLink 和数量。已有图、候选或正在制作的跳过。链接是核对入口，到资产库确认才提交，不在画布重复生图。未匹配图说明可从备份取回。',
+].join('')
 
 export const analysisContinuationGuidance = '用户要继续全剧资产分析、补交剩余场次，或接着本对话未完成的拆解说「继续」时，用 ' + DRAMA_ANALYSIS_TOOL + ' 的 status 查当前进度。优先用用户指定或本聊天回执确认的 taskId。没有 ID 时先列当前项目 status，按剧本、范围和进度匹配 collecting 任务，多项仍匹配就请用户选择。沿用任务保存的剧本、模式和写词 Skill。status.recovery 优先于 next，读它列出的 draftPath、sourcePath 和修订规则，只修正原任务的报错分段。按原 unitId 提交，每次依据 submit 回执继续，仍 collecting 且没有当前段时再取 next。' + canvasMaterialGuidance
 
@@ -72,10 +78,10 @@ export const botDramaAnalysisCatalog = {
 const draftSchema = botDramaAnalysisCatalog.inputSchema
 export const dramaAnalysisTool = {
   name: DRAMA_ANALYSIS_TOOL,
-  description: botDramaAnalysisCatalog.description + ' 画布用户明确要求将分析清单入库时，先查 status(taskId)，对已收齐的 analysis 调用 publish(taskId, revision)，保留空提示词。',
+  description: botDramaAnalysisCatalog.description + ' 重新扫描用 start，现有清单先查 status(taskId) 再 publish(taskId, revision)。替换及保图按用户原话执行。missing_images 只预览缺图与补图入口。',
   inputSchema: { ...draftSchema, properties: {
     ...draftSchema.properties,
-    action: { type: 'string', enum: [...draftSchema.properties.action.enum, 'publish'] },
+    action: { type: 'string', enum: [...draftSchema.properties.action.enum, 'publish', 'missing_images'] },
     revision: { type: 'integer', minimum: 1, description: 'publish 必填，取本轮 status(taskId) 返回的该任务版本。' },
   } },
   method: DRAMA_ANALYSIS_METHOD,

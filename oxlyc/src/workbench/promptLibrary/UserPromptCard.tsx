@@ -22,7 +22,7 @@ export const UserPromptCard = React.memo(function UserPromptCard({
   onEdit,
   onSendToCanvas,
   onDelete,
-}: Props): JSX.Element {
+}: Props): React.JSX.Element {
   const { t } = useTranslation()
   const [menu, setMenu] = React.useState<{ x: number; y: number } | null>(null)
   const closeMenu = React.useCallback(() => setMenu(null), [])

@@ -40,7 +40,7 @@ export type DesktopOnboardingBridge = {
     authType?: 'none' | 'bearer' | 'x-api-key' | 'query'
     providerKind?: ProviderKind
     headers?: Record<string, string>
-    models: Array<{ modelKey: string; labelZh?: string; kind: 'text' | 'image' | 'video' | 'audio' | 'model3d' }>
+    models: Array<{ modelKey: string; labelZh?: string; kind: 'text' | 'image' | 'video' | 'audio' }>
   }) => AdapterResponse
   adapterGet: (payload: { runId: string }) => AdapterResponse
   adapterLatest: (payload: { vendorKey: string }) => AdapterResponse

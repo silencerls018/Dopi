@@ -1,5 +1,8 @@
 // Shared renderer/main-process copy. Source strings are stable for stored metadata.
 export const uiWorkbench = {
+  "projectAssetLibrary": {"zh":"全剧资产库","en":"Project asset library"},
+  "projectBoardEntry": {"zh":"看板","en":"Board"},
+  "openProjectBoard": {"zh":"打开项目看板","en":"Open project board"},
   "seekOnWaveform": {"zh":"点击定位，左右拖动调节进度","en":"Click to seek or drag to scrub"},
   "playOnCanvasWaveform": {"zh":"点击波形从该处播放，左右拖动调节进度。按空格或点击画布空白处暂停。","en":"Click the waveform to play from that point, or drag to scrub. Press Space or click the empty canvas to pause."},
   "moveAudioNode": {"zh":"拖动音频块","en":"Drag to move audio"},

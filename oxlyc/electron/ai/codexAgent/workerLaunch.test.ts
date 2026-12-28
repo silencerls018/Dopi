@@ -20,9 +20,32 @@ function fixture(onRequest: (request: Record<string, unknown>, send: (frame: unk
 }
 function reply(request: Record<string, unknown>, send: (frame: unknown) => void) {
   if (request.method === 'initialize') send({ id: request.id, result: {} });
-  if (request.method === 'thread/start') send({ id: request.id, result: { thread: { id: 'thread-fixture' } } });
+  if (request.method === 'thread/start') {
+    const { model, config } = request.params as { model?: string; config?: { model_reasoning_effort?: string } };
+    send({ id: request.id, result: { thread: { id: 'thread-fixture' }, model, reasoningEffort: config?.model_reasoning_effort } });
+  }
 }
 describe('Codex public protocol adapter', () => {
+  it('keeps advertised modes and never applies a default that the model does not advertise', async () => {
+    const f = fixture((request, send) => {
+      reply(request, send);
+      if (request.method === 'model/list') send({ id: request.id, result: { data: [{ model: 'writer',
+        defaultReasoningEffort: 'medium', supportedReasoningEfforts: ['low', 'ultra', 'persistent', 'not valid'].map(reasoningEffort => ({ reasoningEffort })),
+      }] } });
+    });
+    const [model] = await listCodexModels('fixture', 1000, f.launch);
+    expect(model.supportedReasoningEfforts?.map(e => e.reasoningEffort)).toEqual(['low', 'ultra', 'persistent']);
+    expect(model.defaultReasoningEffort).toBeUndefined();
+  });
+  it('does not submit text when Codex silently changes the requested effort', async () => {
+    const f = fixture((request, send) => {
+      if (request.method === 'thread/start') send({ id: request.id, result: { thread: { id: 'other' }, reasoningEffort: 'high' } });
+      else reply(request, send);
+    });
+    await expect(runCodexText('fixture', 'test', '', () => {}, new AbortController().signal, 1000,
+      { tools: [], required: false }, 'model', f.launch, [], 'low')).rejects.toThrow('未确认所选推理强度');
+    expect(f.requests.some(r => r.method === 'turn/start')).toBe(false);
+  });
   it('flags a bundled list after an online refresh failure without copying diagnostics', async () => {
     const f = fixture((request, send) => {
       reply(request, send);
@@ -87,7 +110,7 @@ describe('Codex public protocol adapter', () => {
     await runCodexText('fixture', 'question', 'role instruction', value => { text += value; }, new AbortController().signal, 1000, { tools: [], required: false }, 'chosen-model', f.launch, [], 'high');
     expect(text).toBe('hello');
     expect(f.requests.find(request => request.method === 'thread/start')?.params).toMatchObject({ model: 'chosen-model',
-      ephemeral: true, sandbox: 'read-only', approvalPolicy: 'never', developerInstructions: 'role instruction', dynamicTools: [] });
+      config: { model_reasoning_effort: 'high' }, ephemeral: true, sandbox: 'read-only', approvalPolicy: 'never', developerInstructions: 'role instruction', dynamicTools: [] });
     expect(codexTextArgs()).toContain('forced_login_method="chatgpt"');
     expect(codexTextArgs()).toContain('mcp_servers={}');
     expect(f.requests.find(request => request.method === 'turn/start')?.params).toMatchObject({ effort: 'high' });

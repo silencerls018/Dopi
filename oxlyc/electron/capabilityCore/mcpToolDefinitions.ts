@@ -2,7 +2,7 @@ import { canvasVideoTool } from '../shared/canvasVideoTool'
 import { canvasWorkspaceTool } from '../shared/canvasWorkspace'
 import { canvasFileTool } from '../shared/canvasFileTool'
 import { canvasResourceTools } from './mcpCanvasResources'
-import { canvasControlActions, canvasDraftCategoryField, canvasNodeKinds, canvasZoomRange } from '../shared/canvasControl'
+import { canvasControlActions, canvasDraftCategoryField, creatableCanvasNodeKinds, canvasZoomRange } from '../shared/canvasControl'
 import { CREW_DELIVERY_HELP, CREW_ROLES } from './crewDeliveryContract'
 import { dramaAnalysisTool } from '../shared/dramaAnalysisTool'
 import { shotModelAskDescription, shotModelPickerSchema } from '../shared/shotModelPicker'
@@ -167,7 +167,7 @@ export const TOOLS = [
           items: {
             type: 'object',
             properties: {
-              kind: { type: 'string', enum: [...canvasNodeKinds], description: '与 Dopi 画布编辑器一致的节点类型。默认 text。' },
+              kind: { type: 'string', enum: [...creatableCanvasNodeKinds], description: '与 Dopi 画布编辑器一致的节点类型。默认 text。' },
               categoryId: canvasDraftCategoryField,
               title: { type: 'string' },
               prompt: { type: 'string' },

@@ -433,7 +433,7 @@ export const enCreationAi = {
       short: 'Storyboard',
       title: 'Storyboard text',
       description:
-        'Draft a text-only storyboard in the document. To split the story into canvas shots for generation, ask to “split into shots” or use the suggested card.',
+        'Draft a text-only storyboard in the document, with 15 seconds per episode. To create shots on the canvas, ask to “split into shots” or use the suggested card.',
     },
     seedance: {
       label: 'Prompts',

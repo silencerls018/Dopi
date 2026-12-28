@@ -1,6 +1,6 @@
 import { isCanvasAssistantRole } from '../shared/canvasAssistant'
 import { CREATION_HISTORY_ID, creationHistoryLabel, creationHistoryRecords } from '../shared/creationHistory'
-import { canvasRequestTarget, canvasRetrySelection, sanitizeCanvasQueue, sanitizeCanvasWires, type BlockingShotTarget, type CanvasAssistantWire, type CanvasQueuedMessage } from '../shared/canvasAssistantQueue'
+import { canvasRequestTarget, canvasRetrySelection, sanitizeCanvasQueue, sanitizeCanvasUnread, sanitizeCanvasWires, type BlockingShotTarget, type CanvasAssistantWire, type CanvasQueuedMessage } from '../shared/canvasAssistantQueue'
 import type { NativeCanvasMessageSkill } from '../shared/nativeCanvas'
 import { sanitizeCanvasChatActivities, sanitizeCanvasChatReferences, sanitizeCanvasChoiceReply, type CanvasChatActivity, type CanvasChatReference, type CanvasChoiceReply } from '../shared/canvasChat'
 import { sanitizePersistedCanvasAttachments, type PersistedCanvasAttachment } from '../shared/canvasAttachments'
@@ -31,6 +31,7 @@ export type PersistedThread = {
   messages: PersistedMessage[]
   canvasQueue?: CanvasQueuedMessage[]
   canvasWires?: CanvasAssistantWire[]
+  canvasUnread?: string[]
   doubaoAccountKey?: string
 }
 export type PersistedArea = { activeId: string | null; threads: PersistedThread[] }
@@ -110,12 +111,15 @@ function sanitizeThread(value: unknown, doubao: boolean, creation: boolean): Per
   }
   const canvasQueue = Array.isArray(rec.canvasQueue) ? sanitizeCanvasQueue(rec.canvasQueue) : undefined
   const canvasWires = sanitizeCanvasWires(rec.canvasWires)
+  const messages = sanitizeMessages(rec.messages)
+  const canvasUnread = sanitizeCanvasUnread(rec.canvasUnread, messages)
   return {
     id: rec.id,
     title: typeof rec.title === 'string' ? rec.title : '',
     createdAt,
     updatedAt,
-    messages: sanitizeMessages(rec.messages),
+    messages,
+    ...(canvasUnread.length && { canvasUnread }),
     ...(canvasQueue ? { canvasQueue } : {}),
     ...(canvasWires.length ? { canvasWires } : {}),
     ...(doubao && isDoubaoAccountKey(rec.doubaoAccountKey) ? { doubaoAccountKey: rec.doubaoAccountKey } : {}),

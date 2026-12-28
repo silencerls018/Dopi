@@ -24,7 +24,7 @@ export function DesignEmptyState({
   action,
   density = 'panel',
   className,
-}: DesignEmptyStateProps): JSX.Element {
+}: DesignEmptyStateProps): React.JSX.Element {
   return (
     <div
       className={cn(

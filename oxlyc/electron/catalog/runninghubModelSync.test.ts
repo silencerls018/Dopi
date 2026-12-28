@@ -6,11 +6,13 @@ vi.mock('electron', async () => ({ app: { getPath: () => process.env.OXLYC_SETTI
 vi.mock('../hardenedFetch', () => ({ hardenedFetch: vi.fn() }))
 vi.mock('./runninghubAccessCheck', () => ({ checkRunningHubStandardAccess: vi.fn(async () => ({ status: 'allowed', apiType: 'SHARED', checkedAt: '2026-10-24T00:00:00.000Z' })) }))
 import { hardenedFetch } from '../hardenedFetch'
+import { selectExecutableModel, selectTaskMapping } from './types'
+import { listModelCatalogModels, listModelCatalogMappings, setModelCatalogModelsEnabled, getModelCatalogHealth } from './catalogStore'
 import { readCatalog, mutateCatalog, upsertModelCatalogVendorApiKey, clearModelCatalogVendorApiKey } from './catalogStore'
 import { compileRunningHubEndpoint, resolveSyncedRunningHubArchetype } from './runninghubSchema'
 import { planRunningHubCatalog, RUNNINGHUB_REGISTRY_URL, syncRunningHubModels } from './runninghubModelSync'
 import { buildProfileHttpRequest } from './profileHttpRequest'
-import { RUNNINGHUB_VENDOR_SEED } from './runninghub3d'
+import { RUNNINGHUB_VENDOR_SEED } from './runninghubShared'
 import { RUNNINGHUB_IMAGE_CURATED_MAPPINGS } from './runninghubImages'
 import { applyBuiltinSeeds } from './seedBuiltins'
 import { valuesFromMapping } from '../tasks/responseParsing'
@@ -44,6 +46,35 @@ beforeEach(async () => {
 afterEach(() => { vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true }) })
 
 describe('RunningHub official catalog refresh', () => {
+  it('preserves historical model records without seeding, enabling or dispatching them', async () => {
+    const archived = { vendorKey: 'runninghub', modelKey: 'legacy-mesh', kind: 'model3d', enabled: true }
+    const entry = { ...text, output_type: '3d', endpoint: 'legacy-mesh/text-to-3d' }
+    expect(compileRunningHubEndpoint(entry)).toBeNull()
+    expect(readCatalog().models.some(model => model.kind === 'model3d')).toBe(false)
+    const before = getModelCatalogHealth()
+    mutateCatalog(tx => {
+      tx.upsertModel(archived)
+      tx.upsertMapping({ ...archived, taskKind: 'text_to_3d', create: { method: 'POST', path: '/legacy' }, query: { method: 'GET', path: '/old-result' } })
+    })
+    const saved = readCatalog()
+    const oldModel = saved.models.find(model => model.modelKey === archived.modelKey)
+    const oldMapping = saved.mappings.find(mapping => mapping.modelKey === archived.modelKey)
+    expect(oldModel).toMatchObject(archived)
+    expect(oldMapping?.query?.path).toBe('/old-result')
+    expect(listModelCatalogModels().some(model => model.modelKey === archived.modelKey)).toBe(false)
+    expect(listModelCatalogMappings().some(mapping => mapping.modelKey === archived.modelKey)).toBe(false)
+    expect(getModelCatalogHealth()).toEqual(before)
+    expect(selectExecutableModel(saved.models, archived.vendorKey, archived.modelKey)).toBeUndefined()
+    // Only an explicitly typed historical receipt can resolve the old model and its poll route.
+    expect(selectExecutableModel(saved.models, archived.vendorKey, archived.modelKey, 'model3d')).toEqual(oldModel)
+    expect(selectTaskMapping(saved.mappings, archived.vendorKey, 'text_to_3d', archived.modelKey)).toEqual(oldMapping)
+    expect(() => setModelCatalogModelsEnabled([archived])).toThrow()
+    vi.mocked(hardenedFetch).mockResolvedValueOnce({ bytes: Buffer.from(JSON.stringify([...rows, entry])) } as never)
+    expect(await syncRunningHubModels()).toMatchObject({ ok: true, skipped: 2 })
+    expect(readCatalog().models).toContainEqual(oldModel)
+    expect(readCatalog().mappings).toContainEqual(oldMapping)
+  })
+
   it('repairs an optional-reference text endpoint in place and keeps its disabled mapping', async () => {
     const endpoint = compileRunningHubEndpoint(youchuanV82)!
     endpoint.mode = { ...endpoint.mode, id: 'edit', intent: 'character', transportTaskKind: 'image_edit' }

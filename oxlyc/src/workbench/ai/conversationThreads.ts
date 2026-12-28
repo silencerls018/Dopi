@@ -4,7 +4,7 @@
 // 同步进活动线程;运行中的占位消息保留在内存，序列化时才过滤，保证首个 token 能按 id 写回。
 import type { WorkbenchAiMessage } from './workbenchAiTypes'
 import { CREATION_HISTORY_ID, creationHistoryLabel, creationHistoryRecords } from '../../../electron/shared/creationHistory'
-import { canvasRequestTarget, canvasRetrySelection, sanitizeCanvasQueue, sanitizeCanvasWires, type CanvasAssistantWire, type CanvasQueuedMessage } from '../../../electron/shared/canvasAssistantQueue'
+import { canvasRequestTarget, canvasRetrySelection, sanitizeCanvasQueue, sanitizeCanvasUnread, sanitizeCanvasWires, type CanvasAssistantWire, type CanvasQueuedMessage } from '../../../electron/shared/canvasAssistantQueue'
 import type { PersistedConversationArea, PersistedThread } from '../../desktop/bridge'
 import { DEFAULT_ASSISTANT_ROLE_ID, type AssistantRoleId } from './assistantRoles'
 import { sanitizeCanvasChatActivities, sanitizeCanvasChatReferences, sanitizeCanvasChoiceReply } from '../../../electron/shared/canvasChat'
@@ -21,6 +21,7 @@ export type ConversationThread = {
   messages: WorkbenchAiMessage[]
   canvasQueue?: CanvasQueuedMessage[]
   canvasWires?: CanvasAssistantWire[]
+  canvasUnread?: string[]
   doubaoAccountKey?: string
 }
 
@@ -69,6 +70,11 @@ function ensureProject(projectId: string, now: number, roleId: AssistantRoleId =
 
 export function ensureArea(projectId: string, area: ConvArea, now: number, roleId: AssistantRoleId = DEFAULT_ASSISTANT_ROLE_ID): AreaModel {
   return ensureProject(projectId, now, roleId)[area]
+}
+
+/** Listing status must not initialize histories for clients the user has never opened. */
+export function peekCanvasThreads(projectId: string, roleId: string) {
+  return projects.get(projectRoleKey(projectId, roleId))?.generation
 }
 
 /** 首条「实质」user 文本派生标题(跳过寒暄/极短),截断到 24 字;无则空串。 */
@@ -148,6 +154,19 @@ export function updateThreadMessages(
   const thread = ensureArea(projectId, area, now, roleId).threads.get(threadId)
   if (!thread) return null
   const next = updater(thread.messages.slice())
+  if (area === 'generation') {
+    const before = thread.messages.at(-1), reply = next.at(-1), request = next.at(-2)
+    // Ignore streaming deltas and edits to an already delivered response.
+    // A late steering acknowledgement can append its own already-final reply.
+    if (reply?.role === 'assistant' && request?.role === 'user' && request.canvasRequest &&
+        (before?.id !== reply.id || before.status !== reply.status)) {
+      const settled = reply.status === 'done' || reply.status === 'error'
+      const arriving = settled && (next.length > thread.messages.length ||
+        (before?.id === reply.id && (before.status === 'pending' || before.status === 'streaming')))
+      const unread = thread.canvasUnread ?? []
+      if (arriving || unread.length) thread.canvasUnread = sanitizeCanvasUnread(arriving ? [...unread, reply.id] : unread, next)
+    }
+  }
   thread.messages = next
   thread.updatedAt = now
   if (!thread.title.trim()) thread.title = deriveThreadTitle(next)
@@ -274,6 +293,7 @@ export function serializeArea(projectId: string, area: ConvArea, now: number, ro
     ...(thread.doubaoAccountKey ? { doubaoAccountKey: thread.doubaoAccountKey } : {}),
     ...(thread.canvasQueue?.length ? { canvasQueue: sanitizeCanvasQueue(thread.canvasQueue) } : {}),
     ...(thread.canvasWires?.length ? { canvasWires: sanitizeCanvasWires(thread.canvasWires) } : {}),
+    ...(area === 'generation' && thread.canvasUnread?.length ? { canvasUnread: thread.canvasUnread.slice() } : {}),
     messages: dropTransientBlank(thread.messages).map((m) => ({
       id: m.id,
       role: m.role,
@@ -317,6 +337,7 @@ export function hydrateArea(
       ...(doubao && isDoubaoAccountKey(t.doubaoAccountKey) ? { doubaoAccountKey: t.doubaoAccountKey } : {}),
       ...(t.canvasQueue?.length ? { canvasQueue: sanitizeCanvasQueue(t.canvasQueue, true, t.messages) } : {}),
       ...(area === 'generation' && t.canvasWires?.length ? { canvasWires: sanitizeCanvasWires(t.canvasWires) } : {}),
+      ...(area === 'generation' && t.canvasUnread?.length ? { canvasUnread: sanitizeCanvasUnread(t.canvasUnread, t.messages ?? []) } : {}),
       messages: roleId === CREATION_HISTORY_ID ? creationHistoryRecords(t.messages) : (t.messages ?? []).map((m) => ({
         id: m.id,
         role: m.role as WorkbenchAiMessage['role'],

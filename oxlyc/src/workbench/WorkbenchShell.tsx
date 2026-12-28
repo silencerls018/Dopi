@@ -34,6 +34,7 @@ import {
 import { CreationStarfield } from "./creation/CreationStarfield";
 import { useCreationBackgroundMode } from "./creation/creationBackgroundPreference";
 import { useGenerationCanvasStore } from "./generationCanvas/store/generationCanvasStore";
+import { trackNodeCreations } from "./generationCanvas/store/nodeCreationNotices";
 import "./creation/creation-background.css";
 import { useMusicCanvasBridge } from './music/useMusicCanvasBridge';
 import { useProjectTaskHistoryState } from './project/projectTaskHistoryState';
@@ -87,7 +88,7 @@ type WorkspaceSlotProps = {
     label: string;
 };
 
-function WorkspaceLoading({ label }: { label: string }): JSX.Element {
+function WorkspaceLoading({ label }: { label: string }): React.JSX.Element {
     const { t } = useTranslation();
     const loadingLabel = t("workspace.loading", { label });
     return (
@@ -109,7 +110,7 @@ function WorkspaceSlot({
     keepLayout = false,
     children,
     label,
-}: WorkspaceSlotProps): JSX.Element {
+}: WorkspaceSlotProps): React.JSX.Element {
     const setSlot = React.useCallback((element: HTMLDivElement | null) => {
         if (element) element.inert = !active;
     }, [active]);
@@ -166,7 +167,8 @@ export default function WorkbenchShell({
     projectLibrary,
     onOpenProjectCanvas,
     onOpenProject,
-}: WorkbenchShellProps): JSX.Element {
+}: WorkbenchShellProps): React.JSX.Element {
+    React.useLayoutEffect(trackNodeCreations, []);
     useMusicCanvasBridge(projectId);
     const { t } = useTranslation();
     const projectReading = useCanvasOpeningStore(state => state.reading);

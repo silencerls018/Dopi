@@ -1,4 +1,7 @@
+import { zhCanvasMcp, enCanvasMcp } from './canvasMcp'
+
 export const zhOnboardingProviders = {
+  canvasMcp: zhCanvasMcp,
   splash: {
     aria: 'Dopi 开屏介绍',
     skip: '跳过 ›',
@@ -176,7 +179,7 @@ export const zhOnboardingProviders = {
       promoCta: '去火山方舟',
     },
     runninghub: {
-      tagline: '一个 key，接入图片、视频和 3D 模型，支持刷新官方目录',
+      tagline: '一个 key，接入图片和视频模型，支持刷新官方目录',
       credentialPlaceholder: '粘贴 RunningHub API Key（32 位）',
       credentialHint:
         '标准模型 API 需「Enterprise-Shared（企业级-共享）」Key；个人账号也可以创建这种 Key。「Consumer（消费级-会员）」Key 用于工作流和 AI 应用。请在 RunningHub 的 API 设置中选择，凭证本地加密存储。',
@@ -325,7 +328,6 @@ export const zhOnboardingProviders = {
       image: '图片',
       video: '视频',
       audio: '音频',
-      model3d: '3D',
     },
     connected: '已连通',
     pending: '待接入',
@@ -405,8 +407,6 @@ export const zhOnboardingProviders = {
       text_to_audio: '文本配音',
       image_to_audio: '图片配音',
       transcribe: '语音转写',
-      text_to_3d: '文生 3D',
-      image_to_3d: '图生 3D',
     },
     cardStatus: {
       testing: '验证中',
@@ -813,6 +813,7 @@ type TranslationShape<T> = {
 }
 
 export const enOnboardingProviders = {
+  canvasMcp: enCanvasMcp,
   splash: {
     aria: 'Dopi introduction',
     skip: 'Skip ›',
@@ -996,7 +997,7 @@ export const enOnboardingProviders = {
       promoCta: 'Open Volcengine Ark',
     },
     runninghub: {
-      tagline: 'Image, video, and 3D models with a refreshable official catalog',
+      tagline: 'Image and video models with a refreshable official catalog',
       credentialPlaceholder: 'Paste a 32-character RunningHub API Key',
       credentialHint:
         'Standard model APIs require an Enterprise-Shared Key, which personal accounts can also create. Consumer-Member Keys are for workflows and AI apps. Choose the key type in RunningHub API Settings. Credentials are encrypted locally.',
@@ -1151,7 +1152,6 @@ export const enOnboardingProviders = {
       image: 'Image',
       video: 'Video',
       audio: 'Audio',
-      model3d: '3D',
     },
     connected: 'Connected',
     pending: 'Not connected',
@@ -1231,8 +1231,6 @@ export const enOnboardingProviders = {
       text_to_audio: 'Text to speech',
       image_to_audio: 'Image to audio',
       transcribe: 'Transcription',
-      text_to_3d: 'Text to 3D',
-      image_to_3d: 'Image to 3D',
     },
     cardStatus: {
       testing: 'Verifying',

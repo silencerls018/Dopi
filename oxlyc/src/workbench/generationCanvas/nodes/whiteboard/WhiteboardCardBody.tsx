@@ -27,7 +27,7 @@ function WhiteboardCardBodyImpl({
 }: {
   node: GenerationCanvasNode
   readOnly?: boolean
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   // 读取与消费分开：只在组件真正挂载后消费，React 严格模式的试渲染不会把一次性请求吃掉。
   const [autoOpenRequested] = React.useState(() => hasWhiteboardAutoOpen(node.id))

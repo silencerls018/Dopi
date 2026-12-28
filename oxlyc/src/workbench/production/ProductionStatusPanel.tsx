@@ -21,13 +21,13 @@ const toneClass: Record<ProductionRunView['tone'], string> = {
   neutral: 'bg-oxlyc-ink-30',
 }
 
-function StatusIcon({ tone }: { tone: ProductionRunView['tone'] }): JSX.Element {
+function StatusIcon({ tone }: { tone: ProductionRunView['tone'] }): React.JSX.Element {
   if (tone === 'danger' || tone === 'attention') return <IconAlertTriangle size={14} stroke={1.5} aria-hidden />
   if (tone === 'success') return <IconCheck size={14} stroke={1.5} aria-hidden />
   return <IconLoader2 size={14} stroke={1.5} className={cn('animate-spin motion-reduce:animate-none')} aria-hidden />
 }
 
-export function ProductionStatusPanel({ projectId, view, onPrimaryAction }: Props): JSX.Element {
+export function ProductionStatusPanel({ projectId, view, onPrimaryAction }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const previewUrl = view.preview
     ? buildOxlycLocalAssetUrl(projectId, view.preview.thumbnailRelativePath)

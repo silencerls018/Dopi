@@ -34,14 +34,14 @@ function nextStyleOffset(): number {
     : Math.floor(Math.random() * count)
 }
 
-export function CanvasCategoryNavigation({ appearance }: { appearance?: CanvasAppearance }): JSX.Element {
+export function CanvasCategoryNavigation({ appearance }: { appearance?: CanvasAppearance }): React.JSX.Element {
   useMigrateAudioClassifications()
   const projectId = useProjectCanvasStore((state) => state.projectId)
   const canvasId = useProjectCanvasStore((state) => state.activeCanvasId)
   return <CategorySession key={`${projectId}:${canvasId}`} appearance={appearance} />
 }
 
-function CategorySession({ appearance }: { appearance?: CanvasAppearance }): JSX.Element {
+function CategorySession({ appearance }: { appearance?: CanvasAppearance }): React.JSX.Element {
   const { t } = useTranslation()
   const theme = canvasTheme.useValue()
   const categories = useWorkbenchStore((state) => state.categories)

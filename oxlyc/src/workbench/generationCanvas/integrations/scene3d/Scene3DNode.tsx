@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { getScene3DProvider, subscribeScene3DProvider, type Scene3DEditorProps } from './provider'
 
 /** Keep legacy projects readable without mounting the removed renderer or rewriting their data. */
-export default function Scene3DNode(props: Scene3DEditorProps): JSX.Element {
+export default function Scene3DNode(props: Scene3DEditorProps): React.JSX.Element {
   const { t } = useTranslation()
   const provider = useSyncExternalStore(subscribeScene3DProvider, getScene3DProvider, getScene3DProvider)
   if (provider) {

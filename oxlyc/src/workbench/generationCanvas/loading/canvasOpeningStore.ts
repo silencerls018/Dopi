@@ -1,15 +1,16 @@
 import { create } from 'zustand'
+import { LOADING_PALETTES } from './progressPresets'
 
 let bag: number[] = []
 let previous = -1
 export function nextCanvasLoadingStyle(): number {
   if (!bag.length) {
-    bag = Array.from({ length: 10 }, (_, index) => index)
+    bag = Array.from({ length: LOADING_PALETTES.length }, (_, index) => index)
     for (let i = bag.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1))
       ;[bag[i], bag[j]] = [bag[j], bag[i]]
     }
-    if (bag[9] === previous) [bag[0], bag[9]] = [bag[9], bag[0]]
+    if (bag[bag.length - 1] === previous) [bag[0], bag[bag.length - 1]] = [bag[bag.length - 1], bag[0]]
   }
   previous = bag.pop()!
   return previous

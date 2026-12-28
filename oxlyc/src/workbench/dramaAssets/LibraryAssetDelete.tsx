@@ -1,3 +1,4 @@
+import { assetText } from './assetText'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { IconTrash } from '@tabler/icons-react'
 import type { DramaAsset } from './model'
@@ -18,26 +19,35 @@ type Props = {
   removed: (remaining?: string) => void
 }
 
-const kinds = { character: '角色', scene: '场景', prop: '道具' }
+const kinds = { get character() { return assetText('角色') }, get scene() { return assetText('场景') }, get prop() { return assetText('道具') } }
 
-function taskImpact(doc: LibraryDocument, ids: string[]) {
+type TaskImpact = { delta: number; checkpoint: boolean; error?: string }
+
+function taskImpact(doc: LibraryDocument, ids: string[]): TaskImpact | undefined {
   if (!pendingImageWritings(doc).length && !doc.generationBatches) return
   try {
     const next = removeLibraryAssets(doc, ids)
     const count = (data: LibraryDocument) => Object.values(data.generationBatches ?? {}).reduce((n, batch) => n + batch.remaining.length, 0)
     const delta = count(doc) - count(next)
     const checkpoint = pendingImageWritings(doc).length > pendingImageWritings(next).length
-    return (delta ? '将移出 ' + delta + ' 项待执行的生图任务。' : '') + (checkpoint ? '关联的写词预览将清除。' : '')
+    return { delta, checkpoint }
   } catch (e) {
-    return e instanceof Error ? e.message : String(e)
+    return { delta: 0, checkpoint: false, error: e instanceof Error ? e.message : String(e) }
   }
+}
+
+function taskNotice(impact?: TaskImpact) {
+  if (!impact) return ''
+  if (impact.error) return impact.error
+  return (impact.delta ? assetText('将移出 {0} 项待执行的生图任务。', impact.delta) : '')
+    + (impact.checkpoint ? assetText('关联的写词预览将清除。') : '')
 }
 
 export function LibraryAssetDelete(props: Props) {
   const [open, setOpen] = useState(false)
   const kind = kinds[props.asset.category]
-  const label = props.members.length === 1 ? '删除' + kind :
-    props.asset.category === 'character' ? '删除造型或角色' : '删除状态或' + kind
+  const label = props.members.length === 1 ? assetText('删除') + kind :
+    props.asset.category === 'character' ? assetText('删除造型或角色') : assetText('删除状态或') + kind
   return <>
     <button className="variant-remove" type="button" onClick={() => setOpen(true)}>
       <IconTrash size={16} aria-hidden="true" />{label}
@@ -57,9 +67,10 @@ function ConfirmDelete({ session, doc, asset, groupName, members, hasDraft, remo
   const multiple = members.length > 1
   const ids = (whole ? members : [asset]).map(item => item.id)
   const kind = kinds[asset.category]
-  const state = asset.category === 'character' ? '造型或状态' : '状态'
+  const state = asset.category === 'character' ? assetText('造型或状态') : assetText('状态')
   const impact = countLibraryCanvasImpact(projectId, ids)
   const tasks = taskImpact(doc, ids)
+  const notice = taskNotice(tasks)
   const edited = ids.some(hasDraft)
   const stale = doc.library !== original.library
   const usedAsSource = doc.library.assets.some(item => !item.archived && !ids.includes(item.id) &&
@@ -79,10 +90,12 @@ function ConfirmDelete({ session, doc, asset, groupName, members, hasDraft, remo
       const previews = getDramaGenerationPreviews(projectId)
       let clearRemoved: (() => void) | undefined
       await session.update(current => {
-        if (!current || current.library !== original.library) throw Error('资产库已更新，请重新确认删除范围。')
+        if (!current || current.library !== original.library) throw Error(assetText('资产库已更新，请重新确认删除范围。'))
         const currentImpact = countLibraryCanvasImpact(projectId, ids)
-        if (currentImpact.nodes !== impact.nodes || currentImpact.shots !== impact.shots || taskImpact(current, ids) !== tasks)
-          throw Error('关联内容已更新，请核对后再确认删除。')
+        const currentTasks = taskImpact(current, ids)
+        if (currentImpact.nodes !== impact.nodes || currentImpact.shots !== impact.shots ||
+          currentTasks?.delta !== tasks?.delta || currentTasks?.checkpoint !== tasks?.checkpoint || currentTasks?.error !== tasks?.error)
+          throw Error(assetText('关联内容已更新，请核对后再确认删除。'))
         const active = activeDramaGenerationAssets(projectId)
         const next = removeLibraryAssets(current, ids, active)
         clearRemoved = previews.prepareRemoval(current, next, ids)
@@ -99,21 +112,21 @@ function ConfirmDelete({ session, doc, asset, groupName, members, hasDraft, remo
   }
   return <dialog className="variant-confirm" ref={dialog} aria-labelledby="variant-confirm-title"
     onCancel={event => { event.preventDefault(); if (!saving.current) close() }}>
-    <h3 id="variant-confirm-title">{multiple ? '选择删除范围' : '删除' + kind + '「' + asset.name + '」？'}</h3>
+    <h3 id="variant-confirm-title">{multiple ? assetText('选择删除范围') : assetText('删除{0}「{1}」？', kind, asset.name)}</h3>
     {multiple && <fieldset disabled={busy || stale}>
       <label><input type="radio" name="removeScope" checked={!whole} onChange={() => setWhole(false)} />
-        只删除当前{state}「{asset.name}」</label>
+        {assetText('只删除当前{0}「{1}」', state, asset.name)}</label>
       <label><input type="radio" name="removeScope" checked={whole} onChange={() => setWhole(true)} />
-        删除整个{kind}「{groupName}」及全部 {members.length} 个{state}</label>
+        {assetText('删除整个{0}「{1}」及全部 {2} 个{3}', kind, groupName, members.length, state)}</label>
     </fieldset>}
-    <p>将移除分类中的 {impact.nodes} 个原节点，并清除 {impact.shots} 个分镜中的相关引用。剧本和素材库里的原图会保留。</p>
-    {usedAsSource && <p>其他状态仍会保留，使用这张图作参考的状态可能需要重新选择参考图。</p>}
-    {tasks && !error && <p>{tasks}</p>}
-    {edited && <p>这些资产上未保存的编辑也会丢失。</p>}
-    {(error || stale) && <p role="alert">{error || '资产库已更新，请重新确认删除范围。'}</p>}
+    <p>{assetText('将移除分类中的 {0} 个原节点，并清除 {1} 个分镜中的相关引用。剧本和素材库里的原图会保留。', impact.nodes, impact.shots)}</p>
+    {usedAsSource && <p>{assetText('其他状态仍会保留，使用这张图作参考的状态可能需要重新选择参考图。')}</p>}
+    {notice && !error && <p>{notice}</p>}
+    {edited && <p>{assetText('这些资产上未保存的编辑也会丢失。')}</p>}
+    {(error || stale) && <p role="alert">{error || assetText('资产库已更新，请重新确认删除范围。')}</p>}
     <footer>
-      <button type="button" disabled={busy} onClick={close}>取消</button>
-      <button type="button" className="variant-confirm-delete" disabled={busy || stale} onClick={() => void confirm()}>{busy ? '正在删除…' : '确认删除'}</button>
+      <button type="button" disabled={busy} onClick={close}>{assetText('取消')}</button>
+      <button type="button" className="variant-confirm-delete" disabled={busy || stale} onClick={() => void confirm()}>{busy ? assetText('正在删除…') : assetText('确认删除')}</button>
     </footer>
   </dialog>
 }

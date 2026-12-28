@@ -5,7 +5,7 @@ import { cn } from '../../../utils/cn'
 
 type TechnicalReview = { verdict?: string; checks?: { suspect: boolean; detail: string }[] }
 
-export function TechnicalReviewBadge({ meta }: { meta?: Record<string, unknown> }): JSX.Element | null {
+export function TechnicalReviewBadge({ meta }: { meta?: Record<string, unknown> }): React.JSX.Element | null {
   const { t } = useTranslation()
   const review = (meta as { technicalReview?: TechnicalReview } | undefined)?.technicalReview
   if (review?.verdict !== 'suspect') return null

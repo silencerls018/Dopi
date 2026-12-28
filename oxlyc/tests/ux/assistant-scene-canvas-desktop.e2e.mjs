@@ -292,6 +292,11 @@ try {
     await verifyExplicitRawRpcModel(app)
   } else {
     if (!process.argv.includes('--cross-canvas-prompts') && !process.argv.includes('--cross-canvas-blocking')) await verifySceneRouting()
+    // The editor can be usable before the background canvas tools finish starting.
+    const portFile = path.join(env.OXLYC_CAPABILITY_DIR, 'mcp-port')
+    const deadline = Date.now() + 30000
+    while (!fs.existsSync(portFile) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100))
+    assert.ok(fs.existsSync(portFile), 'Isolated canvas tool service did not start')
     await verifyCrossCanvasPrompts(app)
     if (!process.argv.includes('--cross-canvas-prompts')) {
       await verifyCrossCanvasBlocking(app)

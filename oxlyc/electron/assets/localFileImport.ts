@@ -1,9 +1,8 @@
-// 本地文件 → 项目素材的导入（从 runtime.ts 抽出：它是素材 IO，不是任务执行，放这更内聚，
-// 也给 runtime 这个已知巨壳腾出空间）。writeAsset 仍在 runtime（单向依赖，无循环）。
+// Local imports share the asset store without loading the generation runtime.
 import fs from "node:fs";
 import path from "node:path";
 
-import { writeAsset } from "../runtime";
+import { writeAsset } from "./projectAssetStore";
 import { extensionFromMime } from "./assetPaths";
 import { parseLocalAssetUrl } from "../protocol/localProtocol";
 import {

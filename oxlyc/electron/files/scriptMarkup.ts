@@ -97,6 +97,32 @@ export function readScriptZip(bytes: Buffer, wanted: (name: string) => boolean =
   } })
 }
 
+/** Only pictures actually embedded in the main Word document can be design
+ * references. Do not enumerate unrelated ZIP members, links or deleted assets. */
+export function embeddedWordPictures(bytes: Buffer) {
+  const main = 'word/document.xml'
+  const rels = 'word/_rels/document.xml.rels'
+  const files = readScriptZip(bytes, name => name === main || name === rels)
+  if (!files[main] || !files[rels]) return []
+  const targets = new Map<string, string>()
+  for (const relation of Array.from(element(decodeScriptBytes(files[rels])).getElementsByTagNameNS('*', 'Relationship'))) {
+    const id = relation.getAttribute('Id')
+    const target = relation.getAttribute('Target') || ''
+    if (!id || !relation.getAttribute('Type')?.endsWith('/image') ||
+        relation.getAttribute('TargetMode')?.toLowerCase() === 'external') continue
+    if (/^(?:\/word\/)?media\/[^/\\:\0]{1,180}\.(?:png|jpe?g)$/iu.test(target))
+      targets.set(id, target.startsWith('/') ? target.slice(1) : 'word/' + target)
+  }
+  const pictures = new Set<string>()
+  const document = element(decodeScriptBytes(files[main]))
+  for (const image of Array.from(document.getElementsByTagNameNS('*', 'blip'))) {
+    const id = image.getAttribute('r:embed') || image.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed')
+    const entry = id && targets.get(id)
+    if (entry) pictures.add(entry)
+  }
+  return [...pictures]
+}
+
 export function extractPresentation(bytes: Buffer) {
   const main = 'ppt/presentation.xml'
   const rels = 'ppt/_rels/presentation.xml.rels'

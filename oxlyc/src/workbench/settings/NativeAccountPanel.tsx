@@ -22,7 +22,7 @@ type Props = {
 }
 export const accountButton = 'inline-flex min-h-8 items-center justify-center gap-1.5 rounded-oxlyc-sm border border-oxlyc-line bg-oxlyc-paper px-3 py-1.5 text-caption font-medium text-oxlyc-ink hover:bg-oxlyc-ink-05 focus-visible:outline focus-visible:outline-2 focus-visible:outline-oxlyc-accent disabled:cursor-not-allowed disabled:opacity-50'
 
-export function NativeAccountPanel({ id, connection, isDefault, onRefresh, onOpenRoles, onAction, onDoubaoPath }: Props): JSX.Element {
+export function NativeAccountPanel({ id, connection, isDefault, onRefresh, onOpenRoles, onAction, onDoubaoPath }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const name = nativeAccountName(id)
   // Codex 与 Antigravity 都用空串表示「交给客户端自己的默认模型」；Qoder/WorkBuddy 有各自的 auto 字面量。
@@ -96,15 +96,15 @@ export function NativeAccountPanel({ id, connection, isDefault, onRefresh, onOpe
         </option>)}
       </select>
       </div>
-      <div className="min-w-0 flex-[1_1_160px]">
+      {efforts.length > 1 || selectedEffort ? <div className="min-w-0 flex-[1_1_160px]">
         <label htmlFor={`${id}-reasoning-select`} className="mb-2 block text-caption font-medium text-oxlyc-ink">{t('settings.textApi.accounts.reasoning')}</label>
         <select id={`${id}-reasoning-select`} className="h-9 w-full rounded-oxlyc-sm border border-oxlyc-line bg-oxlyc-paper px-3 text-body-sm text-oxlyc-ink disabled:opacity-50"
-          value={selectedEffort} disabled={busy || !ready || !api?.configure || (!efforts.length && !selectedEffort)} onChange={event => onAction('reasoning', event.currentTarget.value)}>
+          value={selectedEffort} disabled={busy || !ready || !api?.configure} onChange={event => onAction('reasoning', event.currentTarget.value)}>
           <option value="">{currentModel?.defaultReasoningEffort ? t('settings.textApi.accounts.reasoningRecommended', { level: effortName(currentModel.defaultReasoningEffort) }) : t('settings.textApi.accounts.reasoningAuto')}</option>
-          {selectedEffort && !efforts.includes(selectedEffort) ? <option value={selectedEffort}>{effortName(selectedEffort)} — {t('settings.textApi.accounts.reasoningUnavailable')}</option> : null}
+          {selectedEffort && !efforts.includes(selectedEffort) ? <option disabled value={selectedEffort}>{effortName(selectedEffort)} — {t('settings.textApi.accounts.reasoningUnavailable')}</option> : null}
           {efforts.map(effort => <option key={effort} value={effort}>{effortName(effort)}</option>)}
         </select>
-      </div>
+      </div> : efforts.length === 1 ? <p className="text-caption text-oxlyc-ink-60">{t('settings.textApi.accounts.reasoning')} · {effortName(efforts[0])}</p> : null}
     </div>
     {!efforts.length && ready && !busy ? <p className="mt-2 text-caption leading-relaxed text-oxlyc-ink-60">{t(id === 'doubao' ? 'settings.textApi.doubao.reasoning' : id === 'antigravity' ? 'settings.textApi.accounts.antigravityReasoningUnsupported' : 'settings.textApi.accounts.reasoningUnsupported')}</p> : null}
     {connection.modelError ? <p role="status" className="mt-2 text-caption text-workbench-danger">{connection.modelError}</p> : null}

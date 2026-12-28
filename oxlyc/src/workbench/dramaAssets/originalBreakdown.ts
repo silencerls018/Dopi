@@ -1,3 +1,4 @@
+import { flowLabel } from './assetFlowLabels'
 import type { ModelOption } from '../../config/models'
 import type { CanvasAssistantAttachment } from '../../../electron/shared/canvasAttachments'
 import { importDramaMasterTable } from './model'
@@ -6,7 +7,7 @@ import { buildBreakdownProjectResources } from './breakdownProjectResources'
 import { pageEnd, withBreakdownResources } from './breakdownResourceReader'
 import { splitBreakdownUnits, withLocationHeadings, type BreakdownUnit } from './originalBreakdownUnits'
 import { breakdownWritingInventory, stageDiscoveryPrompts } from './breakdownAssetInventory'
-import { annotateModelProps, authoredCharacterBreakdownRule, characterInventoryRule, fullCharacterBreakdownRule, propBreakdownRule, wardrobeBreakdownRule } from '../../../electron/shared/drama/productionRules'
+import { annotateModelProps, assetVersionRule, authoredCharacterBreakdownRule, characterInventoryRule, fullCharacterBreakdownRule, propBreakdownRule, wardrobeBreakdownRule } from '../../../electron/shared/drama/productionRules'
 import { characterRelationGuide } from '../../../electron/shared/drama/characterRelations'
 import { visualBreakdownGuide } from '../../../electron/shared/drama/visualAnalysis'
 import { paletteGuide } from '../../../electron/shared/drama/palette/recommend'
@@ -59,7 +60,7 @@ function readProject(value: unknown): RawProject {
   return record(typeof value === 'string' ? JSON.parse(value.replace(/^\uFEFF/u, '')) : value, '工作稿')
 }
 export function createBreakdownDraft({ script, materials, promptRules = '', previousRaw, previousScript = '', workflow }: DraftInput): BreakdownDraft {
-  if (!materials.sha256 || !materials.instructions?.trim() || !materials.references?.length) throw new Error('未加载原版技能正文和参考文件。')
+  if (!materials.sha256 || !materials.instructions?.trim() || !materials.references?.length) throw new Error(flowLabel('未加载原版技能正文和参考文件。'))
   const raw = previousRaw == null ? null : readProject(previousRaw)
   if (raw) importDramaMasterTable(raw)
   return {
@@ -72,7 +73,7 @@ export function createBreakdownDraft({ script, materials, promptRules = '', prev
 
 /** Keep the exact prior snapshot. Retrying one unit never rolls back unrelated project files. */
 export function retryLastBreakdownUnit(draft: BreakdownDraft): BreakdownDraft {
-  if (draft.completed < 1 || !draft.lastBaseline) throw new Error('没有可重做的已完成片段。')
+  if (draft.completed < 1 || !draft.lastBaseline) throw new Error(flowLabel('没有可重做的已完成片段。'))
   return { ...draft, ...draft.lastBaseline, completed: draft.completed - 1, assetWriting: undefined, lastBaseline: undefined, rejectedReply: undefined, lastError: undefined }
 }
 
@@ -104,7 +105,7 @@ interface RunOptions {
 
 export async function catalogPrompt(prompt: string, projectId?: string, model?: ModelOption, attachments?: CanvasAssistantAttachment[],
   title = '按原版技能拆解剧本', signal?: AbortSignal, preservePrompt = false, onTextProgress?: (count: number) => void) {
-  if (!projectId || !model) throw new Error('请选择拆解使用的文本模型。')
+  if (!projectId || !model) throw new Error(flowLabel('请选择拆解使用的文本模型。'))
   const { mintSpendGrant } = await import('../api/taskApi')
   const { runCatalogGenerationTask } = await import('../generationCanvas/runner/catalogTaskActions')
   const id = 'drama-script-' + crypto.randomUUID()
@@ -123,12 +124,12 @@ export async function catalogPrompt(prompt: string, projectId?: string, model?: 
 export async function activeProfile(materials: OriginalSkillMaterials, rules: string): Promise<PromptProfile> {
   if (materials.selectedPromptSkill) {
     const { name, fingerprint, promptSkillId } = materials.selectedPromptSkill
-    if (!name || !/^[a-f\d]{64}$/u.test(fingerprint)) throw new Error('所选提示词 Skill 的来源或指纹无效。')
+    if (!name || !/^[a-f\d]{64}$/u.test(fingerprint)) throw new Error(flowLabel('所选提示词 Skill 的来源或指纹无效。'))
     return { mode: 'external', source: name, fingerprint, ...(promptSkillId && { promptSkillId }) }
   }
   if (rules.trim()) {
     if (rules === materials.packagePrompt) {
-      if (!materials.packageFingerprint || !/^[a-f\d]{64}$/u.test(materials.packageFingerprint)) throw new Error('技能包的写词材料缺少内容指纹，请重新读取所选技能。')
+      if (!materials.packageFingerprint || !/^[a-f\d]{64}$/u.test(materials.packageFingerprint)) throw new Error(flowLabel('技能包的写词材料缺少内容指纹，请重新读取所选技能。'))
       return { mode: 'external', source: 'prompt-skill', fingerprint: materials.packageFingerprint }
     }
     const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(rules))
@@ -136,7 +137,7 @@ export async function activeProfile(materials: OriginalSkillMaterials, rules: st
   }
   const p = materials.promptSource as Partial<PromptProfile> | null
   if (p?.mode === 'external') {
-    if (!p.fingerprint || !p.source) throw new Error('外部写词技能缺少来源或内容指纹。')
+    if (!p.fingerprint || !p.source) throw new Error(flowLabel('外部写词技能缺少来源或内容指纹。'))
     return { mode: 'external', source: p.source, fingerprint: p.fingerprint, ...(typeof p.promptSkillId === 'string' && { promptSkillId: p.promptSkillId }) }
   }
   return { mode: 'builtin', source: 'prompt-skill', fingerprint: '', promptSkillId: '' }
@@ -176,7 +177,7 @@ function segmentRequest(draft: BreakdownDraft, unit: BreakdownUnit, materials: O
     '严格按原技能逐段先记 source_check 再填场次和三类资产。每一场、每个实际片段都要真实原句；包括空镜、无声人物、场次公用资产。原文未写明的连续性、归属、建议定妆写入 meta.todos。保留原场号；同号异场使用全剧唯一编号，并在 source_heading 存原文标题整行。',
     inventory ? characterInventoryRule : isVisualWriter(profile) ? fullCharacterBreakdownRule + visualSubjectRule : authoredCharacterBreakdownRule,
     wardrobe && (pageWardrobe ? '核对衣物时按需读取 project/wardrobe-history.json。' : '相关角色的穿着记录\n' + wardrobe),
-    propBreakdownRule,
+    assetVersionRule, propBreakdownRule,
     inventory || profile.mode === 'builtin' ? '在 asset_versions.人物资产[标准名].identity_description 填单人形象与服装的描述。' : '按本次写词规则选择相应用途的写法和格式。',
     '角色行的 state 只写原文明示、拍下一镜要接得上的细节，例如「有｜右手拿战术板」「有｜左腕缠绷带」「有｜右袖破损」。首次出场已有这些细节也要写。多个细节合为一句，没有就填「无」。公共道具归场次，角色行只关联该角色实际使用或携带的道具。',
     inventory ? '本段返回 meta、roles、scene_index、rows、assets（三类数组）及 source_check。沿用已登记的角色 key 与资产标准名，避免重复之前的场次。同名但身份或物件不确定时，保留独立条目及原文依据。' :
@@ -214,7 +215,7 @@ export function parseBreakdownReply(reply: string): RawProject {
 
 export function acceptBreakdownReply(draft: BreakdownDraft, reply: string, profile: PromptProfile): BreakdownDraft {
   const unit = draft.units[draft.completed]
-  if (!unit) throw new Error('本段已保存，请刷新拆解进度。')
+  if (!unit) throw new Error(flowLabel('本段已保存，请刷新拆解进度。'))
   const inventory = draft.workflow === 'per-asset'
   const delta = parseBreakdownReply(reply)
   const suggestedPrompts = inventory ? stageDiscoveryPrompts(delta, draft.raw, draft.suggestedPrompts) : undefined
@@ -236,18 +237,18 @@ export async function runOriginalBreakdown(options: RunOptions): Promise<Breakdo
   const rules = options.promptRules ?? draft.promptRules
   if (draft.version !== 1 || draft.skillSha256 !== materials.sha256 || rules !== draft.promptRules ||
       draft.promptSkillFingerprint !== materials.selectedPromptSkill?.fingerprint) {
-    throw new Error('草稿使用的技能版本或写词规则与当前不一致，请使用原设置继续或新建拆解。')
+    throw new Error(flowLabel('草稿使用的技能版本或写词规则与当前不一致，请使用原设置继续或新建拆解。'))
   }
   if (!Number.isInteger(draft.completed) || draft.completed < 0 || draft.completed > draft.units.length || !draft.units.length) {
-    throw new Error('拆解草稿进度无效。')
+    throw new Error(flowLabel('拆解草稿进度无效。'))
   }
-  if (draft.units.map(u => u.text).join('') !== draft.script) throw new Error('拆解草稿的原文与片段不一致。')
+  if (draft.units.map(u => u.text).join('') !== draft.script) throw new Error(flowLabel('拆解草稿的原文与片段不一致。'))
   const profile = await activeProfile(materials, rules)
   const catalog = (prompt: string, includeAttachments: boolean) => catalogPrompt(prompt, options.projectId, options.model,
     includeAttachments ? materials.promptAttachments : undefined, undefined, signal)
   const generate = options.generatePrompt ?? ((prompt: string) => catalog(prompt, draft.workflow !== 'per-asset'))
   for (; draft.completed < draft.units.length;) {
-    if (signal?.aborted) throw new Error('拆解已暂停，可从当前进度继续。')
+    if (signal?.aborted) throw new Error(flowLabel('拆解已暂停，可从当前进度继续。'))
     const unit = draft.units[draft.completed]
     const nativeThreadId = options.nativeThreadId?.()
     let next: BreakdownDraft
@@ -263,7 +264,7 @@ export async function runOriginalBreakdown(options: RunOptions): Promise<Breakdo
       options.onReviewReply?.(reply.length, !!draft.rejectedReply && !options.regenerateRejected)
       next = acceptBreakdownReply(draft, reply, profile)
     } catch (e) {
-      if (signal?.aborted) throw new Error('拆解已暂停，可从当前进度继续。', { cause: e })
+      if (signal?.aborted) throw new Error(flowLabel('拆解已暂停，可从当前进度继续。'), { cause: e })
       const message = e instanceof Error ? e.message : String(e)
       // A transport error has no new draft to correct. Show it now and retain the feedback paired with the last answer.
       if (reply?.trim() || !draft.rejectedReply) {
@@ -276,7 +277,7 @@ export async function runOriginalBreakdown(options: RunOptions): Promise<Breakdo
     await onCheckpoint(next)
     draft = next
   }
-  if (!draft.raw) throw new Error('拆解草稿缺少工作稿。')
+  if (!draft.raw) throw new Error(flowLabel('拆解草稿缺少工作稿。'))
   if (draft.assetWriting && draft.assetWriting.completed < draft.assetWriting.total) {
     const { finishBreakdownPrompts } = await import('./breakdownAssetWriting')
     const write = options.generateAssetPrompt ?? options.generatePrompt ?? ((prompt: string) => catalog(prompt, true))

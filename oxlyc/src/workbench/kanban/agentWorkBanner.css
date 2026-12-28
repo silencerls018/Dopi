@@ -5,9 +5,9 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
-  min-height: 38px;
+  min-height: 34px;
   overflow-x: auto;
-  padding: 4px 10px;
+  padding: 3px 10px;
   white-space: nowrap;
   scrollbar-width: thin;
 }
@@ -37,8 +37,10 @@
   color: var(--oxlyc-ink-80);
 }
 .agent-banner__role-button[data-state="idle"] > span[aria-hidden="true"] {
-  background: transparent;
-  border: 1px solid var(--workbench-muted);
+  background: var(--workbench-muted);
+  opacity: .55;
+  width: 4px;
+  height: 4px;
 }
 .agent-banner__role-button:disabled { cursor: default; }
 .agent-banner__role-button[data-state="idle"]:enabled:is(:hover, [aria-expanded="true"]) {

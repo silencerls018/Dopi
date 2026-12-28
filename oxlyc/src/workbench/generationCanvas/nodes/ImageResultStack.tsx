@@ -37,7 +37,7 @@ export function ImageResultStackControls({
   visualWidth: number
   visualHeight: number
   onOpenChange?: (open: boolean) => void
-}): JSX.Element | null {
+}): React.JSX.Element | null {
   const { t } = useTranslation()
   const updateNode = useGenerationCanvasStore((state) => state.updateNode)
   const splitNodeImageResults = useGenerationCanvasStore((state) => state.splitNodeImageResults)

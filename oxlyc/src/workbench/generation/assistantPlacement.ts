@@ -1,18 +1,39 @@
 export type AssistantDock = 'left' | 'right' | 'top' | 'bottom' | 'floating'
-export type AssistantPlacement = { dock: AssistantDock; x: number; y: number; width?: number; height?: number; bottomHeight?: number }
+type Point = { x: number; y: number }
+type LauncherPosition = 'left' | 'right' | 'bottom' | Point
+export type AssistantPlacement = Point & { dock: AssistantDock; launcher: LauncherPosition; width?: number; height?: number; bottomHeight?: number }
 export type Size = { width: number; height: number }
-export type Frame = Size & { x: number; y: number }
+export type Frame = Size & Point
 
 const sides = ['left', 'right', 'top', 'bottom'] as const
 const clamp = (n: number, max: number) => Math.min(max, Math.max(0, n))
 const storageKey = 'dopi.canvas.assistant-placement.v1'
-export const defaultPlacement: AssistantPlacement = { dock: 'right', x: 1, y: 0 }
+export const defaultPlacement: AssistantPlacement = { dock: 'right', x: 1, y: 0, launcher: 'right' }
+
+function readLauncher(saved: AssistantPlacement): LauncherPosition {
+  const { launcher, dock } = saved
+  if (launcher === 'left' || launcher === 'right' || launcher === 'bottom') return launcher
+  if (launcher && Number.isFinite(launcher.x) && Number.isFinite(launcher.y)) {
+    return { x: clamp(launcher.x, 1), y: clamp(launcher.y, 1) }
+  }
+  // Older layouts derived the button's position from the chat. Adopt that position once.
+  if (dock === 'floating') return { x: clamp(saved.x, 1), y: clamp(saved.y, 1) }
+  return dock === 'left' || dock === 'bottom' ? dock : 'right'
+}
+
+// Fractions of the button's available travel keep it fully visible after a resize.
+export function moveLauncher(area: Size, frame: Frame, dx: number, dy: number): Point {
+  return {
+    x: clamp((frame.x + dx) / Math.max(1, area.width - frame.width), 1),
+    y: clamp((frame.y + dy) / Math.max(1, area.height - frame.height), 1),
+  }
+}
 
 export function readPlacement(): AssistantPlacement {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) || 'null')
     if (saved && [...sides, 'floating'].includes(saved.dock) && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
-      return { dock: saved.dock, x: clamp(saved.x, 1), y: clamp(saved.y, 1),
+      return { dock: saved.dock, x: clamp(saved.x, 1), y: clamp(saved.y, 1), launcher: readLauncher(saved),
         width: Number.isFinite(saved.width) && saved.width >= 300 && saved.width <= 600 ? saved.width : undefined,
         height: Number.isFinite(saved.height) && saved.height > 0 ? saved.height : undefined,
         bottomHeight: Number.isFinite(saved.bottomHeight) && saved.bottomHeight > 0 ? saved.bottomHeight : undefined }

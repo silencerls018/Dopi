@@ -89,6 +89,38 @@ await withProductionFixture('tests/ux/crew-reference-names.fixture.tsx', 'crew-r
     }
   }
   console.log('PASS: four missing files are explained once on the node, with working choices alongside them and no error toasts.')
+
+  await page.goto(base)
+  await page.getByTestId('prompt').waitFor()
+  const costume = await page.evaluate(() => {
+    referenceAudit.setMissingReferences(true)
+    return referenceAudit.addLocalCostume()
+  })
+  await sceneTrigger.click()
+  const report = page.locator('[data-magic-reference-popover]')
+  const selectable = report.locator('section button[aria-pressed]')
+  const warnings = report.locator('[data-reference-issues]')
+  await selectable.nth(1).waitFor()
+  assert.equal(await warnings.locator('[data-reference-issue]').count(), 4)
+  assert.equal(await warnings.getByRole('button', { name: '打开全剧资产库' }).count(), 1)
+  assert.ok(await report.locator('[data-asset-browser-scroll]').evaluate(list => {
+    const viewport = list.getBoundingClientRect()
+    const card = list.querySelector('[data-reference-issues]').getBoundingClientRect()
+    const buttons = Array.from(list.querySelectorAll('section button[aria-pressed]'))
+    return list.scrollTop === 0 && list.scrollHeight > list.clientHeight && buttons.every(button => {
+      const box = button.getBoundingClientRect()
+      return box.top >= viewport.top && box.bottom <= viewport.bottom && box.bottom <= card.top
+    })
+  }), 'Both image choices must be fully visible before scrolling past any warnings')
+  await report.screenshot({ path: path.join(output, 'choices-before-warnings.png') })
+  await selectable.filter({ hasText: 'costume.png' }).click()
+  assert.deepEqual(await page.evaluate(() => referenceAudit.read().edges.map(edge => edge.source)), [costume])
+  assert.equal(await selectable.count(), 0)
+  assert.equal(await warnings.locator('[data-reference-issue]').count(), 4)
+  await report.getByRole('button', { name: '打开全剧资产库' }).click()
+  await report.waitFor({ state: 'detached' })
+  console.log('PASS: both choices are visible above four warnings. Choosing one keeps the missing files and library action available.')
+
   await page.goto(base)
   await page.getByTestId('prompt').waitFor()
   const before = await page.evaluate(() => referenceAudit.read())

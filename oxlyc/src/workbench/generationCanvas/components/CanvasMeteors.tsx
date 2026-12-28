@@ -2,7 +2,7 @@ import React from 'react'
 import { useCanvasPerformanceStore } from '../../../media/canvasPerformanceStore'
 import { startCanvasMeteors } from './canvasMeteorScheduler'
 
-export function CanvasMeteors(): JSX.Element {
+export function CanvasMeteors(): React.JSX.Element {
   const ref = React.useRef<HTMLDivElement>(null)
   const performance = useCanvasPerformanceStore(state => state.enabled)
   React.useEffect(() => {

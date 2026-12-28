@@ -5,11 +5,12 @@ export function canvasImageWidthTier(displayWidth: number, zoom: number, dpr: nu
   return [64, 128, 256, 512, 1024, 2048].find((tier) => tier >= width) ?? 2048
 }
 type Entry = DecodedCanvasImage & { url: string; width: number; credentials: RequestCredentials; refs: number; usedAt: number; bytes: number; expiry?: ReturnType<typeof setTimeout> }
-type Pending = { promise: Promise<void>; controller: AbortController; consumers: number }
+type Pending = { promise: Promise<void>; controller: AbortController; consumers: number; reservation?: CanvasImageHandle }
 export type CanvasImageHandle = DecodedCanvasImage & { release: () => void }
 type Decoder = (url: string, width: number, credentials: RequestCredentials, priority: number, signal: AbortSignal) => Promise<DecodedCanvasImage>
 export class CanvasImageBitmapCache {
   private entries = new Map<string, Entry>()
+  private byUrl = new Map<string, Map<string, Entry>>()
   private retired = new Set<Entry>()
   private pending = new Map<string, Pending>()
   private bytes = 0
@@ -34,28 +35,33 @@ export class CanvasImageBitmapCache {
       else this.drop(key, entry)
     }
     this.entries.clear()
+    this.byUrl.clear()
   }
   hasCached(url: string, credentials: RequestCredentials = 'same-origin'): boolean {
-    return [...this.entries.values()].some((entry) => entry.url === url && entry.credentials === credentials)
+    const tiers = this.byUrl.get(url)
+    if (tiers) for (const entry of tiers.values()) if (entry.credentials === credentials) return true
+    return false
   }
   /** Borrow synchronously so a returning node can paint before its first frame.
    * A smaller cached preview can cover the wait for a sharper decode. */
   acquireCached(url: string, width: number, credentials: RequestCredentials = 'same-origin', allowSmaller = false): CanvasImageHandle | null {
+    const tiers = this.byUrl.get(url)
+    if (!tiers) return null
     const key = JSON.stringify([url, width, credentials])
-    const cached = this.entries.get(key)
+    const cached = tiers.get(key)
     if (cached) return this.handle(key, cached)
     // A decoded larger tier also covers a smaller viewport. Borrow it rather
     // than reading and decoding the same source again on every zoom-out.
     let reusable: [string, Entry] | undefined
-    for (const candidate of this.entries) {
+    for (const candidate of tiers) {
       const entry = candidate[1]
-      if (entry.url !== url || entry.credentials !== credentials) continue
+      if (entry.credentials !== credentials) continue
       if (entry.width < width && entry.bitmap.width < entry.naturalWidth) continue
       if (!reusable || entry.width < reusable[1].width) reusable = candidate
     }
-    if (!reusable && allowSmaller) for (const candidate of this.entries) {
+    if (!reusable && allowSmaller) for (const candidate of tiers) {
       const entry = candidate[1]
-      if (entry.url === url && entry.credentials === credentials && (!reusable || entry.width > reusable[1].width)) reusable = candidate
+      if (entry.credentials === credentials && (!reusable || entry.width > reusable[1].width)) reusable = candidate
     }
     return reusable ? this.handle(...reusable) : null
   }
@@ -66,6 +72,9 @@ export class CanvasImageBitmapCache {
     if (this.entries.has(key)) { image.bitmap.close(); return }
     const entry = { ...image, url, width, credentials, refs: 0, usedAt: ++this.clock, bytes: image.bitmap.width * image.bitmap.height * 4 }
     this.entries.set(key, entry)
+    let tiers = this.byUrl.get(url)
+    if (!tiers) { tiers = new Map(); this.byUrl.set(url, tiers) }
+    tiers.set(key, entry)
     this.bytes += entry.bytes
     this.trim(key)
     this.expireWhenIdle(key, entry)
@@ -84,6 +93,9 @@ export class CanvasImageBitmapCache {
       task.promise = this.decode(url, width, credentials, priority, controller.signal).then((image) => {
         if (controller.signal.aborted || epoch !== this.epoch) { image.bitmap.close(); throw new DOMException('Aborted', 'AbortError') }
         this.remember(url, width, image, credentials)
+        // Another completion can trim the cache before the consumers' promise
+        // callbacks run. Keep one reservation until all have borrowed or left.
+        ownTask.reservation = this.handle(key, this.entries.get(key)!)
       }).finally(() => { if (this.pending.get(key) === ownTask) this.pending.delete(key) })
       this.pending.set(key, task)
     }
@@ -96,18 +108,21 @@ export class CanvasImageBitmapCache {
         finished = true
         signal.removeEventListener('abort', abort)
         waiting.controller.signal.removeEventListener('abort', abort)
-        if (--waiting.consumers === 0 && this.pending.get(key) === waiting) { this.pending.delete(key); waiting.controller.abort() }
+        if (--waiting.consumers === 0) {
+          waiting.reservation?.release()
+          if (this.pending.get(key) === waiting) { this.pending.delete(key); waiting.controller.abort() }
+        }
         return true
       }
       const abort = () => { if (complete()) reject(new DOMException('Aborted', 'AbortError')) }
       signal.addEventListener('abort', abort, { once: true })
       waiting.controller.signal.addEventListener('abort', abort, { once: true })
       waiting.promise.then(() => {
-        if (!complete()) return
-        if (epoch !== this.epoch) { reject(new DOMException('Aborted', 'AbortError')); return }
-        const entry = this.entries.get(key)
-        if (entry) resolve(this.handle(key, entry))
-        else reject(new Error('Preview evicted before delivery'))
+        if (finished) return
+        if (epoch !== this.epoch) { abort(); return }
+        const handle = this.handle(key, this.entries.get(key)!)
+        complete()
+        resolve(handle)
       }, (error: Error) => { if (complete()) reject(error) })
     })
   }
@@ -135,13 +150,19 @@ export class CanvasImageBitmapCache {
     }, 30_000)
   }
   private drop(key: string, entry: Entry) {
-    if (this.entries.get(key) === entry) this.entries.delete(key)
+    if (this.entries.get(key) === entry) {
+      this.entries.delete(key)
+      const tiers = this.byUrl.get(entry.url)
+      tiers?.delete(key)
+      if (tiers?.size === 0) this.byUrl.delete(entry.url)
+    }
     this.retired.delete(entry)
     clearTimeout(entry.expiry)
     this.bytes -= entry.bytes
     entry.bitmap.close()
   }
   private trim(protectedKey?: string) {
+    if (this.bytes <= this.byteBudget && this.entries.size <= 256) return
     const idle = [...this.entries].filter(([key, entry]) => key !== protectedKey && entry.refs === 0).sort((a, b) => a[1].usedAt - b[1].usedAt)
     for (const [key, entry] of idle) {
       if (this.bytes <= this.byteBudget && this.entries.size <= 256) break

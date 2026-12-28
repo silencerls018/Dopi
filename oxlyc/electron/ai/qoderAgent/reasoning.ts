@@ -1,30 +1,37 @@
-import { spawn } from 'node:child_process';
-import { statSync } from 'node:fs';
-import { buildQoderAgentEnv, type QoderAgentEntry } from './workerLaunch';
+import type { ModelInfo } from '@qoder-ai/qoder-agent-sdk';
+import { reasoningLevels } from '../nativeCanvas/reasoning';
 
-// Canonical values from the installed CLI and official settings schema.
-// This describes the CLI; individual models can restrict or map these values.
-const levels = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
-const cache = new Map<string, Promise<string[]>>();
-export function qoderReasoningEfforts(entry: QoderAgentEntry | null): Promise<string[]> {
-  if (!entry) return Promise.resolve([]);
-  let key: string;
-  try { key = `${entry.hostExe}|${entry.runtimeScript || ''}|${statSync(entry.runtimeScript || entry.hostExe).mtimeMs}`; }
-  catch { return Promise.resolve([]); }
-  const found = cache.get(key); if (found) return found;
-  const result = new Promise<string[]>(resolve => {
-    const child = spawn(entry.hostExe, [...(entry.runtimeScript ? [entry.runtimeScript] : []), '--help'],
-      { env: buildQoderAgentEnv(entry), windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
-    let output = '', settled = false;
-    const finish = (value: string[]) => {
-      if (settled) return; settled = true; clearTimeout(timer); resolve(value);
-      if (child.exitCode === null && child.signalCode === null) child.kill();
-      if (!value.length) cache.delete(key);
-    };
-    const timer = setTimeout(() => finish([]), 8000);
-    child.stdout.on('data', chunk => { output = (output + chunk).slice(-128000); });
-    child.on('error', () => finish([]));
-    child.on('close', code => finish(code === 0 && output.includes('--reasoning-effort') ? [...levels] : []));
+/** SDK model IDs are authoritative. Older account preferences store display names. */
+export function selectQoderModel(models: ModelInfo[], id?: string): ModelInfo {
+  // The legacy account picker saved "Auto" before the SDK exposed the canonical "auto" ID.
+  const exact = id ? models.find(model => model.value === id)
+    ?? (id === 'Auto' ? models.find(model => model.value === 'auto') : undefined) : undefined;
+  const matches = exact ? [exact] : models.filter(model => id ? model.displayName === id : model.isDefault);
+  const selected = matches.length === 1 ? matches[0] : undefined;
+  if (!selected?.value || selected.isEnabled === false) throw new Error('所选 Qoder 模型已不可用，请刷新模型目录');
+  return selected;
+}
+
+/** Only the model catalog declares effort levels. CLI --help describes the transport. */
+export function qoderReasoningEfforts(model: ModelInfo): string[] {
+  if (model.isEnabled === false || model.isReasoning === false) return [];
+  const enabled = model.efforts?.length ? model.efforts : Object.keys(model.thinking_config?.enabled?.efforts || {});
+  const levels = reasoningLevels(enabled) ?? [];
+  // An optional off switch alone is not a fixed "thinking off" model default.
+  if (levels.length && (model.supportsDisabled ?? !!model.thinking_config?.disabled) && !levels.includes('none')) levels.unshift('none');
+  const order = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+  if (levels.every(level => order.includes(level))) levels.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  return levels;
+}
+
+/** Keep legacy display-name settings readable, without ambiguous or colliding names. */
+export function qoderAccountModels(models: ModelInfo[]) {
+  const ids = new Set(models.map(model => model.value));
+  const labels = new Map<string, number>();
+  for (const model of models) labels.set(model.displayName, (labels.get(model.displayName) ?? 0) + 1);
+  return models.filter(model => model.isEnabled !== false && model.value).map(model => {
+    const label = model.displayName;
+    const name = label && !ids.has(label) && labels.get(label) === 1 ? label : model.value;
+    return { name, reasoningEfforts: qoderReasoningEfforts(model) };
   });
-  cache.set(key, result); return result;
 }

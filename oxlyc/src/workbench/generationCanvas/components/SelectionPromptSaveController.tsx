@@ -46,7 +46,7 @@ function referenceImagesFromNode(node: GenerationCanvasNode | null): DraftState[
   }]
 }
 
-export function SelectionPromptSaveController({ nodes, disabled = false }: Props): JSX.Element | null {
+export function SelectionPromptSaveController({ nodes, disabled = false }: Props): React.JSX.Element | null {
   const { t } = useTranslation()
   const nodeById = React.useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
   const [draft, setDraft] = React.useState<DraftState | null>(null)

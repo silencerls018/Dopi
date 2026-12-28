@@ -84,7 +84,13 @@ export type CanvasNodeActions = {
   selectNodesInRect: (rect: { x1: number; y1: number; x2: number; y2: number }, categoryId?: string, additive?: boolean) => void
   duplicateNodeForRegeneration: (nodeId: string) => GenerationCanvasNode | null
   /** 将多图展开为整齐网格，默认保留原选区；原节点保留当前主图与运行任务。 */
-  splitNodeImageResults: (nodeId: string, options?: { resultIds?: string[]; select?: boolean; preserveHistory?: boolean; layout?: 'auto' }) => string[]
+  splitNodeImageResults: (nodeId: string, options?: {
+    resultIds?: string[]
+    select?: boolean
+    preserveHistory?: boolean
+    layout?: 'auto'
+    origin?: 'recovery'
+  }) => string[]
   /** 右键完整复制：保留节点内容/结果，并把所有相邻入边、出边克隆到副本。 */
   duplicateNodeWithConnections: (nodeId: string) => GenerationCanvasNode | null
   /** 多选右键完整复制：整组选中节点生成副本，并保留组内及其与外部节点的连线。 */
@@ -121,8 +127,8 @@ export type CanvasGraphActions = {
   moveNodeToGroup: (nodeId: string, groupId: string) => void
   removeNodeFromGroup: (nodeId: string) => void
   reorderGroup: (categoryId: string, activeGroupId: string, overGroupId: string) => void
-  /** S6-5 整笔撤销补偿:把删除步抹掉的节点/边按原 id 放回(upsert 幂等,已存在跳过)。 */
-  restoreGraph: (nodes: GenerationCanvasNode[], edges: GenerationCanvasEdge[]) => void
+  /** 按原 id 恢复节点及边。仅实际创建新素材的入口显式标记，撤销补偿按恢复处理。 */
+  restoreGraph: (nodes: GenerationCanvasNode[], edges: GenerationCanvasEdge[], options?: { origin: 'creation' }) => void
 }
 
 export type CanvasRunActions = {
@@ -143,6 +149,9 @@ export type GenerationCanvasState = {
   transientProgressRevision: number
   /** Reloading or navigating history may replay the exact same run and result IDs. */
   transientHistoryRevision: number
+  /** Latest live insertion only. Subscribe to array identity to collect synchronous batches.
+   * Never part of a node, document snapshot, persisted event or undo record. */
+  transientCreatedNodeIds: string[]
   nodes: GenerationCanvasNode[]
   edges: GenerationCanvasEdge[]
   groups: NodeGroup[]
@@ -156,6 +165,8 @@ export type GenerationCanvasState = {
   generationAiCollapsed: boolean
   generationAiMode: 'agent' | 'chat' | 'refine'
   generationAiQueuedAttachment: CanvasChatAttachment | null
+  /** One-shot presentation request. The reference itself lives in the conversation. */
+  generationAiPetRequest?: { projectId: string; canvasId: string; roleId: string; threadId: string; referenceId: string }
   canUndo: boolean
   canRedo: boolean
   hasClipboard: boolean

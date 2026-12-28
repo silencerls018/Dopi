@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import { readCatalog } from '../catalog/catalogStore'
 import { projectDirById } from '../projects/repository'
 import { applyShotBlockingCue, assertBlockingContinuitySource, assertBlockingVideo, assertShotBlockingDraft, formatShotBlockingCue, generationModelControls, legacyShotDiagramRefs, shotBlockingDraftKey, shotBlockingDrawingPrompt } from '../shared/shotBlockingDraft'
+import { hasIntegratedBlocking } from '../shared/shotBlockingContinuity'
 import { getShotBlockingModelPreferences } from '../settings/shotBlockingModelPreferences'
 import type { ShotModelPhase, ShotModelIdentity } from '../shared/shotBlockingModelChoice'
 import type { ShotOperation } from '../shared/shotBlockingWorkflow'
@@ -15,6 +16,7 @@ import { syncShotBlockingMentions } from '../shared/shotBlockingMentions'
 import { shotBlockingResultCue } from '../shared/shotBlockingResultCue'
 import { materializeShotBlockingEdges } from '../shared/shotBlockingAssetEdges'
 import { shotPlacementOrigin } from '../shared/shotBlockingOrigin'
+import { shotDrawingTitle } from '../shared/shotBlockingLinks'
 import { stagedShotBlockingPlan } from '../shared/shotBlockingChatPlan'
 import { deferredShotVideoIntent, deferredShotVideoReceipt, shotCueWriteBlockReason, shotWriteBlockedReceipt } from '../shared/shotCueWriteBlockReason'
 
@@ -97,7 +99,7 @@ export async function writeShotBlocking(gateway:ProjectGateway,projectId:string,
     const deferReason = op.prompt || reuse ? shotCueWriteBlockReason(video) : undefined
     const needsMentions = Boolean(!image || op.endpoints || op.referenceMentions) && video.meta?.shotBlockingReferenceMentions !== true
     const needsEndpoints = op.endpoints && !equal(video.meta?.shotBlockingEndpoints, op.endpoints)
-    const prompt=op.preserveVideoPrompt || deferReason ? oldPrompt : applyShotBlockingCue(oldPrompt,op.cue,typeof oldLine==='string'?oldLine:undefined)
+    const prompt=op.preserveVideoPrompt || deferReason ? oldPrompt : applyShotBlockingCue(oldPrompt,op.cue,typeof oldLine==='string'?oldLine:undefined,video.meta?.shotBlockingContinuity)
     if(!deferReason && !op.preserveVideoPrompt && (prompt!==oldPrompt || managedLine!==oldLine)) {
       assertWritable(video, '视频已锁定或仍有任务，无法同步站位文字。')
       const known = legacyShotDiagramRefs(oldPrompt)
@@ -128,7 +130,7 @@ export async function writeShotBlocking(gateway:ProjectGateway,projectId:string,
     if(source) await validateFile(projectId,source.result.url)
     if(!image) {
       if(!reuse && !op.prompt) throw new Error('只修视频文字须有本镜原站位图节点。新建时请填写图稿。')
-      image=createCanvasDraft({kind:'image',title:'站位',prompt:drawingPrompt??(reuse?boundImage(nodes,op.sourceVideoId)?.prompt:undefined),
+      image=createCanvasDraft({kind:'image',title:shotDrawingTitle(video,op.title),prompt:drawingPrompt??(reuse?boundImage(nodes,op.sourceVideoId)?.prompt:undefined),
         meta:{sceneDraftKey:shotBlockingDraftKey(op.videoId),blockingForVideoNodeId:op.videoId,stagingComposition:true}})
       image.categoryId=video.categoryId ?? 'shots'
       nodes.push(image)
@@ -210,7 +212,8 @@ export async function writeShotBlocking(gateway:ProjectGateway,projectId:string,
         nodes[imageIndex]={...image,prompt:drawingPrompt,meta,references:refs}
       }
     }
-    const needsCue = !op.preserveVideoPrompt && (managedLine !== oldLine || !oldPrompt.includes(managedLine))
+    const needsCue = !op.preserveVideoPrompt && (managedLine !== oldLine ||
+      (!oldPrompt.includes(managedLine) && !hasIntegratedBlocking(oldPrompt, video.meta?.shotBlockingContinuity)))
     if (deferReason && (needsCue || needsMentions || needsEndpoints)) {
       const draft = nodes[imageIndex]
       const previous = draft.meta?.shotBlockingDeferredVideoSync
@@ -231,7 +234,8 @@ export async function writeShotBlocking(gateway:ProjectGateway,projectId:string,
     receipts.push({videoId:op.videoId,imageNodeId:image.id,managedLine,videoPromptVersion:canvasPromptVersion(prompt),
       ...(source&&{sourceImageNodeId:source.image.id,sourceResultId:source.result.id})})
   }
-  Object.assign(snapshot,materializeShotBlockingEdges(syncShotBlockingMentions(snapshot.nodes),snapshot.edges))
+  const stagedCues = new Map(operations.filter(op => !op.preserveVideoPrompt).map(op => [op.videoId, op.cue]))
+  Object.assign(snapshot,materializeShotBlockingEdges(syncShotBlockingMentions(snapshot.nodes, {stagedCues}),snapshot.edges))
   for(const receipt of receipts) {
     const video=snapshot.nodes.find(n=>n.id===receipt.videoId)
     receipt.videoPromptVersion=canvasPromptVersion(video?.prompt ?? '')

@@ -68,11 +68,20 @@ describe('project-owned ComfyUI workflows', () => {
     expect(() => normalizeWorkflowServer('file:///etc/passwd')).toThrow();
     expect(() => normalizeWorkflowServer('http://user:secret@localhost')).toThrow();
   });
-  it('keeps all media and text outputs, deduplicates descriptors, rejects traversal', () => {
+  it('keeps active media and text outputs, deduplicates descriptors, rejects traversal', () => {
     const outputs = collectWorkflowOutputs({ '1': { images: [{ filename: 'a.png' }, { filename: 'b.png' }],
       gifs: [{ filename: 'v.mp4' }], audio: [{ filename: 'sound.wav' }], models: [{ filename: 'mesh.glb' }], text: ['hello'],
       duplicate: [{ filename: 'a.png' }], bad: [{ filename: '../other.png' }, { filename: 'bad.png', subfolder: '..' }] } });
-    expect(outputs.map(output => output.kind)).toEqual(['image', 'image', 'video', 'audio', 'model3d', 'text']);
+    expect(outputs.map(output => output.kind)).toEqual(['image', 'image', 'video', 'audio', 'text']);
+  });
+  it('retains an archived mesh when refreshing other outputs of a previous run', async () => {
+    const { store, runs, scope } = setup();
+    const base = await backend((_req, res) => json(res, { done: { outputs: { '1': { text: ['recovered'] } } } }));
+    const archived = { id: 'old', nodeId: '2', kind: 'model3d' as const, url: 'oxlyc-local://a/mesh.glb' };
+    store.update(scope, doc => ({ ...doc, baseUrl: base, runs: [{ id: 'older', promptId: 'done', baseUrl: base,
+      state: 'recoverable', createdAt: 1, updatedAt: 2, outputs: [archived] }] }));
+    await runs.refresh(scope);
+    expect(store.read(scope).runs[0].outputs).toEqual([expect.objectContaining({ text: 'recovered' }), archived]);
   });
   it('copies workflow drafts independently without inheriting runs or overwriting an edited target', () => {
     const { store, scope } = setup();

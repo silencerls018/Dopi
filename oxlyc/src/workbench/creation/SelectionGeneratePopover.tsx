@@ -28,7 +28,7 @@ type SelectionFormatAction = {
   id: string
   label: string
   active?: boolean
-  icon: JSX.Element
+  icon: React.JSX.Element
   onClick: () => void
 }
 
@@ -70,7 +70,7 @@ export default function SelectionGeneratePopover({
   selectionVersion,
   onCreated,
   onAsk,
-}: SelectionGeneratePopoverProps): JSX.Element | null {
+}: SelectionGeneratePopoverProps): React.JSX.Element | null {
   const { t } = useTranslation()
   const normalizedText = selectedText.trim()
   const rootRef = React.useRef<HTMLDivElement | null>(null)

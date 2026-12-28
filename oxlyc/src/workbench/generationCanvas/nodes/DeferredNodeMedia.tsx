@@ -13,7 +13,7 @@ import { canvasImageBitmapCache } from './canvasImageBitmapCache'
 import { canvasVideoPosterKey, rememberCanvasVideoPoster, CANVAS_VIDEO_POSTER_WIDTH } from './canvasVideoPoster'
 
 export const DeferredNodeMediaPlaceholder = React.forwardRef<HTMLDivElement, { className?: string }>(
-  function DeferredNodeMediaPlaceholder({ className }, ref): JSX.Element {
+  function DeferredNodeMediaPlaceholder({ className }, ref): React.JSX.Element {
   return (
     <div
       ref={ref}
@@ -46,7 +46,7 @@ export function DeferredNodeImage({
   onNaturalSize,
   onPreviewAspectRatio,
   ...props
-}: DeferredNodeImageProps): JSX.Element {
+}: DeferredNodeImageProps): React.JSX.Element {
   const performanceMode = useCanvasPerformanceStore((state) => state.enabled)
   const performancePreview = useCanvasPerformanceStore((state) => state.entries[src])
   React.useEffect(() => { if (performanceMode) enqueueCanvasPreview(src, 'image', true) }, [performanceMode, src])
@@ -160,8 +160,8 @@ function requestVideoPosterFrame(video: HTMLVideoElement): void {
   }
 }
 
-function releaseVideoElement(video: HTMLVideoElement | null): void {
-  if (!video) return
+function releaseDetachedVideo(video: HTMLVideoElement): void {
+  if (video.isConnected || !video.hasAttribute('src')) return
   video.pause()
   video.removeAttribute('src')
   try {
@@ -197,23 +197,23 @@ export const DeferredNodeVideo = React.forwardRef<HTMLVideoElement, DeferredNode
   onLoadedData,
   onError,
   ...props
-}, forwardedRef): JSX.Element {
+}, forwardedRef: React.Ref<HTMLVideoElement>): React.JSX.Element {
   const media = useDeferredNodeMediaSrc({ src, kind: 'video', priority })
   const credentials = props.crossOrigin === 'use-credentials' ? 'include' : 'same-origin'
   const cachedPoster = canvasImageBitmapCache.hasCached(canvasVideoPosterKey(src), credentials)
-  const videoRef = React.useRef<HTMLVideoElement | null>(null)
   const setVideoRef = React.useCallback((element: HTMLVideoElement | null) => {
-    if (videoRef.current && videoRef.current !== element) {
-      releaseVideoElement(videoRef.current)
+    if (!element) return
+    const cleanup = typeof forwardedRef === 'function' ? forwardedRef(element) : undefined
+    if (forwardedRef && typeof forwardedRef !== 'function') forwardedRef.current = element
+    return () => {
+      // StrictMode and ref changes can detach a ref while keeping the same video.
+      // Check after the DOM commit so only removed nodes lose their decoder.
+      queueMicrotask(() => releaseDetachedVideo(element))
+      if (cleanup) cleanup()
+      else if (typeof forwardedRef === 'function') forwardedRef(null)
+      else if (forwardedRef) forwardedRef.current = null
     }
-    videoRef.current = element
-    if (typeof forwardedRef === 'function') forwardedRef(element)
-    else if (forwardedRef) forwardedRef.current = element
   }, [forwardedRef])
-
-  React.useEffect(() => {
-    return () => releaseVideoElement(videoRef.current)
-  }, [])
 
   return (
     <>

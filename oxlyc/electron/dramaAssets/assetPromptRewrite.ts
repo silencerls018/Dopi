@@ -117,7 +117,7 @@ function submittedChange(asset: DramaAsset, row: Args, writing: WritingRules, li
       return { label: state.label, ...prompt }
     })
   }
-  return prepareAssetPrompt(change, writing.profile, !!asset.dependencies.length, library.assets)
+  return prepareAssetPrompt(change, writing.profile, !!asset.dependencies.length, library.assets, library.visualProfile)
 }
 
 type CardEditContext = {

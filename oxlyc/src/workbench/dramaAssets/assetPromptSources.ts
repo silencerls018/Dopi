@@ -1,11 +1,22 @@
 import type { LibraryDocument } from './librarySession'
 import { templateSource } from '../../../electron/shared/drama/importedPromptProfile'
-import type { DramaAsset } from './model'
+import { assetNeedsWriting, type DramaAsset } from './model'
+import type { DramaWritingSkillInventory } from '../../../electron/shared/dramaSkill'
 import { storedSkillSources } from './generationWriting'
 import { cardWritingProfile, readSavedGenerationPrompt, activeSavedGenerationPromptLanguage, type SavedGenerationPromptDrafts } from './savedGenerationPromptDraft'
 
 export const existing = { value: 'asset:existing-prompts', label: '直接使用资产卡现有提示词' }
 export { templateSource }
+
+/** A new project can fill an empty card without rewriting the rest of the batch. */
+export function overviewWritingMode(inventory: Pick<DramaWritingSkillInventory, 'hasWritingSelection' | 'inheritedFromImport'>,
+  assets: readonly DramaAsset[], ids: readonly string[], chosen: boolean, restored?: boolean): 'existing' | 'missing' | 'project' {
+  if (chosen) return 'project'
+  if (restored === false) return 'existing'
+  if (inventory.hasWritingSelection && !inventory.inheritedFromImport) return 'project'
+  const selected = new Set(ids)
+  return assets.some(asset => selected.has(asset.id) && assetNeedsWriting(asset)) ? 'missing' : 'existing'
+}
 
 export function assetPromptSources(doc: LibraryDocument, asset: DramaAsset) {
   const { sources, recent } = storedSkillSources(doc, asset.id)

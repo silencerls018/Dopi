@@ -13,6 +13,7 @@ import { contentTypeFromPath } from '../../assets/assetPaths';
 import { absolutePathFromLocalAssetUrl } from '../../assets/localAssetFile';
 import { nativeMediaVendorKey, type DoubaoMediaProgress, type DoubaoVideoReview, type DoubaoVideoTarget, type NativeMediaKind, type NativeMediaProvider } from './contract';
 import type { DoubaoConfirmation, DoubaoMediaReceipt } from '../doubaoAgent/media';
+import { advanceDoubaoProjectTurn } from '../doubaoAgent/projectChat';
 import { readCatalog } from '../../catalog/catalogStore';
 import { doubaoMediaAccount, getNativeMediaStatus } from './service';
 import { runNativeMedia, safeMediaError, type MediaWorkerResult } from './worker';
@@ -142,7 +143,7 @@ export async function startNativeMediaOperation(input: ProcessOperationInput, pr
   const hasInput = references.length || desktop?.videos.length || desktop?.audios.length;
   const mode = kind === 'image' ? references.length ? 'image_edit' : 'text_to_image' : hasInput ? 'image_to_video' : 'text_to_video';
   if (!(currentModel.modes || native.modes).includes(mode)) throw new Error('选定媒体模型不支持当前参考图模式');
-  const parameters = nativeParameterValues(currentModel.parameters?.[mode] || [], request?.params);
+  const parameters = nativeParameterValues(currentModel.parameters?.[mode] || [], request?.params, kind);
   const resolvedModel = provider === 'doubao' ? currentModel.id : currentModel.resolvedModels?.[mode] || native.model;
   // Desktop references stay in memory. Do not put their bytes, URLs or paths in the job record.
   const clips = desktop && kind === 'video' ? await readDoubaoReferenceClips(desktop, input.projectId, currentModel) : {};
@@ -290,6 +291,7 @@ export async function confirmDoubaoVideo(input: DoubaoVideoTarget & { token: str
 
 function resumeObservation(job: Job, receipt: DoubaoMediaReceipt, confirmationToken?: string) {
   const controller = new AbortController();
+  const project = { projectId: job.projectId, expectedAccount: receipt.expectedAccount };
   job.error = '';
   job.doubaoProgress = 'checking';
   save(job);
@@ -305,6 +307,7 @@ function resumeObservation(job: Job, receipt: DoubaoMediaReceipt, confirmationTo
       save({ ...job, sessionId: turn.conversationId, doubaoReceipt: next });
       job.sessionId = turn.conversationId;
       job.doubaoReceipt = next;
+      advanceDoubaoProjectTurn(project, receipt.proof.previousRunId, turn);
     },
     onConfirmation({ localMessageId, replyId, token, runId }) {
       const previous = job.doubaoReceipt?.confirmation;
@@ -319,6 +322,8 @@ function resumeObservation(job: Job, receipt: DoubaoMediaReceipt, confirmationTo
       const next = { ...receipt, confirmation: { localMessageId, replyId, token, runId } };
       save({ ...job, doubaoReceipt: next });
       job.doubaoReceipt = next;
+      if (runId) advanceDoubaoProjectTurn(project, receipt.turn.runId,
+        { conversationId: receipt.turn.conversationId, runId, localMessageId });
     },
   }), !!confirmationToken);
 }

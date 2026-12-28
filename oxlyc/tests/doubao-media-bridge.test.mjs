@@ -139,6 +139,30 @@ const edit = { ...image, model: 'seedream-4.5', parameters: { aspect_ratio: 'aut
   referenceImages: [{ mimeType: 'image/png', base64: 'AQID' }, { mimeType: 'image/jpeg', base64: 'BAUG' }] };
 const runEdit = client => desktop(() => generateMedia(client, edit, new AbortController().signal, async () => {}));
 
+test.each(['1:2', '9:21'])('sends %s in the normal image field without an advertised preset', ratio => {
+  const choices = mediaOptions([config('image')], 'image').map(row => ({ ...row, ratios: ['16:9'] }));
+  for (const input of [image, edit]) {
+    const request = mediaRequest({ ...input, parameters: { ...input.parameters, aspect_ratio: ratio } }, choices);
+    expect(JSON.parse(request.mediaAbility.ability_param).ability_param.ratio).toBe(ratio);
+    expect(request.message).toContain(ratio);
+  }
+  const videos = mediaOptions([config('video')], 'video');
+  expect(() => mediaRequest({ ...video, parameters: { ...video.parameters, aspect_ratio: ratio } }, videos)).toThrow('比例');
+  expect(() => mediaRequest({ ...image, parameters: { ...image.parameters, aspect_ratio: '6:11' } }, choices)).toThrow('比例');
+});
+
+test('preserves explicit image ratio restrictions from the desktop account', () => {
+  const entry = config('image');
+  const controls = JSON.parse(entry.instruction_item_list[0].template).selector_list.map(row => JSON.parse(row.template));
+  controls[1].configs[10].selectors[0] = template({ key: 'image_creation_ratio', option_list: [
+    { option_key: '16:9' }, { option_key: '1:2', disabled: true }, { option_key: '9:21', subscribe_config: { need_upgrade: true } },
+  ] });
+  const choices = mediaOptions([{ ...entry, instruction_item_list: [template({ selector_list: controls.map(template) })] }], 'image');
+  for (const ratio of ['1:2', '9:21']) {
+    expect(() => mediaRequest({ ...image, parameters: { ...image.parameters, aspect_ratio: ratio } }, choices)).toThrow('比例');
+  }
+});
+
 function videoMenuWithInputs(name, extra, rules = []) {
   const entry = config('video');
   const controls = JSON.parse(entry.instruction_item_list[0].template).selector_list.map(row => JSON.parse(row.template));
@@ -275,6 +299,20 @@ const prior = { conversation_id: anchor.conversationId, status: 1, extra: '{"mod
 ] };
 const continuation = (client, input = image) => desktop(() => generateMedia(client,
   { ...input, previousTurn: anchor }, new AbortController().signal, async () => {}));
+
+test('continues a confirmed video by the exact local confirmation ID even without skill metadata', async () => {
+  const confirmed = structuredClone(prior);
+  confirmed.messages[0].ext = {};
+  confirmed.messages[0].content_block = [{ content: { text_block: { text: '确认按以上参数生成 1 条视频。' } } }];
+  confirmed.messages[1].content_block = [{ content: { creation_block: { creations: [
+    { type: 2, video: { status: 2, url: 'https://media.byteimg.com/old-clip' } },
+  ] } } }];
+  const client = renderer({ prior: confirmed });
+  await continuation(client, edit);
+  expect(client.requests).toHaveLength(1);
+  expect(client.requests[0].client_meta.conversation_id).toBe(anchor.conversationId);
+  expect(client.requests[0].option.need_create_conversation).toBe(false);
+});
 
 test.each([
   [image, 'A vertical semi-real Japanese CG film still, set at 9:16 AM.'],

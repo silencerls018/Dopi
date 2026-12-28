@@ -46,7 +46,7 @@ export function NodeVideoPlaybackGuard({
   onDurationChange,
   onVolumeChange,
   ...rest
-}: Props): JSX.Element {
+}: Props): React.JSX.Element {
   const { t } = useTranslation()
   const videoRef = React.useRef<HTMLVideoElement | null>(null)
   React.useEffect(() => {

@@ -1,5 +1,6 @@
 import { decodePromptMentionUrl } from './drama/cardReference'
 import { legacyShotDiagramRefs, withoutLegacyShotDiagramTemplate } from './shotBlockingDraft'
+import { annotateSubmittedDiagrams } from './shotDiagramInstruction'
 
 type RefNode = { id: string; meta?: Record<string, unknown>; result?: unknown; history?: unknown }
 
@@ -127,7 +128,7 @@ export function protectShotReferences(prompt: string, extras: Record<string, unk
   let referenced = false
   const mark = () => { referenced = true; return marker }
   // Match entire numbers once; cascading replace('@图6','@图5') across a second reference is unsafe.
-  let text = prompt.replace(/@(图|image)([1-9]\d*)(?!\d)/gi, (token, label, number) => {
+  let text = prompt.replace(/@(图片|图|image)([1-9]\d*)(?!\d)/gi, (token, label, number) => {
     const url = options.imageOrder[Number(number) - 1]
     if (!url) return token
     if (diagram(url)) return mark()
@@ -141,5 +142,10 @@ export function protectShotReferences(prompt: string, extras: Record<string, unk
     return options.imageLabel && index >= 0 ? '@' + options.imageLabel + (index + 1) : token
   })
   if (!removed && !referenced && remaining.length === options.imageOrder.length && !explicit.length) return { prompt, extras }
-  return { prompt: removeDiagramInstruction(text).trim(), extras: removed ? cleaned : extras }
+  text = removeDiagramInstruction(text).trim()
+  if (explicit.length && options.imageLabel) {
+    const mentions = remaining.flatMap((url, index) => allowed(url) ? ['@' + options.imageLabel + (index + 1)] : [])
+    text = annotateSubmittedDiagrams(text, mentions)
+  }
+  return { prompt: text, extras: removed ? cleaned : extras }
 }

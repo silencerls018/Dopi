@@ -4,7 +4,7 @@ import { LibtvIcon } from '../../ui/onboarding/LibtvIcon'
 import { LibtvSettingsSection } from './LibtvSettingsSection'
 import type { LibtvConnection } from './useLibtvConnection'
 
-export function LibtvConnectionSection({ connection }: { connection: LibtvConnection }): JSX.Element {
+export function LibtvConnectionSection({ connection }: { connection: LibtvConnection }): React.JSX.Element {
   const { t } = useTranslation()
   return <section className="connection-libtv-panel" data-libtv-connection>
     <div className="mb-5 flex items-center gap-3 border-b border-oxlyc-line pb-5">

@@ -1,3 +1,4 @@
+import { chatText } from '../../../../electron/shared/canvasChatCopy'
 import { sanitizeCanvasChatActivities, sanitizeCanvasChatReferences, type CanvasChatActivity, type CanvasChoiceReply } from '../../../../electron/shared/canvasChat'
 import { ASSET_PROMPT_REWRITE_TOOL } from '../../../../electron/shared/assetPromptRewriteTool'
 import { DRAMA_ANALYSIS_TOOL } from '../../../../electron/shared/dramaAnalysisTool'
@@ -94,6 +95,6 @@ export function settleCanvasChatActivities(message: WorkbenchAiMessage, outcome:
   if (!message.canvasActivity?.some(activity => activity.status === 'running')) return message
   return { ...message, canvasActivity: message.canvasActivity.map(activity => activity.status !== 'running' ? activity : {
     ...activity, status: outcome === 'error' ? 'error' : 'cancelled', finishedAt: Date.now(),
-    message: outcome === 'done' ? '未收到完成回执，请查看画布确认' : outcome === 'error' ? '本轮执行未完成，请查看画布确认' : '已停止，已完成的结果仍保留',
+    message: outcome === 'done' ? chatText('未收到完成回执，请查看画布确认', 'No completion receipt. Check the canvas.') : outcome === 'error' ? chatText('本轮执行未完成，请查看画布确认', 'This turn was incomplete. Check the canvas.') : chatText('已停止，已完成的结果仍保留', 'Stopped. Completed results were kept.'),
   }) }
 }

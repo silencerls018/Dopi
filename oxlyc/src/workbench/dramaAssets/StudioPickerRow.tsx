@@ -1,9 +1,10 @@
+import { assetText } from './assetText'
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { IconChevronDown, IconX } from '@tabler/icons-react'
 import './studioPickerRow.css'
 
 type Props = {
-  label: '写词方式' | '写词模型' | '改词模型' | '全部 Skill'
+  label: string
   value: string
   icon?: ReactNode
   badge?: string
@@ -78,7 +79,7 @@ export function StudioPickerRow({ label, value, icon, badge, warning, disabled, 
         if (event.clientX < bounds.left || event.clientX > bounds.right ||
           event.clientY < bounds.top || event.clientY > bounds.bottom) dismiss()
       }}>
-      <button type="button" className="studio-picker-close" aria-label={'关闭' + label} onClick={dismiss}>
+      <button type="button" className="studio-picker-close" aria-label={assetText('关闭') + ' ' + label} onClick={dismiss}>
         <IconX size={16} aria-hidden="true" />
       </button>
       {children(dismiss)}

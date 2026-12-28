@@ -4,6 +4,9 @@ export const TRAE_CN_DESKTOP_RELEASE = {
   windowsDownload: 'https://lf-cdn.trae.com.cn/obj/trae-com-cn/pkg/app/releases/stable/2.3.102387/win32/TRAE_CN-Setup-x64.exe',
 } as const
 
+/** Keep the installer pinned independently from releases with a verified renderer mapping. */
+export const TRAE_CN_DESKTOP_VERSIONS = [TRAE_CN_DESKTOP_RELEASE.version, '3.4.44'] as const
+
 export const DOUBAO_DESKTOP_CONNECT_LABEL = '打开豆包并连接'
 
 // Older renderer bridges may not expose platform. The host always checks its real OS.

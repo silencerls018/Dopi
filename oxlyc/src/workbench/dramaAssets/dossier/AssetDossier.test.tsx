@@ -82,7 +82,8 @@ it('filters exact scene numbers, including full-width input, without conflating 
 function render(document: LibraryDocument, selectedId?: string) {
   const body = vi.fn((asset: DramaAsset, index?: number) => asset.statePrompts?.[index ?? 0].prompt || asset.name)
   const html = renderToStaticMarkup(<AssetDossier session={{ projectId: 'test' } as LibrarySession}
-    doc={document} selectedId={selectedId} onAdd={vi.fn()} onSelect={vi.fn()} onManage={vi.fn()} renderBody={body} />)
+    doc={document} selectedId={selectedId} onAdd={vi.fn()} onSelect={vi.fn()} onManage={vi.fn()}
+    onRelations={vi.fn()} renderBody={body} />)
   return { html, body }
 }
 
@@ -94,7 +95,9 @@ it('shows the actual thumbnail, current writing state, linked peers and a natura
   expect(html).toContain('添加状态')
   expect(html).toContain('受伤')
   expect(html).toContain('出席舞会')
-  expect(html).toContain('同学<span>伙伴')
+  expect(html).toContain('人物关系')
+  expect(html).toContain('>同学</button>')
+  expect(html).not.toContain('伙伴')
   expect(html).toContain('蓝色领结<span>随图制作')
   expect(html).toContain('书包')
   expect(html).toMatch(/1-1 · 舞厅.*1-10 · 门口/)
@@ -102,10 +105,41 @@ it('shows the actual thumbnail, current writing state, linked peers and a natura
   expect(body).toHaveBeenCalledWith(dress, 0)
 })
 
+it('shows a compact shortcut per person, preserving distinct namesakes and asset dependencies', () => {
+  const peers = Array.from({ length: 5 }, (_, i) => ({
+    key: 'extra-' + i, name: '访客' + i, type: '配角',
+  }))
+  const { html } = render({
+    ...doc,
+    library: {
+      ...doc.library,
+      cast: [...doc.library.cast!, ...peers],
+      characterRelations: [
+        ...doc.library.characterRelations!,
+        { from: 'friend', to: 'hero', sceneId: '1-10', label: '送书包', quote: '还给你。' },
+        { from: 'hero', to: 'friend', sceneId: '1-1', label: '道谢', quote: '多谢。' },
+        { from: 'shared', to: 'hero', sceneId: '1-1', label: '相认', quote: '我们同名。', direction: 'mutual' },
+        ...peers.map(peer => ({ from: peer.key, to: 'hero', sceneId: '1-1', label: '问路', quote: '怎么走？' })),
+      ],
+      assets: doc.library.assets.map(asset => asset === dress
+        ? { ...asset, dependencies: [...asset.dependencies, { sourceId: 'bag', sourceName: '书包', editPrompt: '背书包' }] }
+        : asset),
+    },
+  }, 'dress')
+  const footer = html.slice(html.indexOf('<footer'))
+  expect(footer.match(/class="dd-peer"/g)).toHaveLength(4)
+  expect(footer.match(/>同学<\/button>/g)).toHaveLength(1)
+  expect(footer).toContain('>徐晴</button>')
+  expect(footer).toContain('全部 7 人')
+  expect(footer).not.toMatch(/伙伴|道谢|送书包|问路|还给你|多谢|←|→|↔/)
+  expect(footer).toContain('书包<span>参考图')
+  expect(footer).toContain('蓝色领结<span>随图制作')
+})
+
 it('keeps prompt-only assets usable and offers manual creation when the production list is empty', () => {
   const single = card('plain', '外套', { prompt: '外套，灰色' })
   const { html, body } = render({ ...doc, library: { version: 1, title: '', assets: [single], scenes: [] } }, 'removed')
-  expect(html).not.toMatch(/年龄阶段|识别特征|关系与关联|阵营/)
+  expect(html).not.toMatch(/年龄阶段|识别特征|关系与关联|人物关系|阵营/)
   expect(body).toHaveBeenCalledWith(single, 0)
   expect(render({ ...doc, library: { ...doc.library, assets: [] } }).html).toContain('手动添加资产')
 })

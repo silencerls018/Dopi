@@ -33,13 +33,15 @@ describe('canvas node level of detail', () => {
     expect(shouldRenderFullNodeContent({ lightweightMode: true, selected: true, focusFlash: false, node })).toBe(true)
   })
 
-  it.each(['comfyui', 'cthink', 'whiteboard', 'panorama', 'scene3d', 'model3d'] as const)('does not unmount a %s editor session on zoom out', (kind) => {
+  it.each(['comfyui', 'cthink', 'whiteboard', 'scene3d'] as const)('does not unmount a %s editor session on zoom out', (kind) => {
     expect(shouldRenderFullNodeContent({ lightweightMode: true, selected: false, focusFlash: false, node: { kind } })).toBe(true)
   })
 
-  it('keeps an imported model viewer mounted too', () => {
-    expect(shouldRenderFullNodeContent({ lightweightMode: true, selected: false, focusFlash: false,
-      node: { kind: 'asset', result: { id: 'model', type: 'model3d', url: 'model.glb', createdAt: 1 } } })).toBe(true)
+  it.each(['model3d', 'panorama', 'asset'] as const)('uses a static preview for legacy %s cards in overview', (kind) => {
+    const result = { id: 'old', type: kind === 'panorama' ? 'image' as const : 'model3d' as const, createdAt: 1 }
+    const input = { lightweightMode: true, selected: false, focusFlash: false, node: { kind, result } }
+    expect(shouldRenderFullNodeContent(input)).toBe(false)
+    expect(shouldRenderFullNodeContent({ ...input, selected: true })).toBe(true)
   })
 
   it('keeps the overview pointer owner until release, then restores the selected editor', () => {

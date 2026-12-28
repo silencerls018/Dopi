@@ -35,7 +35,7 @@ export function fixtureWritingPreview(payload) {
     raw: { choices: [{ message: { content } }] } }
 }
 
-export async function verifyWritingConfirmation({ app, page, lib, url, temp }) {
+export async function verifyWritingConfirmation({ app, page, lib, url, temp, openSceneEditor }) {
   await app.evaluate((_, url) => { globalThis.dramaPromptFixture = { url, images: [], writes: [] } }, url)
   const received = () => app.evaluate(() => globalThis.dramaPromptFixture)
   const plan = lib.getByRole('region', { name: '批量出图计划', exact: true })
@@ -109,7 +109,8 @@ export async function verifyWritingConfirmation({ app, page, lib, url, temp }) {
   await plan.getByRole('button', { name: '关闭', exact: true }).click()
   assert.equal((await received()).images.length, 0)
 
-  await lib.getByRole('button', { name: '查看 车票', exact: true }).click()
+  await lib.getByRole('button', { name: '退出批量', exact: true }).click()
+  await openSceneEditor(lib, '1-1', '车票')
   await lib.getByRole('button', { name: '生成图片', exact: true }).click()
   const callsBeforeDirect = (await received()).writes.length
   await plan.waitFor()
@@ -147,7 +148,8 @@ export async function verifyWritingConfirmation({ app, page, lib, url, temp }) {
     return { prompt: ticket.prompt, receipts: Object.values(document.generation[ticket.id].writingByImage) }
   })
   assert.equal((await savedTicket()).prompt, '缺角车票')
-  const inspectTicket = lib.getByRole('button', { name: '查看 车票', exact: true })
+  const assets = lib.getByRole('region', { name: '本场素材', exact: true })
+  const inspectTicket = assets.getByRole('button', { name: '查看 车票', exact: true })
   const regenerateTicket = lib.getByRole('button', { name: '再生成候选图', exact: true })
   await app.evaluate((_, url) => { globalThis.dramaPromptFixture.url = url }, url)
   await inspectTicket.click()
@@ -201,7 +203,7 @@ export async function verifyWritingConfirmation({ app, page, lib, url, temp }) {
   const close = lib.getByRole('button', { name: '关闭资产详情' })
   if (await close.isVisible()) await close.click()
   await app.evaluate(() => { globalThis.dramaPromptFixture.failImage = true })
-  const inspectScene = lib.getByRole('button', { name: '查看 候车室', exact: true })
+  const inspectScene = assets.getByRole('button', { name: '查看 候车室', exact: true })
   await inspectScene.click()
   await lib.getByRole('button', { name: '生成图片', exact: true }).click()
   await startPreview()
@@ -215,7 +217,7 @@ export async function verifyWritingConfirmation({ app, page, lib, url, temp }) {
   assert.equal((await received()).images.at(-1).prompt, sceneWriting)
   await close.click()
   await app.evaluate(() => { globalThis.dramaPromptFixture.failImage = false })
-  await lib.getByRole('button', { name: '查看 车票', exact: true }).click()
+  await inspectTicket.click()
   const ticket = lib.locator('.drama-image-choice').first()
   await ticket.locator('summary').first().click()
   await ticket.getByRole('button', { name: '编辑提示词' }).click()
@@ -236,7 +238,7 @@ export async function verifyWritingConfirmation({ app, page, lib, url, temp }) {
   const notice = lib.locator('.drama-notice').filter({ hasText: '1 项待找回' })
   await notice.waitFor()
   assert.doesNotMatch(await notice.innerText(), /失败|oxlyc:|60000ms/)
-  await lib.getByRole('button', { name: '查看 车票', exact: true }).click()
+  await inspectTicket.click()
   const inspector = lib.getByLabel('资产详情', { exact: true })
   const recover = inspector.getByRole('button', { name: '找回任务结果' })
   const warning = inspector.getByText(/已收到本次任务的图片结果，下载图片超时/)

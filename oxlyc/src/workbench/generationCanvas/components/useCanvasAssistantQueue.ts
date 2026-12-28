@@ -1,3 +1,4 @@
+import { chatText } from '../../../../electron/shared/canvasChatCopy'
 import React from 'react'
 import { CANVAS_QUEUE_LIMIT, type CanvasQueuedMessage } from '../../../../electron/shared/canvasAssistantQueue'
 import { readCanvasMessageQueue, updateCanvasMessageQueue } from '../../ai/conversationPersistence'
@@ -31,12 +32,12 @@ export function createCanvasQueueActions(projectId: string, canvasId: string, ro
   const holdUnfinishedEdits = () => update(all => {
     if (!all.some(row => row.canvasId === canvasId && row.state === 'editing')) return all
     return all.map(row => row.canvasId === canvasId && row.state === 'editing'
-      ? { ...row, state: 'held' as const, error: '修改尚未发送，请核对后继续。' } : row)
+      ? { ...row, state: 'held' as const, error: chatText('修改尚未发送，请核对后继续。', 'Changes are unsent. Check them before continuing.') } : row)
   })
   const enqueue = (text: string, config: Pick<CanvasQueuedMessage, 'independent' | 'operationCanvasId' | 'model' | 'reasoningEffort' | 'contextWindow' | 'hermesModel' | 'selectedNodeIds' | 'pinnedNodeId' | 'pinnedReferenceId' | 'pinnedWireSide' | 'attachments' | 'nativeSkill' | 'canvasChoice' | 'attachmentAction'>, questionTime?: number) => {
-    if (!text.trim() || text.length > 256_000 || text.includes('\0')) throw new Error('消息为空或过长')
+    if (!text.trim() || text.length > 256_000 || text.includes('\0')) throw new Error(chatText('消息为空或过长', 'The message is empty or too long'))
     update(all => {
-      if (all.length >= CANVAS_QUEUE_LIMIT) throw new Error(`最多排队 ${CANVAS_QUEUE_LIMIT} 条，请先发送或删除部分消息`)
+      if (all.length >= CANVAS_QUEUE_LIMIT) throw new Error(chatText('最多排队 {1} 条，请先发送或删除部分消息', 'Queue limit: {1}. Send or delete some messages first.', CANVAS_QUEUE_LIMIT))
       const message: CanvasQueuedMessage = { ...config, id: crypto.randomUUID(), canvasId, text, createdAt: Date.now(), state: 'queued' }
       const before = questionTime === undefined ? -1 : all.findIndex(row => row.canvasId === canvasId && row.state !== 'sending' && row.createdAt < questionTime)
       return before < 0 ? [...all, message] : [...all.slice(0, before), message, ...all.slice(before)]
@@ -64,10 +65,10 @@ export function createCanvasQueueActions(projectId: string, canvasId: string, ro
         independent: text === row.text ? row.independent : undefined,
         operationCanvasId: text === row.text ? row.operationCanvasId : operationCanvasId,
         attachmentAction: text === row.text ? row.attachmentAction : undefined,
-        state: row.state === 'held' ? 'held' : 'queued', error: row.state === 'held' ? row.error : undefined } : row))
+        state: row.state === 'held' || row.error ? 'held' : 'queued' } : row))
   }
   const startEdit = (id: string) => update(all => all.map(row => row.canvasId === canvasId && row.id === id && row.state !== 'sending'
-    ? { ...row, state: 'editing', error: undefined } : row))
+    ? { ...row, state: 'editing', error: row.error || (row.state === 'held' ? chatText('请核对后手动发送。', 'Check before sending manually.') : undefined) } : row))
   const cancelEdit = (original: CanvasQueuedMessage) => update(all => all.map(row => row.canvasId === canvasId && row.id === original.id && row.state === 'editing'
     ? { ...row, state: original.state, error: original.error } : row))
   const restore = (id: string, state: CanvasQueuedMessage['state'], error?: string) => update(all => all.map(row => row.canvasId === canvasId && row.id === id

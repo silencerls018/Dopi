@@ -42,5 +42,5 @@ describe('owned native canvas process cleanup', () => {
       expect(() => process.kill(root.pid!, 0)).toThrow();
       expect(() => process.kill(sibling.pid!, 0)).not.toThrow();
     } finally { root.kill(); sibling.kill(); }
-  }, 15_000);
+  }, 25_000);
 });

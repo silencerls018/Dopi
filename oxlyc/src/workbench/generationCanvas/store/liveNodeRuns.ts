@@ -2,14 +2,14 @@ import { create } from 'zustand'
 import type { GenerationCanvasScope } from '../../../../electron/shared/canvasGenerationDelivery'
 import { getDesktopBridge } from '../../../desktop/bridge'
 
-const useLiveRuns = create<{ local: ReadonlyMap<string, GenerationCanvasScope>; desktop: readonly GenerationCanvasScope[] }>(
+export const useLiveRuns = create<{ local: ReadonlyMap<string, GenerationCanvasScope>; desktop: readonly GenerationCanvasScope[] }>(
   () => ({ local: new Map(), desktop: [] }),
 )
 
 export const liveNodeRuns = {
   has: (runId: string) => useLiveRuns.getState().local.has(runId),
-  add(runId: string, { projectId, canvasId }: GenerationCanvasScope) {
-    useLiveRuns.setState(({ local }) => ({ local: new Map(local).set(runId, { projectId, canvasId }) }))
+  add(runId: string, { projectId, canvasId }: GenerationCanvasScope, mediaKind?: GenerationCanvasScope['mediaKind']) {
+    useLiveRuns.setState(({ local }) => ({ local: new Map(local).set(runId, { projectId, canvasId, mediaKind }) }))
   },
   delete(runId: string) {
     const local = new Map(useLiveRuns.getState().local)

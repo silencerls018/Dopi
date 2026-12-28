@@ -16,7 +16,7 @@ import { ProjectSaveIndicator } from './ProjectSaveIndicator'
 
 export function ProjectTaskResetButton({ projectId, projectName }: {
   projectId?: string | null; projectName?: string
-}): JSX.Element | null {
+}): React.JSX.Element | null {
   const { t } = useTranslation()
   const [confirming, setConfirming] = React.useState(false)
   const resetting = useProjectTaskHistoryState((state) => state.resettingProjectId === projectId)

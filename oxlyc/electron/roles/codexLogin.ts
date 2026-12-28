@@ -22,7 +22,8 @@ export function startCodexSignIn(): Promise<CodexLoginStatus> {
     const invocation = buildCodexSpawnInvocation(bin, ['login']);
     const finished = await new Promise<boolean>(resolve => {
       execFile(invocation.command, invocation.args, {
-        windowsHide: true, timeout: 180_000, maxBuffer: 64 * 1024, env: buildCodexSpawnEnv(),
+        windowsHide: true, windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+        timeout: 180_000, maxBuffer: 64 * 1024, env: buildCodexSpawnEnv(),
       }, error => resolve(!error));
     });
     if (!finished) return { ok: false, error: 'Codex 登录未完成或已超时。请确认已安装 Codex，在桌面版中完成 ChatGPT 登录后重新检测。' };
@@ -77,7 +78,8 @@ export async function checkCodexLogin(bin?: string): Promise<{ ok: boolean; acco
   const invocation = buildCodexSpawnInvocation(bin ?? await discoverCodexBin(), ['login', 'status']);
   return new Promise(resolve => {
     execFile(invocation.command, invocation.args, {
-      windowsHide: true, timeout: 15_000, maxBuffer: 64 * 1024, env: buildCodexSpawnEnv(),
+      windowsHide: true, windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+      timeout: 15_000, maxBuffer: 64 * 1024, env: buildCodexSpawnEnv(),
     }, (error, stdout, stderr) => {
       const status = `${stdout}\n${stderr}`;
       if (!error?.killed && /^\s*not logged in\.?\s*$/im.test(status)) resolve({ ok: false, error: uiText('canvasAccountSignedOutCodex') });

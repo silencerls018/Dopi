@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 
-function preference<T extends boolean | number>(key: string, fallback: T, parse: (raw: string | null) => T) {
+function preference<T extends boolean | number | string>(key: string, fallback: T, parse: (raw: string | null) => T) {
   const listeners = new Set<() => void>()
   let sessionOverride: T | undefined
 
@@ -53,6 +53,12 @@ export const { read: readCanvasPetScale, set: setCanvasPetScale, useValue: useCa
 
 export const { read: readCanvasPetEnabled, set: setCanvasPetEnabled, useValue: useCanvasPetEnabled } =
   booleanPreference('oxlyc.canvas-pet.v1')
+
+export const { read: readPetSqueak, set: setPetSqueak, useValue: usePetSqueak } =
+  booleanPreference('oxlyc.canvas-pet.squeak.v1')
+
+export const { read: readPetHandoffEffect, set: setPetHandoffEffect, useValue: usePetHandoffEffect } =
+  preference<'wire' | 'throw'>('oxlyc.canvas-pet.handoff.v1', 'wire', raw => raw === 'throw' ? 'throw' : 'wire')
 
 // The door belongs to the companion, not a project. A restart or swapping
 // canvases must not open it, even if the pet mode was toggled in between.

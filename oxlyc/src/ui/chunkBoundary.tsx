@@ -25,9 +25,9 @@ import { importWithRetry } from './chunkLoad'
 export function lazyWithChunkBoundary<T extends React.ComponentType<any>>(
   label: string,
   factory: () => Promise<{ default: T }>,
-): (props: React.ComponentProps<T>) => JSX.Element {
+): (props: React.ComponentProps<T>) => React.JSX.Element {
   const Lazy = React.lazy(() => importWithRetry(factory))
-  function ChunkGuarded(props: React.ComponentProps<T>): JSX.Element {
+  function ChunkGuarded(props: React.ComponentProps<T>): React.JSX.Element {
     return (
       <ChunkErrorBoundary label={label}>
         <Lazy {...props} />

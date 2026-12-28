@@ -13,7 +13,7 @@ type ModeBarProps = {
   onSelect: (modeId: string) => void
 }
 
-export default function ModeBar({ choices, activeId, onSelect }: ModeBarProps): JSX.Element | null {
+export default function ModeBar({ choices, activeId, onSelect }: ModeBarProps): React.JSX.Element | null {
   const { t } = useTranslation()
   // 只有 >1 模式时才显示分段（单模式无需切换）。
   if (choices.length <= 1) return null

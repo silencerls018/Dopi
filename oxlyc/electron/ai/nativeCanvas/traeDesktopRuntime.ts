@@ -24,6 +24,7 @@ const object = (value: unknown): value is DesktopObject => !!value && typeof val
 /** Personal desktop native chat protocol. No Hermes provider, credential extraction, or enterprise CLI authentication. */
 export async function runTraeDesktopCanvasTurn(input: NativeCanvasTurnInput, dependencies: Dependencies = {}): Promise<NativeCanvasResult> {
   input.signal.throwIfAborted();
+  if (input.contextWindow !== undefined) throw new Error('TRAE CN 未提供独立的上下文窗口调节，本轮未发送');
   const identity = { ...input, agent: 'traedesktop' as const }, store = nativeCanvasSessionStore(identity), saved = store.read();
   // Only metadata, outside the agent workspace. A crash or unconfirmed native stop must not silently start another turn.
   const pendingFile = path.join(path.dirname(store.workspace), 'trae-desktop-pending.json');
@@ -180,9 +181,14 @@ export async function runTraeDesktopCanvasTurn(input: NativeCanvasTurnInput, dep
     deadlineStarted = true; syncDeadline();
     fs.writeFileSync(pendingFile, JSON.stringify({ version: 1, nativeThreadId: sessionId, startedAt: new Date().toISOString() }), { flag: 'wx', mode: 0o600 });
     pendingWritten = true;
-    await bridge.request('renderer', 'prompt', { sessionId, messageId: randomUUID(), agentId: `oxlyc-${createHash('sha256').update(sessionId).digest('hex').slice(0, 24)}`,
+    const receipt = await bridge.request('renderer', 'prompt', { sessionId, messageId: randomUUID(), agentId: `oxlyc-${createHash('sha256').update(sessionId).digest('hex').slice(0, 24)}`,
       modelId: selected.id, effort, instructions, message: input.message, serverId: registration.serverId });
     controller.signal.throwIfAborted();
+    if (receipt.started !== true || typeof receipt.messageId !== 'string' || !receipt.messageId.trim()) {
+      throw new Error('TRAE CN 未确认接收当前消息，请检查原生会话');
+    }
+    // The versioned side_chat bridge tracks one reply_to_message_id. A start receipt
+    // allows explicit stop-and-send, but does not prove in-turn delivery support.
     input.onPromptSubmitted?.();
     if (!pagedSkill) for (const skill of skills) input.onEvent({ type: 'skill-loaded', skillId: skill.id });
     status('TRAE CN 正在思考'); outcome = await turn;

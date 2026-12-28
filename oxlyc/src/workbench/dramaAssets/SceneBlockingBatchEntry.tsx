@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import './sceneBlockingBatch.css'
@@ -10,6 +11,7 @@ export function SceneBlockingBatchEntry({
   projectId: string
   onWritePrompts?: () => void
 }) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
@@ -24,7 +26,7 @@ export function SceneBlockingBatchEntry({
   return (
     <>
       <button ref={trigger} type="button" onClick={() => setOpen(true)}>
-        全剧站位图
+        {t('runtime.sceneBlocking.allDiagrams')}
       </button>
       {open &&
         trigger.current &&
@@ -32,7 +34,7 @@ export function SceneBlockingBatchEntry({
           <dialog
             ref={dialog}
             className="scene-blocking-dialog blocking-batch-dialog"
-            aria-label="全剧站位图"
+            aria-label={t('runtime.sceneBlocking.allDiagrams')}
             onCancel={(event) => {
               event.preventDefault()
               close()
@@ -40,12 +42,12 @@ export function SceneBlockingBatchEntry({
             onKeyDown={(event) => event.stopPropagation()}
           >
             <header>
-              <strong>全剧站位图</strong>
-              <button type="button" onClick={close} aria-label="关闭全剧站位图">
-                关闭
+              <strong>{t('runtime.sceneBlocking.allDiagrams')}</strong>
+              <button type="button" onClick={close} aria-label={t('runtime.sceneBlocking.closeDiagrams')}>
+                {t('runtime.sceneBlocking.close')}
               </button>
             </header>
-            <Suspense fallback={<p role="status">正在读取剧本场次…</p>}>
+            <Suspense fallback={<p role="status">{t('runtime.sceneBlocking.loadingScenes')}</p>}>
               <Content
                 key={projectId}
                 projectId={projectId}

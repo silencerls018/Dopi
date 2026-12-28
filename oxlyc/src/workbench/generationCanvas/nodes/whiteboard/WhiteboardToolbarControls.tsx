@@ -9,7 +9,7 @@ type AspectRatioPopoverProps = {
   onChange: (value: AspectRatioKey) => void
 }
 
-export function AspectRatioPopover({ value, onChange }: AspectRatioPopoverProps): JSX.Element {
+export function AspectRatioPopover({ value, onChange }: AspectRatioPopoverProps): React.JSX.Element {
   const { t } = useTranslation()
   const [open, setOpen] = React.useState(false)
   const rootRef = React.useRef<HTMLDivElement | null>(null)
@@ -113,7 +113,7 @@ export function ToolIconButton({
   className,
   type = 'button',
   ...props
-}: ToolIconButtonProps): JSX.Element {
+}: ToolIconButtonProps): React.JSX.Element {
   return (
     <button
       {...props}

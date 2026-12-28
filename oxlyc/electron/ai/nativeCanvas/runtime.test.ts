@@ -28,6 +28,7 @@ function fixture(onTurn: (send: (frame: Frame) => void) => void, onReply?: (fram
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
     exitCode: null, signalCode: null, kill: vi.fn(() => { child.emit('close', 0); return true; }) }) as unknown as RpcChild;
   const requests: Frame[] = [];
+  const receipt: Record<string, unknown> = {};
   const send = (frame: Frame) => child.stdout.write(JSON.stringify(frame) + '\n');
   let buffer = '';
   child.stdin.on('data', chunk => {
@@ -42,7 +43,8 @@ function fixture(onTurn: (send: (frame: Frame) => void) => void, onReply?: (fram
           await beforeThreadReply?.(request);
           send(failResume && request.method === 'thread/resume'
             ? { id: request.id, error: { message: typeof failResume === 'string' ? failResume : 'missing native history' } }
-            : { id: request.id, result: { thread: { id: 'native-thread' } } });
+            : { id: request.id, result: { thread: { id: 'native-thread' }, model: request.params?.model,
+              reasoningEffort: (request.params?.config as Record<string, unknown>)?.model_reasoning_effort, ...receipt } });
         } else if (request.method === 'thread/unsubscribe') {
           send({ id: request.id, result: { status: 'unsubscribed' } });
         } else if (request.method === 'turn/start') {
@@ -53,7 +55,7 @@ function fixture(onTurn: (send: (frame: Frame) => void) => void, onReply?: (fram
       });
     }
   });
-  return { requests, child, send, launch: (() => child) as unknown as RpcLaunch };
+  return { requests, child, send, receipt, launch: (() => child) as unknown as RpcLaunch };
 }
 const scope = { threadId: 'native-thread', turnId: 'turn-1' };
 const completed = (): Frame => ({ method: 'turn/completed', params: { threadId: 'native-thread', turn: { id: 'turn-1', status: 'completed' } } });
@@ -80,6 +82,8 @@ it('steers the exact active Codex turn without interrupting or starting a second
   const run = runNativeCanvasTurn(data, dependencies(f));
   await vi.waitFor(() => expect(ready.mock.calls.some(([handler]) => typeof handler === 'function')).toBe(true));
   const steer = ready.mock.calls.find(([handler]) => typeof handler === 'function')![0];
+  f.send({ method: 'turn/started', params: { threadId: scope.threadId, turn: { id: 'another-turn' } } });
+  expect(ready).toHaveBeenCalledTimes(1);
   await steer('message-2', '保持原台词');
   expect(f.requests.find(request => request.method === 'turn/steer')?.params).toEqual({
     threadId: 'native-thread', expectedTurnId: 'turn-1', clientUserMessageId: 'message-2', input: [{ type: 'text', text: '保持原台词', text_elements: [] }],
@@ -90,6 +94,29 @@ it('steers the exact active Codex turn without interrupting or starting a second
   await expect(steer('later', '过期补充')).rejects.toThrow('本轮已结束');
   expect(ready).toHaveBeenLastCalledWith(null);
 });
+it.each(['wrong-turn', 'rejected', 'expired', 'timeout', 'accepted-before-end'])(
+  'requires an exact, timely Codex steering receipt without stopping the run (%s)', async mode => {
+    const f = fixture(() => {}, (request, send) => {
+      if (request.method !== 'turn/steer') return;
+      const accepted = { id: request.id, result: { turnId: scope.turnId } };
+      if (mode === 'wrong-turn') send({ id: request.id, result: { turnId: 'elsewhere' } });
+      if (mode === 'rejected') send({ id: request.id, error: { code: -32600, message: 'rejected' } });
+      if (mode === 'expired') { send(completed()); send(accepted); }
+      if (mode === 'accepted-before-end') { send(accepted); send(completed()); }
+    });
+    const ready = vi.fn();
+    const run = runNativeCanvasTurn({ ...input(), onSteerReady: ready }, dependencies(f, { timeoutMs: 400 }));
+    await vi.waitFor(() => expect(ready).toHaveBeenCalledWith(expect.any(Function)));
+    const sent = ready.mock.calls[0][0]('message-2', '追加内容');
+    if (mode === 'accepted-before-end') await expect(sent).resolves.toBeUndefined();
+    else await expect(sent).rejects.toThrow(/未确认|接收确认|rejected/);
+    if (!['expired', 'accepted-before-end'].includes(mode)) f.send(completed());
+    await run;
+    expect(f.requests.filter(frame => frame.method === 'turn/steer')).toHaveLength(1);
+    expect(f.requests.filter(frame => frame.method === 'turn/start')).toHaveLength(1);
+    expect(f.requests.some(frame => frame.method === 'turn/interrupt')).toBe(false);
+    expect(ready).toHaveBeenLastCalledWith(null);
+  });
 afterEach(() => {
   for (const root of directories.splice(0)) {
     if (path.dirname(path.resolve(root)) === path.resolve(os.tmpdir()) && path.basename(root).startsWith('oxlyc-native-canvas-test-')) fs.rmSync(root, { recursive: true, force: true });
@@ -335,16 +362,29 @@ describe('native Codex canvas sessions', () => {
     expect(nativeCanvasSessionStore(data).read()).toEqual(original);
   });
 
-  it('applies explicit reasoning to new threads, resumed threads, and every turn without falling back to medium', async () => {
-    const data = input(); data.reasoningEffort = 'low';
+  it.each([['low', 'high'], ['minimal', 'none'], ['ultra', 'persistent']])('applies %s to new threads and %s to resumed threads and each turn', async (start, resumed) => {
+    const data = input(); data.reasoningEffort = start;
     const first = fixture(send => send(completed())); await runNativeCanvasTurn(data, dependencies(first));
-    data.reasoningEffort = 'high'; const second = fixture(send => send(completed())); await runNativeCanvasTurn(data, dependencies(second));
-    expect(first.requests.find(r => r.method === 'thread/start')?.params?.config).toMatchObject({ model_reasoning_effort: 'low' });
-    expect(first.requests.find(r => r.method === 'turn/start')?.params?.effort).toBe('low');
-    expect(second.requests.find(r => r.method === 'thread/resume')?.params?.config).toMatchObject({ model_reasoning_effort: 'high' });
-    expect(second.requests.find(r => r.method === 'turn/start')?.params?.effort).toBe('high');
-    expect(nativeCanvasCodexArgs('low')).toContain('model_reasoning_effort="low"');
+    data.reasoningEffort = resumed; const second = fixture(send => send(completed())); await runNativeCanvasTurn(data, dependencies(second));
+    expect(first.requests.find(r => r.method === 'thread/start')?.params?.config).toMatchObject({ model_reasoning_effort: start });
+    expect(first.requests.find(r => r.method === 'turn/start')?.params?.effort).toBe(start);
+    expect(second.requests.find(r => r.method === 'thread/resume')?.params?.config).toMatchObject({ model_reasoning_effort: resumed });
+    expect(second.requests.find(r => r.method === 'turn/start')?.params?.effort).toBe(resumed);
+    expect(nativeCanvasCodexArgs(start)).toContain(`model_reasoning_effort="${start}"`);
   });
+  it.each([{ reasoningEffort: null }, { reasoningEffort: undefined }, { reasoningEffort: 'medium' }, { model: 'changed' }])(
+    'stops before inference on a missing or incompatible native receipt %j, including resume', async receipt => {
+      const data = { ...input(), reasoningEffort: 'low' };
+      for (const resume of [false, true]) {
+        if (resume) await runNativeCanvasTurn(data, dependencies(fixture(send => send(completed()))));
+        const f = fixture(send => send(completed()));
+        Object.assign(f.receipt, receipt);
+        await expect(runNativeCanvasTurn(data, dependencies(f))).rejects.toThrow('本轮未发送');
+        expect(f.requests.some(r => r.method === (resume ? 'thread/resume' : 'thread/start'))).toBe(true);
+        expect(f.requests.some(r => r.method === 'turn/start')).toBe(false);
+        expect(readExistingNativeCanvasSession(data)?.nativeThreadId).toBe(resume ? 'native-thread' : undefined);
+      }
+    });
   it('sends the current attachment handles with each user message on the same Codex thread', async () => {
     const data = { ...input(), projectId: 'p', agent: 'codex' as const, message: '请查看这些附件。' };
     const images = Array.from({ length: 5 }, (_, i) => ({
@@ -395,8 +435,11 @@ describe('native Codex canvas sessions', () => {
     expect(mcp.listTools).toHaveBeenCalledTimes(1);
     expect(f.requests.find(r => r.method === 'thread/start')?.params).toMatchObject({ ephemeral: false, approvalPolicy: 'never', sandbox: 'read-only', model: 'selected-model' });
     expect(f.requests.find(r => r.method === 'thread/start')?.params?.developerInstructions).toContain('["selected-1"]');
-    expect(f.requests.find(r => r.method === 'thread/start')?.params?.config).toMatchObject({ mcp_servers: { unrelated: { enabled: false } }, model_reasoning_effort: 'medium' });
-    expect(f.requests.find(r => r.method === 'turn/start')?.params?.effort).toBe('medium');
+    const config = f.requests.find(r => r.method === 'thread/start')?.params?.config;
+    expect(config).toMatchObject({ mcp_servers: { unrelated: { enabled: false } } });
+    expect(config).not.toHaveProperty('model_reasoning_effort');
+    expect(f.requests.find(r => r.method === 'turn/start')?.params).not.toHaveProperty('effort');
+    expect(nativeCanvasCodexArgs().some(arg => arg.startsWith('model_reasoning_effort='))).toBe(false);
     expect(f.requests.find(r => r.method === 'thread/start')?.params?.environments).toEqual([]);
     expect((f.requests.find(r => r.method === 'turn/start')?.params?.input as Array<{ text: string }>)[0].text).toBe(data.message);
     expect(nativeCanvasCodexArgs()).toContain('image_generation');

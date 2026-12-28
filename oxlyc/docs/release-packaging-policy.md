@@ -6,7 +6,7 @@
 
 - 当前源码编译出的界面和 Electron 主进程、生产依赖及目标平台需要的原生库。
 - 默认角色/技能包及其必要资源、模板、公共配置、图标、第三方许可证。角色包内清单声明的测试或示例可能属于技能，不能按名称一概删除。
-- 生图写词默认包为 `resources/writing-skills/cinematic-director`，包含 `SKILL.md` 和对应的摄影文档、模块与模板。桌面端首次启动时将其放入当前用户可编辑的 `writing-skills` 目录。发布校验逐份比对安装包内的公共资源。
+- 资产库未指定其他写词 Skill 时，使用总表内置规则。应用随附可选写词包 `resources/writing-skills/cinematic-director`，包含 `SKILL.md` 和对应的摄影文档、模块与模板。桌面端首次启动时将其放入当前用户可编辑的 `writing-skills` 目录。发布校验逐份比对安装包内的公共资源。
 - Windows 配套 Node、FFmpeg/FFprobe、PTY、深度视频工具和模型；Hermes 桌面资源、安装/更新助手、嵌入适配器。具体路径由构建配置的 `files` / `extraResources` 明确列出。
 - 空提示词种子：`resources/prompt-library/prompts.json`，schema 为 `oxlyc-prompt-bundle/v2`，`prompts` 必须为 `[]`。
 - V8/定制版还包含登录窗口、公开授权配置、公钥、完整性校验和各自的授权执行逻辑。
@@ -30,6 +30,10 @@
 4. 通用 `afterPack` 执行 `verify-release.cjs` 和 `release-privacy.cjs`：检查实际 ASAR、解包文件和额外资源，发现个人提示词/媒体、凭据路径或已知密钥格式即构建失败。规则扫描不能代替对新增发布资源的人工审查。
 5. V8 另做授权封固、角色资源清单、完整性、Electron fuse 和签名审计。本地无签名测试包须标明 unsigned experiment，不能冒充正式签名版。
 6. 打包前跑 `pnpm test:packaging`；涉及授权保存再跑 `pnpm test:project-save-after-logout`。检查最终安装包字节数、ASAR 构成、SHA-256 和审计清单后才能交付。体积异常先查内容差异，不能只提高压缩率掩盖问题。
+
+### Windows 智能体接入回归
+
+发布检查会在空 PATH 和隔离用户目录下离线加载 ASAR 中的接入 SDK 与豆包桥，核对依赖版本并阻止打入第三方客户端。完成打包后，可在项目目录执行 `node tests/ux/packaged-agent-login.e2e.mjs "<打包后的 Dopi.exe>" "<官方 qodercli.exe>"`。测试用独立的中文路径启动实际应用，逐一检查智能体入口，再核对未登录的 Qoder 客户端。未安装 Qoder 的机器可省略第二个参数，只测入口。此项不测真实账号授权或付费模型调用。已登录账号的独立检查见 [Qoder 接入说明](qoder-hermes-tools.md)。
 
 ## 用户数据与升级
 

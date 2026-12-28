@@ -2,7 +2,6 @@
 import { videoDefaults } from "./archetypeWireDefaults.video.generated";
 import { imageDefaults } from "./archetypeWireDefaults.image.generated";
 import { audioDefaults } from "./archetypeWireDefaults.audio.generated";
-import { model3dDefaults } from "./archetypeWireDefaults.model3d.generated";
 
 // headless/MCP 生成缺参时按档案和任务类型兜底，已有值优先。
 export const ARCHETYPE_WIRE_DEFAULTS: Record<string, Record<string, Record<string, Record<string, unknown>>>> = {
@@ -39,9 +38,6 @@ export const ARCHETYPE_WIRE_DEFAULTS: Record<string, Record<string, Record<strin
   "dreamina-upscale": imageDefaults["dreamina-upscale"],
   "dreamina-multiframe": videoDefaults["dreamina-multiframe"],
   "codex-imagegen": imageDefaults["codex-imagegen"],
-  "hunyuan3d": model3dDefaults["hunyuan3d"],
-  "hitem3d": model3dDefaults["hitem3d"],
-  "meshy6": model3dDefaults["meshy6"],
   "runninghub-seedance": videoDefaults["runninghub-seedance"],
   "rh-veo-3.1": videoDefaults["rh-veo-3.1"],
   "rh-kling-3.0": videoDefaults["rh-kling-3.0"],

@@ -30,4 +30,3 @@ export type NodeKind =
   | 'audio'
   | 'subtitle'
   | 'character'
-  | 'model3d'

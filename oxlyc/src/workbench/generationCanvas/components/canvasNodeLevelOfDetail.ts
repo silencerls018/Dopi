@@ -23,7 +23,7 @@ export function shouldRenderFullNodeContent(input: {
 }): boolean {
   if (!input.lightweightMode) return true
   // Tool bodies own editor sessions/dialogs. A zoom change must not dispose them.
-  if (input.node && (['comfyui', 'cthink', 'whiteboard', 'panorama', 'scene3d', 'model3d'].includes(input.node.kind) || input.node.result?.type === 'model3d')) return true
+  if (input.node && ['comfyui', 'cthink', 'whiteboard', 'scene3d'].includes(input.node.kind)) return true
   // Keep the pointer owner mounted until release; selecting an overview card
   // must not replace its DOM halfway through the first drag.
   if (input.interactionActive) return false

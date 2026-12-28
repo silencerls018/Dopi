@@ -6,7 +6,7 @@ export default function OptionalParameterSlider({ control, current, onChange }: 
   control: ModelParameterControl & { min: number; max: number }
   current: string
   onChange: (value: string) => void
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const unset = control.optional && current === ''
   const parsed = Number(current)

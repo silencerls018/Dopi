@@ -52,7 +52,7 @@ export function scriptTurn(messages: readonly WorkbenchAiMessage[], start: numbe
 
 export function usePetScriptTurn(turn: PetScriptTurn | undefined, notify?: (turn?: PetScriptTurn) => void) {
   const { id, projectId, canvasId, nodeId, url, taskId, receipt, rewrite, busy, fresh, fromWire } = turn ?? {}
-  const live = useRef<{ key: string; fresh: boolean }>()
+  const live = useRef<{ key: string; fresh: boolean }>(undefined)
   useLayoutEffect(() => {
     if (!id || !projectId || !canvasId) { live.current = undefined; notify?.(); return }
     const key = JSON.stringify([projectId, canvasId, id])

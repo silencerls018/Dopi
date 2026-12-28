@@ -12,7 +12,7 @@ type Snapshot = { rules: VideoPromptSectionRule[]; selected: string | null; coll
 
 function SectionTitle({ rule, onSelect, onRename }: {
   rule: VideoPromptSectionRule; onSelect: () => void; onRename: (title: string) => boolean
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const [draft, setDraft] = React.useState(rule.title)
   const cancelled = React.useRef(false)
@@ -33,7 +33,7 @@ function SectionTitle({ rule, onSelect, onRename }: {
 
 function AddSection({ parent, depth, onAdd, onCancel }: {
   parent?: VideoPromptSectionRule; depth: number; onAdd: (title: string) => boolean; onCancel: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const [title, setTitle] = React.useState('')
   return <form className="prompt-sections__add-form" style={{ '--section-depth': depth } as React.CSSProperties}
@@ -52,7 +52,7 @@ function AddSection({ parent, depth, onAdd, onCancel }: {
   </form>
 }
 
-export function VideoPromptSectionsSection(): JSX.Element {
+export function VideoPromptSectionsSection(): React.JSX.Element {
   const { t } = useTranslation()
   const rules = useVideoPromptSectionRules()
   const [selectedId, setSelectedId] = React.useState<string | null>(() => rules[0]?.id ?? null)
@@ -115,7 +115,7 @@ export function VideoPromptSectionsSection(): JSX.Element {
     save(readVideoPromptSectionRules().map(rule => rule.id === selected.id ? { ...rule, color, darkColor: videoPromptSectionDarkColor(color) } : rule))
     setMessage({ key: 'colorChanged', title: selected.title })
   }
-  const renderNode = (rule: VideoPromptSectionRule, depth: number): JSX.Element => <div key={rule.id} className="prompt-sections__node" data-section-node={rule.id}>
+  const renderNode = (rule: VideoPromptSectionRule, depth: number): React.JSX.Element => <div key={rule.id} className="prompt-sections__node" data-section-node={rule.id}>
     <div className="prompt-sections__row" data-selected={selected?.id === rule.id} data-root={depth === 0}
       style={{ '--section-depth': depth, '--section-color-light': rule.color, '--section-color-dark': rule.darkColor } as React.CSSProperties}>
       <button type="button" className="prompt-sections__icon prompt-sections__fold" aria-expanded={!collapsed.has(rule.id)}

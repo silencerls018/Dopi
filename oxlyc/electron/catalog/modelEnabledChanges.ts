@@ -15,7 +15,7 @@ export function applyModelEnabledChanges(state: CatalogState, payload: unknown, 
   const models = new Map(state.models.map(model => [modelEnabledKey(model), model]))
   for (const [key, change] of requested) {
     const model = models.get(key)
-    if (!model) throw new Error('模型列表已变化，请刷新后重试')
+    if (!model || model.kind === 'model3d') throw new Error('模型列表已变化，请刷新后重试')
     const adapter = (model.meta as { adapter?: { state?: string; activeRevision?: unknown; configuredRevision?: unknown } } | undefined)?.adapter
     if (change.enabled && adapter && !adapter.activeRevision && !adapter.configuredRevision && ['testing', 'failed'].includes(adapter.state || ''))
       throw new Error('此模型尚未完成调用适配，不能启用')

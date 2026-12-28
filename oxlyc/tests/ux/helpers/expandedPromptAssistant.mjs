@@ -6,6 +6,9 @@ export async function checkAssistantLayout(page, node, output) {
   await page.setViewportSize({ width: 1500, height: 950 })
   const launcher = page.locator('.generation-canvas-v2-assistant__launcher')
   const assistant = page.locator('.canvas-assistant')
+  const workspace = page.locator('.workbench-generation').filter({ has: node })
+  const preview = workspace.locator('.workbench-generation__drop')
+  const ready = page.locator('.canvas-loading-boundary[aria-busy="false"]')
   const expanded = page.getByRole('dialog', { name: '放大的提示词编辑框' })
   const restore = expanded.getByRole('button', { name: '恢复原始大小' })
   const input = assistant.getByRole('textbox', { name: '画布助手输入' })
@@ -26,6 +29,12 @@ export async function checkAssistantLayout(page, node, output) {
     for (const handle of await expanded.locator('[data-resize-corner]').all()) await handle.click({ trial: true })
   }
 
+  await ready.waitFor()
+  await page.locator('.canvas-loading-overlay').waitFor({ state: 'detached' })
+  await launcher.click({ trial: true })
+  await dragTo(launcher, .72, .66)
+  assert.equal(await assistant.count(), 0)
+  assert.equal(await workspace.getAttribute('data-assistant-dock'), 'right')
   await launcher.click()
   await assistant.getByRole('button', { name: 'Hermes 模式' }).click()
   await expand.click()
@@ -79,7 +88,6 @@ export async function checkAssistantLayout(page, node, output) {
   await expanded.waitFor({ state: 'detached' })
   assert.ok(await assistant.isVisible())
 
-  const workspace = page.locator('.workbench-generation').filter({ has: node })
   const grip = assistant.locator('[data-assistant-grip]')
   async function dragTo(handle, x, y) {
     const box = await handle.boundingBox()
@@ -87,7 +95,17 @@ export async function checkAssistantLayout(page, node, output) {
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     await page.mouse.down()
     await page.mouse.move(area.x + x * area.width, area.y + y * area.height, { steps: 12 })
+    if (handle === launcher) {
+      assert.equal(await preview.count(), 0)
+      const moved = await launcher.boundingBox()
+      const left = Math.max(0, Math.min(area.width - box.width, x * area.width - box.width / 2))
+      const top = Math.max(0, Math.min(area.height - box.height, y * area.height - box.height / 2))
+      assert.ok(Math.abs(moved.x - area.x - left) <= 2 && Math.abs(moved.y - area.y - top) <= 2, JSON.stringify({ moved, area, left, top }))
+    } else {
+      assert.ok(await preview.isVisible(), 'Dragging an open chat should preview its new bounds')
+    }
     await page.mouse.up()
+    assert.equal(await preview.count(), 0)
   }
   async function assertPlacement(dock, withEditor = true) {
     await page.waitForFunction(expected => document.querySelector('.workbench-generation').dataset.assistantDock === expected, dock)
@@ -208,16 +226,26 @@ export async function checkAssistantLayout(page, node, output) {
   assert.ok(Math.abs(second.x - first.x) > 20 || Math.abs(second.y - first.y) > 20)
   await page.setViewportSize({ width: 860, height: 580 })
   await assertPlacement('floating', false)
+  const lastChat = await assistant.boundingBox()
   await assistant.getByRole('button', { name: '收起助手' }).click()
   await assistant.waitFor({ state: 'detached' })
   await dragTo(launcher, .01, .5)
   assert.equal(await assistant.count(), 0)
+  const lastButton = await launcher.boundingBox()
   await launcher.click()
-  await assertPlacement('left', false)
+  await assertPlacement('floating', false)
+  assert.deepEqual(await assistant.boundingBox(), lastChat)
   await grip.press('ArrowDown')
   await assertPlacement('bottom', false)
   await page.reload()
-  if (!await grip.isVisible()) await launcher.click()
+  await ready.waitFor()
+  await workspace.waitFor()
+  if (await workspace.getAttribute('data-assistant-state') === 'open') await assistant.getByRole('button', { name: '收起助手' }).click()
+  await launcher.waitFor()
+  await launcher.click({ trial: true })
+  const restored = await launcher.boundingBox()
+  assert.ok(Math.abs(restored.x - lastButton.x) <= 2 && Math.abs(restored.y - lastButton.y) <= 2, JSON.stringify({ lastButton, restored }))
+  await launcher.click()
   await grip.waitFor()
   assert.equal(await workspace.getAttribute('data-assistant-dock'), 'bottom')
 }

@@ -9,7 +9,7 @@ import './depthVideoParameterPanel.css'
 
 const fieldClass = 'depth-video-panel__field'
 
-export function DepthVideoParameterPanel({ node }: { node: GenerationCanvasNode }): JSX.Element {
+export function DepthVideoParameterPanel({ node }: { node: GenerationCanvasNode }): React.JSX.Element {
   useTranslation()
   const updateNode = useGenerationCanvasStore((state) => state.updateNode)
   const settings = readDepthVideoSettings(node)

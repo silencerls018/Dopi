@@ -1,7 +1,7 @@
 import { useId } from 'react'
 
 // Inline artwork keeps this sample independent of project media and network access.
-export function AppearanceLandscape({ night = false }: { night?: boolean }): JSX.Element {
+export function AppearanceLandscape({ night = false }: { night?: boolean }): React.JSX.Element {
   const id = useId()
   return (
     <svg viewBox="0 0 140 92" preserveAspectRatio="xMidYMid slice" width="100%" height="100%">

@@ -24,6 +24,7 @@ export const mixedTargets = '涉及两张画布，请说明要修改哪一张。
 type Request = Parameters<typeof independentTask>[0] & {
   previousCanvasId: string | null
   operationCanvasId?: string
+  linked?: boolean
   /** A retry or queued message must never acquire a different destination. */
   saved?: boolean
 }
@@ -48,5 +49,7 @@ export function conversationScope(input: Request) {
       !user.canvasRequest.independent && !user.canvasRequest.operationCanvasId && reply?.role === 'assistant' &&
       reply.status === 'done' && !reply.truncated && /^(?:为什么(?:这样|这么做|会这样)?|怎么回事|解释一下|why)[呢啊呀?？!！。.\s]*$/iu.test(input.text.trim()))
     return {}
-  return { independent: independentTask(input) }
+  // An explicit node reference supplies a source even when it carries no file.
+  // A prior standalone chat must not silently take this turn away from the node.
+  return { independent: independentTask(input.linked ? { ...input, fresh: true } : input) }
 }

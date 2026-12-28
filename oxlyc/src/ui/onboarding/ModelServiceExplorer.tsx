@@ -12,7 +12,7 @@ export type ModelServiceEntry = {
   detail: React.ReactNode
 }
 
-export function ModelServiceExplorer({ entries, onAdd }: { entries: ModelServiceEntry[]; onAdd: () => void }): JSX.Element {
+export function ModelServiceExplorer({ entries, onAdd }: { entries: ModelServiceEntry[]; onAdd: () => void }): React.JSX.Element {
   const { t } = useTranslation()
   const id = React.useId()
   const [query, setQuery] = React.useState('')

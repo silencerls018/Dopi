@@ -1,21 +1,31 @@
+import React from 'react'
 import { useTranslation } from 'react-i18next'
+import { isBoundShotBlockingImage } from '../../../../electron/shared/shotBlockingLinks'
+import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
+import { ShotDrawingCaptions, type ShotDrawingCaption } from '../components/shotDrawingGraph'
+import { ShotDrawingLabel } from './ShotDrawingLabel'
 import { cn } from '../../../utils/cn'
 import { EditableNodeTitle } from './render/EditableNodeTitle'
 import { IconPhoto, IconVideo } from '@tabler/icons-react'
 
-export function CanvasNodeTitle({
-  nodeId,
-  value,
-  editable = true,
-  color,
-  mediaKind,
-}: {
-  nodeId: string
-  value: string
+type TitleProps = {
+  node: GenerationCanvasNode
   editable?: boolean
   color?: string
   mediaKind?: 'image' | 'video'
-}): JSX.Element {
+}
+
+export function CanvasNodeTitle(props: TitleProps) {
+  return isBoundShotBlockingImage(props.node) ? <DrawingTitle {...props} /> : <Title {...props} />
+}
+
+function DrawingTitle(props: TitleProps) {
+  const caption = React.useContext(ShotDrawingCaptions).get(props.node.id)
+  return <Title {...props} caption={caption} />
+}
+
+function Title({ node, editable = true, color, mediaKind, caption }: TitleProps & { caption?: ShotDrawingCaption }) {
+  const value = caption?.title || node.title || ''
   const { t } = useTranslation()
   return (
     <div
@@ -25,6 +35,7 @@ export function CanvasNodeTitle({
         'pointer-events-auto text-caption text-oxlyc-ink',
       )}
       data-canvas-node-title="true"
+      data-drawing-role={caption?.role}
       data-visual-tag={color ? 'true' : undefined}
       style={color ? { backgroundColor: `color-mix(in srgb, ${color} 20%, var(--oxlyc-paper))`, boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${color} 46%, transparent)` } : undefined}
       onPointerDown={(event) => event.stopPropagation()}
@@ -33,9 +44,10 @@ export function CanvasNodeTitle({
       {mediaKind ? <span data-node-title-icon={mediaKind} className="mr-1.5 inline-flex shrink-0" aria-hidden>
         {mediaKind === 'video' ? <IconVideo size={14} /> : <IconPhoto size={14} />}
       </span> : null}
+      {caption && <span className="drawing-role">{t(`generationCommon.composer.blockingUse.${caption.role}`)}</span>}
       {editable ? (
         <EditableNodeTitle
-          nodeId={nodeId}
+          nodeId={node.id}
           value={value}
           placeholder={t('generationCommon.node.unnamed')}
           className="truncate text-caption font-semibold text-oxlyc-ink"
@@ -45,6 +57,7 @@ export function CanvasNodeTitle({
           {value || t('generationCommon.node.unnamed')}
         </span>
       )}
+      {caption && <ShotDrawingLabel caption={caption} />}
     </div>
   )
 }

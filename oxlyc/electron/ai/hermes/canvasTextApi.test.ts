@@ -23,6 +23,13 @@ it('rejects stale model and effort selections instead of falling back', async ()
   await expect(resolveCanvasTextApi({ vendorKey: 'api', modelKey: 'b', reasoningEffort: 'xhigh' })).rejects.toThrow('不支持')
   expect(mocks.resolve).not.toHaveBeenCalled()
 })
+it('does not probe Hermes or offer its effort vocabulary in Dopi direct mode', async () => {
+  const ref = { vendorKey: 'api', modelKey: 'b' }
+  const result = await canvasTextApiSelection(ref, 'direct')
+  expect(result.effective).toEqual(ref)
+  expect(result.reasoning).toBeUndefined()
+  expect(mocks.reasoning).not.toHaveBeenCalled()
+})
 it('keeps an unknown-capability default model usable without inventing its effort scale', async () => {
   mocks.reasoning.mockResolvedValue({ state: 'unknown', options: ['default'] })
   expect((await canvasTextApiSelection()).reasoning?.selected).toBe('default')
@@ -34,4 +41,30 @@ it('shows account-managed settings honestly and never silently overrides them', 
   expect((await canvasTextApiSelection(choice)).reasoning?.selected).toBe('high')
   await expect(resolveCanvasTextApi({ ...choice, reasoningEffort: 'low' })).rejects.toThrow('账号设置管理')
   expect((await resolveCanvasTextApi({ ...choice, reasoningEffort: 'high' })).reasoningEffort).toBe('default')
+})
+it('never offers tiers dropped by Runs or remapped on an Astra Responses connection', async () => {
+  const ref = { vendorKey: 'api', modelKey: 'a' }
+  mocks.read.mockReturnValue({ models: [{ ...ref, modelAlias: 'gpt-6.3-astra' }], vendors: [{ key: 'api', providerKind: 'openai-responses' }] })
+  mocks.reasoning.mockResolvedValue({ state: 'available', options: ['default', 'none', 'minimal', 'low', 'max', 'ultra', 'persistent', 'future'] })
+  expect((await canvasTextApiSelection(ref)).reasoning?.options).toEqual(['default', 'low', 'max'])
+  for (const reasoningEffort of ['minimal', 'persistent', 'future', 'ultra', 'none']) {
+    await expect(resolveCanvasTextApi({ ...ref, reasoningEffort })).rejects.toThrow('不支持')
+  }
+})
+it('keeps explicitly declared minimal on compatible chat transports, hides unknown wire levels', async () => {
+  mocks.reasoning.mockResolvedValue({ state: 'available', options: ['default', 'minimal', 'future'] })
+  expect((await canvasTextApiSelection()).reasoning?.options).toEqual(['default', 'minimal'])
+  mocks.reasoning.mockResolvedValue({ state: 'available', options: ['default', 'future'] })
+  expect((await canvasTextApiSelection()).reasoning).toMatchObject({ state: 'unknown', options: ['default'] })
+})
+it.each([
+  ['gpt-4o', 'https://api.openai.com/v1', 'openai-responses', ['default']],
+  ['gpt-6-astra', 'https://relay.invalid/v1', 'openai-responses', ['default', 'low', 'xhigh']],
+  ['gpt-6-astra', 'https://api.openai.com/v1', 'openai-responses', ['default', 'low', 'xhigh', 'max']],
+  ['deepseek-v3', 'https://api.deepseek.com', 'openai-compatible', ['default']],
+  ['deepseek-flash', 'https://api.deepseek.com', 'openai-compatible', ['default', 'none', 'low', 'max']],
+] as const)('intersects %s on %s with its actual wire contract', async (modelAlias, baseUrlHint, providerKind, expected) => {
+  mocks.read.mockReturnValue({ models: [{ vendorKey: 'api', modelKey: 'a', modelAlias }], vendors: [{ key: 'api', baseUrlHint, providerKind }] })
+  mocks.reasoning.mockResolvedValue({ state: 'available', options: ['default', 'none', 'minimal', 'low', 'xhigh', 'max', 'ultra'] })
+  expect((await canvasTextApiSelection()).reasoning?.options).toEqual(expected)
 })

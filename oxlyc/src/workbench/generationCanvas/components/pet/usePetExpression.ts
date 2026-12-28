@@ -15,6 +15,7 @@ export const windows = {
 } as const
 type CatchPose = keyof typeof windows
 export const FLIGHT_MS = 480
+export const MENU_THROW_MS = 620
 type Catch = { id: string; practice: CatchPractice; from?: CatchOrigin; extraFor?: string; sequence: number }
 const catchBeats: Record<CatchPractice, [CatchPose, number][]> = {
   first: [['caught', 200], ['wobble', 280], ['plop', 460], ['dazed', 510], ['examine', 750], ['proud', 660]],
@@ -34,7 +35,8 @@ export function usePetExpression(chatting: boolean, held: string | undefined, mo
   const [drop, setDrop] = React.useState<Catch>()
   const sequence = React.useRef(0)
   const recordPetCatch = React.useCallback((id: string, from?: CatchOrigin, extraFor?: string) => {
-    setDrop({ id, practice: learnToCatch(), from, extraFor, sequence: ++sequence.current })
+    // A visual toss never advances the character's hands-on catch practice.
+    setDrop({ id, practice: from?.toss ? 'steady' : learnToCatch(), from, extraFor, sequence: ++sequence.current })
   }, [])
   const [catching, setCatching] = React.useState<CatchPose | 'flight'>()
   const active = drop && (drop.extraFor ? chatting && linked === drop.extraFor : drop.id === held)
@@ -61,7 +63,7 @@ export function usePetExpression(chatting: boolean, held: string | undefined, mo
       } else finish()
     } else if (drop.from) {
       setCatching('flight')
-      timer = window.setTimeout(() => play(0), FLIGHT_MS)
+      timer = window.setTimeout(() => play(0), drop.from.toss ? MENU_THROW_MS : FLIGHT_MS)
     } else play(0)
     motion.addEventListener('change', finish)
     return () => {

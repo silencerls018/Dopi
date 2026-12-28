@@ -290,7 +290,7 @@ function attach(mount: Mount, canvas: HTMLCanvasElement) {
   }
 }
 
-export function PlasmaScene({ stageRef }: { stageRef: RefObject<HTMLDivElement> }) {
+export function PlasmaScene({ stageRef }: { stageRef: RefObject<HTMLDivElement | null> }) {
   const [mount, setMount] = useState<Mount>()
   const canvas = useRef<HTMLCanvasElement>(null)
   useLayoutEffect(() => {

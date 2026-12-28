@@ -37,7 +37,7 @@ export function usePetArtwork(host: HTMLElement | null, page: Drawing | undefine
   const [entries, setEntries] = React.useState<Record<string, Entry>>({})
   const [writing, setWriting] = React.useState<Writing>()
   const [bookmark, setBookmark] = React.useState<Drawing>()
-  const active = React.useRef<AbortController>()
+  const active = React.useRef<AbortController>(undefined)
   const shown = React.useRef('')
   const key = page ? keyOf(page) : ''
   const entry = entries[key]

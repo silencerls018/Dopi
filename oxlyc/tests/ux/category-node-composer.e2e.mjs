@@ -46,7 +46,11 @@ await withProductionFixture('tests/ux/inline-node-composer.fixture.tsx', 'catego
     assert.ok(geometry.scroll > geometry.height)
     assert.ok(await node.locator('[data-inline-generate]').isVisible())
     const prompt = `编辑后的 ${kind}/${categoryId} 提示词`
-    await editor.fill(prompt)
+    // Select through the rich editor's keymap. A DOM-only fill can lose its
+    // selection when ProseMirror synchronizes focus on this newly mounted node.
+    await editor.press('ControlOrMeta+a')
+    await page.keyboard.insertText(prompt)
+    assert.equal(await editor.innerText(), prompt)
     await node.locator('[data-inline-expand]').click()
     const expanded = page.locator('[data-expanded-node-prompt]')
     await expanded.waitFor()

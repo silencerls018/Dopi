@@ -1,4 +1,5 @@
 import type { PortableRuntimeSource, PortableRuntimeStatus } from './shared/portableRuntime';
+import type { McpPolicy } from './capabilityCore/mcpConfig';
 import { contextBridge, ipcRenderer } from "electron";
 import { createModelCatalogBridge } from './catalog/preloadBridge';
 import { workspaceBridge } from './workspace/preloadBridge';
@@ -355,11 +356,13 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
   roleProfiles: {
     migrateTextApis: (payload: Record<string, unknown>) => ipcRenderer.invoke('oxlyc:role-profiles:migrate-text-apis', payload),
     textApis: () => ipcRenderer.invoke('oxlyc:role-profiles:text-apis'),
-    canvasTextApi: (preferred?: import('./catalog/textApiSelectionContract').TextApiDefault) => ipcRenderer.invoke('oxlyc:role-profiles:canvas-text-api', preferred),
+    canvasTextApi: (preferred?: import('./catalog/textApiSelectionContract').TextApiDefault, direct?: boolean) => ipcRenderer.invoke('oxlyc:role-profiles:canvas-text-api', preferred, direct),
     setDefaultTextApi: (ref: import('./catalog/textApiSelectionContract').TextApiDefault) => ipcRenderer.invoke('oxlyc:role-profiles:set-default-text-api', ref),
     codexLogin: () => ipcRenderer.invoke('oxlyc:role-profiles:codex-login'),
     codexSignIn: () => ipcRenderer.invoke('oxlyc:role-profiles:codex-sign-in'),
     list: (projectId: string) => ipcRenderer.invoke("oxlyc:role-profiles:list", { projectId }),
+    maintenance: (projectId: string, scope?: 'connections') => ipcRenderer.invoke("oxlyc:role-profiles:maintenance", { projectId, scope }),
+    getApiSettings: (projectId: string, roleId: string) => ipcRenderer.invoke("oxlyc:role-profiles:get-api-settings", { projectId, roleId }),
     create: (projectId: string, name: string) => ipcRenderer.invoke("oxlyc:role-profiles:create", { projectId, name }),
     delete: (projectId: string, roleId: string) =>
       ipcRenderer.invoke("oxlyc:role-profiles:delete", { projectId, roleId }),
@@ -477,8 +480,8 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
     confirmTool: (sessionId: string, toolCallId: string, decision: unknown) =>
       ipcRenderer.invoke("oxlyc:agents:chatV2:confirmTool", { sessionId, toolCallId, decision }),
     cancelChatV2: (sessionId: string, waitForRelease?: boolean) => ipcRenderer.invoke("oxlyc:agents:chatV2:cancel", { sessionId, ...(waitForRelease && { waitForRelease }) }),
-    steerChatV2: (sessionId: string, input: string) =>
-      ipcRenderer.invoke("oxlyc:agents:chatV2:steer", { sessionId, input }),
+    steerChatV2: (sessionId: string, input: string, messageId?: string) =>
+      ipcRenderer.invoke("oxlyc:agents:chatV2:steer", { sessionId, input, ...(messageId && { messageId }) }),
     clearChatV2Session: (sessionKey: string) => ipcRenderer.invoke("oxlyc:agents:chatV2:clearSession", { sessionKey }),
     seedChatV2Session: (sessionKey: string, messages: Array<{ role: string; content: string }>) =>
       ipcRenderer.invoke("oxlyc:agents:chatV2:seedSession", { sessionKey, messages }),
@@ -614,11 +617,12 @@ contextBridge.exposeInMainWorld("oxlycDesktop", {
     // 「接入 AI 编程助手」卡：读状态/配置 + 一键写入/撤销 ~/.claude.json。
     mcpInfo: () => invokeSync("oxlyc:capability:mcp-info"),
     mcpInfoAsync: () => ipcRenderer.invoke('oxlyc:capability:mcp-info-async'),
-    installMcp: (client?: string, policy?: { readOnly: boolean; canvasProfile: boolean }) =>
+    installMcp: (client?: string, policy?: McpPolicy) =>
       invokeSync("oxlyc:capability:mcp-install", client, policy),
     uninstallMcp: (client?: string) => invokeSync("oxlyc:capability:mcp-uninstall", client),
-    // 实连验证（异步）：真起一次配置里那条命令握手，用来分辨「配置里有这行字」和「还真连得上」。
+    // 自检只运行内置启动器。已接入客户端还会核对注册项是否匹配。
     verifyMcp: (client?: string) => ipcRenderer.invoke("oxlyc:capability:mcp-verify", client),
+    verifyMcpTemplate: (policy: McpPolicy) => ipcRenderer.invoke("oxlyc:capability:mcp-verify-template", policy),
     // A 模式实时桥：主进程把外部 MCP 的画布读/写/付费确认转发到这里，渲染层处理后回结果（按 id 配对）。
     onApply: (handler: (op: string, payload: unknown) => unknown | Promise<unknown>) => {
       const listener = (_event: unknown, message: { id?: number; op?: string; payload?: unknown }) => {

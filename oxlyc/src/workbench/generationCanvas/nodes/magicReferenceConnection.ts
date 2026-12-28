@@ -90,7 +90,11 @@ export function connectMagicReferenceCandidate(targetId: string, candidate: Proj
   // Edges are canvas-local. A sibling source belongs to its original canvas;
   // attach the file to a real model input just as the @ picker does.
   const sibling = !candidate.currentCanvas && candidate.canvasId !== 'project-assets'
-  const direct = !existing && (sibling || (candidate.assetKind === 'image' && !candidate.publishedCardId))
+  // A library-only replacement for a direct picture belongs in the same numbered slot.
+  // Creating a new edge here would move it ahead of the other uploads on the next click.
+  const keepUpload = live.kind === 'video' && candidate.canvasId === 'project-assets' && candidate.approvedBaseCardId &&
+    Array.isArray(live.meta?.referenceImageUrls) && live.meta.referenceImageUrls.includes(replaceUrl ?? '')
+  const direct = !existing && (sibling || (candidate.assetKind === 'image' && (!candidate.publishedCardId || keepUpload)))
   if (direct && sibling && candidate.projectId) {
     const owner = project.canvases.find(canvas => canvas.id === candidate.canvasId)
     if (!owner?.snapshot.nodes.some(row => row.id === candidate.nodeId && row.result?.url === candidate.url &&
@@ -211,7 +215,7 @@ export function connectMagicReferenceCandidate(targetId: string, candidate: Proj
       continue
     }
     commit(() => {
-      if (!existing) store.restoreGraph([source], [])
+      if (!existing) store.restoreGraph([source], [], { origin: 'creation' })
       else refresh()
       if (target !== live || removed.size) for (const url of replaced) disconnectMagicReferenceUrl(targetId, url)
       store.connectNodes(source.id, targetId, mode, placement)

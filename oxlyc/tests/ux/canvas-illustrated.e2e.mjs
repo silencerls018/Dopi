@@ -25,6 +25,7 @@ await runFixture('tests/ux/canvas-foliage.fixture.tsx', 'canvas-illustrated', as
   })
   const choose = async name => {
     await page.locator('[data-canvas-appearance-trigger]').click()
+    await page.locator('[data-appearance-tab=motion]').click()
     const radio = page.getByRole('radio', { name, exact: true })
     await radio.click()
     if (name === '雨夜霓虹港') {

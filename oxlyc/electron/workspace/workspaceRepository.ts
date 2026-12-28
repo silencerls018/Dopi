@@ -5,7 +5,6 @@ import { hasStandaloneProjectFile, initializeWorkspace, readWorkspaceManifest, r
 import {
   backfillWorkspaceOrigins,
   findRecentWorkspace,
-  listRecentWorkspaces,
   rememberWorkspace,
   removeWorkspaceReference,
 } from "./workspaceRegistry";
@@ -232,8 +231,7 @@ function projectSummary(entry: RecentWorkspaceEntry): WorkspaceProjectSummary {
 }
 
 function projectEntries(deps: WorkspaceRepositoryDeps) {
-  backfillWorkspaceOrigins(deps.settingsRoot, deps.defaultProjectsRoot);
-  return listRecentWorkspaces(deps.settingsRoot);
+  return backfillWorkspaceOrigins(deps.settingsRoot, deps.defaultProjectsRoot);
 }
 
 export function listWorkspaceProjects(deps: WorkspaceRepositoryDeps): WorkspaceProjectSummary[] {

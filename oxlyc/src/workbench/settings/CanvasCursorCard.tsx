@@ -6,7 +6,7 @@ import { type CanvasCursorPreset, setCanvasCursorPreference } from '../generatio
 export function CanvasCursorCard({ option, active }: {
   option: CanvasCursorPreset
   active: boolean
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const name = t(`settings.general.canvasCursorPresets.${option.id}`)
   return (

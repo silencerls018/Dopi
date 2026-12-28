@@ -17,7 +17,7 @@ const ERROR_KEY: Record<DesktopProjectLocationError, string> = {
   'managed-by-environment': 'settings.file.projectLocationManaged',
 }
 
-export function ProjectLocationSection(): JSX.Element {
+export function ProjectLocationSection(): React.JSX.Element {
   const { t } = useTranslation()
   const [location, setLocation] = React.useState<DesktopProjectLocation | null>(null)
   const [loading, setLoading] = React.useState(true)

@@ -7,7 +7,6 @@ import {
   type ProviderAdapterStartInput,
 } from "./adapterCatalog";
 import type { LanguageModelV1 } from "ai";
-import { buildLanguageModelForVendor } from "../ai/vendorLanguageModel";
 import { normalizeProviderKind, readCatalog } from "../catalog/catalogStore";
 import { deriveVendorKeyFromBaseUrl } from "../catalog/catalogCommit";
 import { decryptApiKeyRecord } from "../catalog/secrets";
@@ -26,7 +25,7 @@ import type {
   ProviderAdapterRun,
 } from "./types";
 import { adapterRevisionDigest } from "./validator";
-import { verifyAdapterMode, type AdapterVerificationResult, type AdapterVerificationReceipt } from "./verifier";
+import type { AdapterVerificationResult, AdapterVerificationReceipt } from "./verifier";
 import { redactAdapterSecrets } from "./redaction";
 import { withModelSchema, type ModelListMetadata } from './modelListMetadata';
 import { apimartAdapter } from './apimartAdapter';
@@ -38,7 +37,7 @@ export type ProviderAdapterServiceDependencies = {
   catalog: ProviderAdapterCatalogPort;
   schedule?: (runId: string) => void;
   discover: (input: { baseUrl: string; modelKeys: readonly string[] }) => Promise<DiscoveredDocs>;
-  resolveLanguageModels: (connection: LoadedConnection) => readonly LanguageModelV1[];
+  resolveLanguageModels: (connection: LoadedConnection) => readonly LanguageModelV1[] | Promise<readonly LanguageModelV1[]>;
   compile: (input: {
     languageModels: readonly LanguageModelV1[];
     providerBaseUrl: string;
@@ -70,7 +69,6 @@ function primaryTaskKind(kind: BillingModelKind): ProfileKind {
   if (kind === "image") return "text_to_image";
   if (kind === "video") return "text_to_video";
   if (kind === "audio") return "text_to_audio";
-  if (kind === "model3d") return "text_to_3d";
   return "chat";
 }
 
@@ -129,7 +127,8 @@ export function prioritizeCompilerCandidates<T extends { vendorKey: string }>(
   ];
 }
 
-function defaultResolveLanguageModels(connection: LoadedConnection): LanguageModelV1[] {
+async function defaultResolveLanguageModels(connection: LoadedConnection): Promise<LanguageModelV1[]> {
+  const { buildLanguageModelForVendor } = await import("../ai/vendorLanguageModel");
   const state = readCatalog();
   const candidates: Array<{ vendorKey: string; modelKey: string; languageModel: LanguageModelV1 }> = [];
   for (const model of state.models) {
@@ -170,7 +169,7 @@ const defaultDependencies: ProviderAdapterServiceDependencies = {
   resolveLanguageModels: defaultResolveLanguageModels,
   compile: (input) => compileProviderAdapter(input),
   repair: (input) => repairProviderAdapter(input),
-  verify: (input) => verifyAdapterMode(input),
+  verify: async (input) => (await import("./verifier")).verifyAdapterMode(input),
   now: () => new Date().toISOString(),
   id: () => `adapter-run-${crypto.randomUUID()}`,
   maxRepairs: 2,
@@ -260,7 +259,7 @@ export class ProviderAdapterService {
     if (!initial) return;
     if (this.markStaleIfSuperseded(initial)) return;
     const connection = this.dependencies.catalog.load(initial.vendorKey, initial.selectedModelKeys);
-    if (!connection) {
+    if (!connection || connection.models.some(model => model.kind === "model3d")) {
       this.finishWithError(id, "failed", "Provider credentials or selected models are no longer available");
       return;
     }
@@ -335,7 +334,7 @@ export class ProviderAdapterService {
         sourceUrls: docs.sources.map((source) => source.url),
         updatedAt: this.dependencies.now(),
       }));
-      languageModels = this.dependencies.resolveLanguageModels(connection);
+      languageModels = await this.dependencies.resolveLanguageModels(connection);
       this.setStage(id, "compiling");
       const selectedModels = unknownModels.map((model) => ({
         modelKey: model.modelKey,
@@ -591,6 +590,7 @@ export class ProviderAdapterService {
     const baseUrl = input.baseUrl.trim().replace(/\/+$/, "");
     if (!/^https?:\/\//i.test(baseUrl)) throw new Error("Provider base URL must begin with http:// or https://");
     if (input.authType !== "none" && !input.apiKey.trim()) throw new Error("API key is required");
+    if (input.models.some(model => model.kind === "model3d")) throw new Error("不支持此模型类型。");
     const seen = new Set<string>();
     const models = input.models
       .map((model) => ({ ...model, modelKey: model.modelKey.trim(), labelZh: model.labelZh?.trim() }))

@@ -88,6 +88,8 @@ export class WorkflowRuns {
               error: String(failure?.[1]?.exception_message || '工作流执行未完成').slice(0, 2000) }); continue;
           }
           const outputs = collectWorkflowOutputs(result.outputs || {});
+          // A retry of an older run must retain its archived file descriptors.
+          outputs.push(...run.outputs.filter(output => output.kind === 'model3d'));
           const root = this.resolveRoot(scope.projectId);
           if (!root) throw new Error('项目已移除，停止写入结果');
           const placement = outputs.some(output => output.filename) ? workflowOutputPlacement(root, scope, document.title) : undefined;

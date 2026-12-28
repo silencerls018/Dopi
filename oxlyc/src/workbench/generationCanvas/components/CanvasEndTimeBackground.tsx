@@ -16,7 +16,7 @@ export function CanvasEndTimeBackground({ zoom, offset, liveViewport, onViewCont
   offset: { x: number; y: number }
   liveViewport?: CanvasViewportSource
   onViewControlChange?: (control: EndTimeViewControl | null) => void
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const canvasRef = React.useRef<HTMLCanvasElement>(null)
   const sceneRef = React.useRef<EndTimeScene | null>(null)

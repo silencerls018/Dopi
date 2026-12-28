@@ -1,9 +1,11 @@
-let waitForServices: (() => Promise<void>) | undefined
+type StartupGate = () => Promise<void>
+let gates: { services: StartupGate; bots?: StartupGate } | undefined
 
 /** Only the desktop host installs a gate; headless/CLI and isolated tests stay independent. */
-export function setDesktopStartupReadiness(wait: () => Promise<void>): () => void {
-  waitForServices = wait
-  return () => { if (waitForServices === wait) waitForServices = undefined }
+export function setDesktopStartupReadiness(services: StartupGate, bots?: StartupGate): () => void {
+  const active = { services, bots }
+  gates = active
+  return () => { if (gates === active) gates = undefined }
 }
 
 export async function waitForNativeAccountStartup(vendorKey: string): Promise<void> {
@@ -12,6 +14,8 @@ export async function waitForNativeAccountStartup(vendorKey: string): Promise<vo
   }
 }
 
-export async function waitForDesktopStartup(): Promise<void> {
-  await waitForServices?.()
+export async function waitForDesktopStartup(scope?: 'bot'): Promise<void> {
+  const active = gates
+  await active?.services()
+  if (scope === 'bot') await active?.bots?.()
 }

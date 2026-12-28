@@ -7,7 +7,7 @@ import type { GenerationNodeKind } from '../model/generationCanvasTypes'
 import { buildCatalogTaskRequest } from '../runner/catalogTaskActions'
 import { resolveCanvasDraft } from '../store/layoutCanvasDrafts'
 import { buildAutomaticComposerModelPatch, resolveComposerModelOption } from './composerModelSelection'
-import { readGenerationChoice, rememberNodeGenerationChoice } from './nodeGenerationMemory'
+import { applyGenerationChoice, readGenerationChoice, rememberNodeGenerationChoice } from './nodeGenerationMemory'
 import { resolveRenderedControls } from './nodeModelArchetype'
 import { inheritVideoDurationFromTitle } from './videoDurationFromTitle'
 
@@ -49,6 +49,15 @@ afterEach(() => {
 })
 
 describe('last manual choices on newly inserted generation nodes', () => {
+  it('remembers the exact size after switching back from a portrait to a larger square', () => {
+    const option = { value: 'rh-qwen-image-2.0', modelKey: 'rh-qwen-image-2.0', vendor: 'runninghub', label: 'Qwen' }
+    for (const [size, aspect] of [['672*1568', '9:21'], ['1536*1536', '1:1']]) {
+      pick('image', option, 'size', size)
+      const pendingGenerationChoice = readGenerationChoice('image')
+      expect(applyGenerationChoice('image', { pendingGenerationChoice }, {}, option)).toMatchObject({ size, aspect_ratio: aspect })
+    }
+  })
+
   it('stores only selected fields, keeps the provider, and lets new shots choose their own duration', () => {
     rememberNodeGenerationChoice('video', address(last), options)
     pick('video', last, 'ratio', '9:16')
@@ -96,15 +105,14 @@ describe('last manual choices on newly inserted generation nodes', () => {
     }
   })
 
-  it('keeps the text, voice and 3D pickers separate, including 3D precision', () => {
-    const threeD: ModelOption = { value: 'hitem3d-v21', label: '3D', vendor: 'runninghub', modelKey: 'hitem3d-v21' }
-    vi.mocked(catalog.readModelOptionsSnapshot).mockReturnValue({ options: [...options, threeD], health: null })
+  it('keeps text and voice separate and ignores saved choices for retired types', () => {
     rememberNodeGenerationChoice('text', address(first), options)
     rememberNodeGenerationChoice('audio', address(last), options)
-    pick('model3d', threeD, 'resolution', '1536fast')
+    store.set('oxlyc:canvas:generation-choice:v1:model3d', JSON.stringify({ modelKey: last.value, vendor: last.vendor }))
     expect(resolveCanvasDraft({ kind: 'text' }, {}).meta).toMatchObject(address(first))
     expect(resolveCanvasDraft({ kind: 'audio' }, {}).meta).toMatchObject(address(last))
-    expect(resolveCanvasDraft({ kind: 'model3d' }, {}).meta).toMatchObject({ ...address(threeD), resolution: '1536fast' })
+    expect(resolveCanvasDraft({ kind: 'model3d' }, {}).meta).toEqual({})
+    expect(resolveCanvasDraft({ kind: 'panorama' }, {}).meta).toEqual({})
   })
 
   it('does not restore a disconnected vendor or force a tier the catalog dropped', () => {

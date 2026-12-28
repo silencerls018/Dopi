@@ -25,7 +25,7 @@ export function NodeBodyHeader({
   title,
 }: {
   title?: string
-}): JSX.Element | null {
+}): React.JSX.Element | null {
   if (!title) return null
   return (
     <div className="flex max-w-[50%] flex-col gap-1 min-w-0">
@@ -56,7 +56,7 @@ export function EmptyStateLauncher({
   onActivate?: () => void
   onPreload?: () => void
   activateAriaLabel?: string
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const cluster = (
     <>
@@ -90,7 +90,7 @@ export function EmptyStateLauncher({
   )
 }
 
-export function UsageDot({ count }: { count: number }): JSX.Element | null {
+export function UsageDot({ count }: { count: number }): React.JSX.Element | null {
   if (count <= 0) return null
   return (
     <span className="inline-flex items-center gap-1">
@@ -114,7 +114,7 @@ export function PendingGenerationPlaceholder({
   /** 审计 A15：已连首帧/参考边、只是上游还没生成出画面——提示等待而非再喊拖图。 */
   waitingUpstream?: boolean
   prompt?: string
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   if (needsFirstFrame) {
     return (
@@ -160,7 +160,7 @@ function clampProgressPercent(value: number | undefined): number | null {
   return Math.max(0, Math.min(100, Math.round(value)))
 }
 
-function RemoveBackgroundProgressMark({ progress }: { progress?: number }): JSX.Element {
+function RemoveBackgroundProgressMark({ progress }: { progress?: number }): React.JSX.Element {
   const percent = clampProgressPercent(progress)
   const radius = 18
   const circumference = 2 * Math.PI * radius
@@ -200,7 +200,7 @@ function RemoveBackgroundPendingStatus({
   title?: string
   message?: string
   progress?: number
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const percent = clampProgressPercent(progress)
   const statusMessage = message || t('generationCommon.card.removingBackground')
@@ -227,7 +227,7 @@ export function RemoveBackgroundPendingPlaceholder({
 }: {
   title?: string
   progress?: number
-}): JSX.Element {
+}): React.JSX.Element {
   return (
     <div className="grid h-full w-full place-items-center overflow-hidden bg-oxlyc-ink-05 p-4">
       <RemoveBackgroundPendingStatus title={title} progress={progress} />
@@ -241,7 +241,7 @@ export function RemoveBackgroundPendingOverlay({
 }: {
   message?: string
   progress?: number
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const percent = clampProgressPercent(progress)
   const statusMessage = message || t('generationCommon.card.removingBackground')
@@ -279,7 +279,7 @@ export function GeneratingOverlay({
   /** 生成已完成、正在把远端成品写入项目：显示下载状态图标。 */
   download?: boolean
   waiting?: boolean
-} = {}): JSX.Element {
+} = {}): React.JSX.Element {
   const { t } = useTranslation()
   const determinate = typeof percent === 'number' && Number.isFinite(percent)
   return (
@@ -353,7 +353,7 @@ export function UploadFallback({
   accept: string
   label: string
   onUpload: (dataUrl: string, file: File) => void
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const handleChange = React.useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -388,7 +388,7 @@ export function UploadFallback({
 }
 
 /** 3D 预览懒加载期间的占位（React.Suspense fallback）。 */
-export function Scene3DPreviewLoading(): JSX.Element {
+export function Scene3DPreviewLoading(): React.JSX.Element {
   const { t } = useTranslation()
   return (
     <div className={cn('flex w-full h-full items-center justify-center bg-oxlyc-ink-05 text-caption text-oxlyc-ink-40')}>

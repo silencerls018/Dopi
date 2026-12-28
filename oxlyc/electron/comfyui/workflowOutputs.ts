@@ -42,9 +42,9 @@ export function collectWorkflowOutputs(outputs: Record<string, unknown>): Workfl
         if (seen.has(key)) return;
         seen.add(key);
         const ext = path.extname(filename).toLowerCase();
+        if (/^\.(glb|gltf|obj|ply|stl|fbx|usdz)$/.test(ext)) return;
         const kind = /\.(mp4|webm|mov|mkv|avi)$/.test(ext) ? 'video' :
-          /\.(wav|mp3|flac|ogg|m4a|aac)$/.test(ext) ? 'audio' :
-          /\.(glb|gltf|obj|ply|stl|fbx)$/.test(ext) ? 'model3d' : 'image';
+          /\.(wav|mp3|flac|ogg|m4a|aac)$/.test(ext) ? 'audio' : 'image';
         found.push({ id: crypto.createHash('sha256').update(key).digest('hex').slice(0, 24),
           nodeId, filename, subfolder, storageType, kind });
       });

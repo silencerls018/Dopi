@@ -6,7 +6,7 @@ const config = (response: Json) => Array.isArray(response.configOptions)
 
 /** Verify the post-model-switch catalog and the applied echo, before starting inference. */
 export async function applyWorkBuddyContext(rpc: { request(method: string, params: Json): Promise<Json> },
-  sessionId: string, tokens: number, response: Json, signal: AbortSignal): Promise<void> {
+  sessionId: string, tokens: number, response: Json, signal: AbortSignal): Promise<Json> {
   signal.throwIfAborted()
   const option = config(response)
   const tiers = Array.isArray(option?.options) ? option.options.filter(object).map(row =>
@@ -15,4 +15,5 @@ export async function applyWorkBuddyContext(rpc: { request(method: string, param
   const applied = await rpc.request('session/set_config_option', { sessionId, configId: 'context_window', value: String(tokens) })
   signal.throwIfAborted()
   if (config(applied)?.currentValue !== String(tokens)) throw new Error('WorkBuddy 未确认所选上下文档位，本轮未发送；请刷新后重试')
+  return applied
 }

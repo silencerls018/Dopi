@@ -106,6 +106,23 @@
 }
 .drama-analysis-card-actions button { min-height: 38px; }
 .drama-analysis-card-actions button.primary { padding-inline: 20px; }
+.drama-replace {
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--oxlyc-line);
+  border-radius: 9px;
+  padding: 10px 14px;
+  max-height: 36vh;
+  overflow: auto;
+  font-size: 13px;
+}
+.drama-replace-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+.drama-replace-bar button { margin-inline-start: auto; }
+.drama-replace label, .drama-replace summary { cursor: pointer; }
+.drama-replace-bar span, .drama-replace p, .drama-replace details > div { color: var(--oxlyc-ink-60); }
+.drama-replace p { margin: 0; overflow-wrap: anywhere; }
+.drama-replace p span { display: block; }
+.drama-replace details > div { max-height: 12vh; overflow-y: auto; margin-top: 6px; }
 .drama-analysis-task { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .drama-writing-list {
   display: grid;
@@ -238,44 +255,11 @@
 }
 .drama-top nav > button:not(:disabled):hover { border-color: var(--drama-keyline); }
 .drama-top nav > button.primary { padding-inline: 13px; }
-.drama-project-skill {
-  padding: 14px;
-}
-.drama-quick-writing { position: relative; }
-.drama-quick-writing > summary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 5px 8px;
-  border-radius: 7px;
-  color: var(--oxlyc-ink-80);
-  font-size: 13px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.drama-quick-writing > summary::-webkit-details-marker { display: none; }
-.drama-quick-writing > summary:hover,
-.drama-quick-writing[open] > summary { background: var(--oxlyc-ink-05); }
-.drama-quick-writing > .drama-project-skill {
-  position: absolute;
-  inset-inline-end: 0;
-  inset-block-start: calc(100% + 6px);
-  z-index: 5;
-  border: 1px solid var(--oxlyc-line);
-  border-radius: 10px;
-  background: var(--oxlyc-paper);
-  box-shadow: var(--drama-shadow);
-}
-.drama-quick-writing > .drama-project-skill { width: min(320px, 78vw); }
-.drama-quick-writing > .drama-project-skill,
 .drama-management-actions {
   max-height: min(60vh, 520px);
   overflow: auto;
   overscroll-behavior: contain;
 }
-.drama-project-skill .drama-prompt-directory small { flex-basis: 100%; }
 .drama-prompt-picker {
   display: grid;
   min-width: 0;
@@ -455,6 +439,34 @@
   color: var(--oxlyc-ink-60);
 }
 .drama-workspace .drama-notice .drama-notice-close:hover { background: var(--oxlyc-paper); }
+/* Keep the top of the working surface still as generation starts, fails or completes. */
+.drama-library-feedback {
+  flex: none;
+  max-height: min(32%, 180px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--oxlyc-paper);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.drama-library-feedback:empty { display: none; }
+.drama-library-feedback .drama-batch-selection-tools {
+  padding: 6px var(--drama-gutter);
+  border-top: 1px solid var(--oxlyc-line);
+  margin: 0;
+}
+.drama-library-feedback .drama-batch-asset-name {
+  color: var(--oxlyc-ink-70);
+  max-width: min(22em, 35vw);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.drama-library-feedback .drama-batch-selection-tools button { padding: 4px 8px; }
+.drama-library-feedback .drama-notice {
+  border-top: 1px solid var(--drama-keyline);
+  border-bottom: none;
+}
 .drama-shade {
   position: absolute;
   inset: 0;

@@ -16,9 +16,21 @@ test('dependency collection keeps only target prebuilds and never strips a runti
   for (const target of targets) {
     const [platform, arch] = target.split('-');
     require('./platform-binaries.cjs').configurePtyTarget({ packager: { config }, electronPlatformName: platform });
+    require('./agent-runtime.cjs').configureAgentSdkFilters({ packager: { config } });
     const matcher = getNodeModuleFileMatcher(root, path.join(root, 'release/app'), pattern => expandMacro(pattern, arch, {}),
       platform === 'win32' ? config.win : config.mac, { config, debugLogger: { isEnabled: false } });
     const filter = matcher.createFilter();
+    for (const prefix of ['node_modules/', 'node_modules/.pnpm/test@1.0.0/node_modules/']) {
+      const includes = name => filter(path.join(root, prefix, name),
+        { moduleFullFilePath: prefix + name, isDirectory: () => false });
+      for (const sdk of ['@qoder-ai/qoder-agent-sdk', 'qoder-sdk-legacy']) {
+        assert.ok(includes(sdk + '/dist/index.js'));
+        assert.ok(!includes(sdk + '/dist/_bundled/qodercli.exe'));
+        assert.ok(!includes(sdk + '/dist/_worker/qoder-worker-runtime.obf.mjs'));
+      }
+      assert.ok(includes('@tencent-ai/agent-sdk/lib/index.js'));
+      assert.ok(!includes('@tencent-ai/agent-sdk/cli/bin/codebuddy.exe'));
+    }
     for (const prefix of ['node_modules/node-pty/', 'node_modules/.pnpm/node-pty@1.1.0/node_modules/node-pty/']) {
       const matches = (name, directory = false) => filter(path.join(root, prefix, name),
         { moduleFullFilePath: prefix + name, isDirectory: () => directory });

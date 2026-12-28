@@ -1,6 +1,7 @@
 // 节点渲染分发（renderKind）的单一真相源——决定一个画布节点走哪个 body 组件。
 // 抽成纯函数以便单测 + 收口「按 kind 还是按 categoryId 渲染」的优先级规则。
 import type { GenerationCanvasNode, GenerationNodeResult } from "../model/generationCanvasTypes";
+import { isRetiredCanvasKind } from "../../../../electron/shared/canvasControl";
 
 /** 走「卡片」式 body（非纯图片预览）的 renderKind 集合。 */
 export const CARD_RENDER_KINDS = ["character-card", "scene-card", "prop-card", "audio-strip", "whiteboard-card"] as const;
@@ -28,7 +29,7 @@ export function resolveNodeRenderKind(
 ): string | undefined {
   if (node.kind === 'text' && node.meta?.source === 'script-file') return undefined;
   if (node.kind === "asset") return node.result?.type === "audio" ? "audio-strip" : undefined;
-  if (node.kind === 'comfyui') return undefined;
+  if (node.kind === 'comfyui' || isRetiredCanvasKind(node.kind)) return undefined;
   const kindOwned = RENDER_KIND_BY_NODE_KIND[node.kind as string];
   if (kindOwned) return kindOwned;
   const explicit = node.renderKind as string | undefined;

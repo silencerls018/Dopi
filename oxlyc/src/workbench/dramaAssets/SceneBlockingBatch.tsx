@@ -1,3 +1,6 @@
+import { useTranslation } from 'react-i18next'
+import i18n from '../../i18n'
+import { blockingIssue } from './blockingIssue'
 import { useEffect, useRef, useState } from 'react'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { mintSpendGrant } from '../api/taskApi'
@@ -16,6 +19,7 @@ export default function SceneBlockingBatch({
   projectId: string
   onWritePrompts?: () => void
 }) {
+  const { t } = useTranslation()
   const desktop = getDesktopBridge()
   const batch = desktop?.blockingBatch
   const generation = desktop?.blockingGeneration
@@ -44,7 +48,7 @@ export default function SceneBlockingBatch({
     let alive = true
     const api = desktop?.sceneBlocking
     if (!batch || !generation || !api) {
-      setNotice('请重新打开支持站位图生成的 Dopi 桌面版。')
+      setNotice(i18n.t('runtime.sceneBlocking.desktopRequired'))
       setLoading(false)
       return
     }
@@ -142,27 +146,26 @@ export default function SceneBlockingBatch({
       <div className="blocking-batch-scroll">
       <p role="status">
         {loading
-          ? '正在按场准备绘图提示词…'
+          ? t('runtime.sceneBlocking.preparingScenes')
           : rows.length
-            ? rows.length +
-              ' 场' +
-              (total ? ' · 已完成 ' + ready + ' / ' + total + ' 张' : '') +
-              (needsReview ? ' · ' + needsReview + ' 场需要核对剧本' : '')
+            ? t('runtime.sceneBlocking.sceneCount', { count: rows.length }) +
+              (total ? t('runtime.sceneBlocking.progress', { ready, total }) : '') +
+              (needsReview ? ' · ' + t('runtime.sceneBlocking.reviewCount', { count: needsReview }) : '')
             : notice
               ? ''
-              : '还没有可制作的剧本场次。'}
+              : t('runtime.sceneBlocking.emptyScenes')}
       </p>
       {rows.length > 0 && (
         <>
         {availableCount > 0 && <div className="blocking-batch-selection">
           <label>
-            <BatchCheckbox label="全选待生成" count={count} total={availableCount} disabled={loading || starting}
+            <BatchCheckbox label={t('runtime.sceneBlocking.selectMissing')} count={count} total={availableCount} disabled={loading || starting}
               onChange={checked => setSelection(checked ? new Map(eligible.map(row => [row.sceneId, row.missing])) : new Map())} />
-            全选待生成
+            {t('runtime.sceneBlocking.selectMissing')}
           </label>
-          {eligible.some(row => row.missing.length === 2) && <small>走位后图沿用本场开场图，两张可一起选。</small>}
+          {eligible.some(row => row.missing.length === 2) && <small>{t('runtime.sceneBlocking.pairHelp')}</small>}
         </div>}
-        <ul aria-label="逐场生成进度">
+        <ul aria-label={t('runtime.sceneBlocking.sceneProgress')}>
           {rows.map((row) => {
             const job = jobs[row.sceneId]
             const error =
@@ -180,19 +183,19 @@ export default function SceneBlockingBatch({
       )}
       {onWritePrompts && (
         <details>
-          <summary>提示词工具</summary>
+          <summary>{t('runtime.sceneBlocking.promptTools')}</summary>
           <button type="button" onClick={onWritePrompts}>
-            让画布助手按所选 Skill 写词
+            {t('runtime.sceneBlocking.writeWithSkill')}
           </button>
         </details>
       )}
       </div>
       <footer>
-        {notice && <p role="alert">{notice}</p>}
+        {notice && <p role="alert">{blockingIssue(notice)}</p>}
         {availableCount > 0 && picker}
         <div>
           <button type="button" disabled={loading || starting} onClick={() => setReload((n) => n + 1)}>
-            刷新
+            {t('runtime.sceneBlocking.refresh')}
           </button>
           {availableCount > 0 && (
             <button
@@ -201,7 +204,7 @@ export default function SceneBlockingBatch({
               disabled={loading || !count || !model || !modelInputs || starting}
               onClick={() => void start()}
             >
-              {starting ? '正在提交…' : count ? '生成所选（' + count + ' 张）' : '请选择站位图'}
+              {starting ? t('runtime.sceneBlocking.submitting') : count ? t('runtime.sceneBlocking.generateSelected', { count }) : t('runtime.sceneBlocking.selectDiagrams')}
             </button>
           )}
         </div>

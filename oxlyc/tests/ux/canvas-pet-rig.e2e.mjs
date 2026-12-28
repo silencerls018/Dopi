@@ -119,6 +119,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-rig',
   })
   const choose = async name => {
     await page.locator('[data-canvas-appearance-trigger]').click()
+    await page.locator('[data-appearance-tab=motion]').click()
     await page.getByRole('radio', { name, exact: true }).click()
     await page.getByRole('button', { name: '关闭画布设置', exact: true }).click()
   }

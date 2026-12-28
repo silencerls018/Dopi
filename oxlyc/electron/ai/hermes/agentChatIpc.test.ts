@@ -576,9 +576,10 @@ describe("registerHermesAgentChatIpc", () => {
     await expect(receipt).resolves.toEqual({ ok: true })
   })
 
-  it("holds early guidance for the owning window until Hermes assigns its run ID", async () => {
+  it("holds early legacy guidance for the owning window until Hermes assigns its run ID", async () => {
     let finishRun: (() => void) | undefined;
     const client = fakeClient();
+    client.assertCompatible.mockResolvedValueOnce({ ...await client.assertCompatible(), capabilities: { features: { run_steer: true } } });
     let resolveStart!: (value: { runId: string; status: string }) => void;
     client.startRun.mockImplementationOnce(() => new Promise(resolve => { resolveStart = resolve; }));
     client.streamRun.mockImplementation(async () => {
@@ -590,6 +591,9 @@ describe("registerHermesAgentChatIpc", () => {
       prompt: "执行任务", sessionKey: "session-steer",
     }) as { sessionId: string };
     await vi.waitFor(() => expect(client.startRun).toHaveBeenCalled());
+    await expect(handlers.get("oxlyc:agents:chatV2:steer")?.(ipcEvent, {
+      sessionId: started.sessionId, input: "不能等到换轮再发", messageId: "queue-item",
+    })).resolves.toMatchObject({ ok: false });
     await expect(handlers.get("oxlyc:agents:chatV2:steer")?.({ sender: { id: -1 } }, {
       sessionId: started.sessionId, input: "其他窗口的补充",
     })).resolves.toEqual({ ok: false, error: "当前窗口不能补充此会话" });
@@ -603,6 +607,42 @@ describe("registerHermesAgentChatIpc", () => {
     await expect(receipt).resolves.toEqual({ ok: true });
     expect(client.steerRun).toHaveBeenCalledWith("run_abc", "保留最后一句台词", expect.any(AbortSignal));
     finishRun?.();
+  });
+
+  it.each([true, false])('gates steering by gateway capability, then returns only unconsumed message IDs (supported=%s)', async supported => {
+    const client = fakeClient();
+    if (supported) client.assertCompatible.mockResolvedValueOnce({ ...await client.assertCompatible(), capabilities: { features: { run_steer: true } } });
+    const pendingSteer = '保留\n原稿\n再补一句';
+    let end!: () => void;
+    client.streamRun.mockImplementation(async (_, emit) => {
+      await new Promise<void>(resolve => { end = resolve; });
+      await emit({ type: 'completed', runId: 'run_abc', output: '完成', pendingSteer });
+      return { object: 'hermes.run', runId: 'run_abc', status: 'completed', output: '完成', pendingSteer };
+    });
+    registerHermesAgentChatIpc({ createClient: () => client as never });
+    const { sessionId } = await handlers.get('oxlyc:agents:chatV2:start')?.(ipcEvent, {
+      prompt: '执行任务', sessionKey: 'fixture-guidance',
+    }) as { sessionId: string };
+    const events = () => sent.filter(item => item.payload.sessionId === sessionId).map(item => item.payload.event);
+    const steer = (messageId: string, input: string) => handlers.get('oxlyc:agents:chatV2:steer')?.(ipcEvent, { sessionId, messageId, input });
+    await vi.waitFor(() => expect(end).toBeTypeOf('function'));
+    expect(events().some(event => event.type === 'steer-ready' && event.ready)).toBe(supported);
+    await expect(steer('one', '已消费')).resolves.toMatchObject({ ok: supported });
+    if (supported) {
+      await expect(steer('one', '已消费')).resolves.toEqual({ ok: true });
+      await expect(steer('one', '已修改')).resolves.toMatchObject({ ok: false });
+      await expect(steer('two', '保留\n原稿')).resolves.toEqual({ ok: true });
+      await expect(steer('three', '再补一句')).resolves.toEqual({ ok: true });
+    }
+    expect(client.steerRun).toHaveBeenCalledTimes(supported ? 3 : 0);
+    end();
+    await vi.waitFor(() => expect(events().some(event => event.type === 'done')).toBe(true));
+    expect(events().filter(event => event.type === 'steer-pending')).toEqual(supported
+      ? [{ type: 'steer-pending', input: pendingSteer, messageIds: ['two', 'three'] }] : []);
+    if (supported) expect(events().findIndex(event => event.type === 'steer-pending')).toBeLessThan(events().findIndex(event => event.type === 'result'));
+    await expect(steer('late', '结束后')).resolves.toMatchObject({ ok: false });
+    expect(client.stopRun).not.toHaveBeenCalled();
+    expect(client.startRun).toHaveBeenCalledTimes(1);
   });
 
   it.each(['cancel', 'startup failure'])('settles pending guidance on %s before a run exists', async how => {

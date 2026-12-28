@@ -49,7 +49,7 @@ type UseDragToConnectArgs = {
   readOnly: boolean
   pendingConnectionSourceId: string
   pendingConnectionSourceSide: ConnectionAnchorSide
-  stageRef: React.RefObject<HTMLDivElement>
+  stageRef: React.RefObject<HTMLDivElement | null>
   offsetRef: React.MutableRefObject<Offset>
   zoomRef: React.MutableRefObject<number>
   cancelConnection: () => void
@@ -118,7 +118,7 @@ export function useDragToConnect({
       if (!shouldFinishCanvasConnection(event.button, event.defaultPrevented)) return
       // Resolve the release point even when the last move hasn't painted yet.
       // The handoff opens a local draft and must never create a graph edge.
-      if (dropCanvasConnectionOnChat(event.clientX, event.clientY, pendingConnectionSourceId) ||
+      if (dropCanvasConnectionOnChat(event.clientX, event.clientY, pendingConnectionSourceId, pendingConnectionSourceSide) ||
           (handoff && state.nodes.some(node => node.id === pendingConnectionSourceId) && handoff.drop(event))) {
         clearHover()
         cancelConnection()

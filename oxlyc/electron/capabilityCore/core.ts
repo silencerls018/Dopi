@@ -34,6 +34,7 @@ import {
 import type { ProjectGateway } from './gateway'
 import { describeShotSpend } from './shotBlockingSpend'
 import { followCanvasGeneration } from './rendererBridge'
+import { isImageTask } from '../shared/canvasImageReceipt'
 import { canvasResultId, canvasRunId, syncShotBlockingAfterGeneration } from '../shared/canvasGenerationDelivery'
 import { claimShotGeneration, deliverSavedGeneration, findGenerationDelivery, generationRequestSignature, listPendingGenerationDeliveries, saveGenerationDelivery, type GenerationDeliveryRecord } from './generationDeliveries'
 import { acceptedTaskReceipt, activeGenerationTasks, interruptedQuery, markAcceptedTask } from './generationTask'
@@ -162,6 +163,16 @@ export type GenerateInput = {
   replaceExisting?: boolean
 }
 
+// Explicit profile kinds override the default intent. Transcription, for
+// example, uses the audio billing route but produces no sound.
+function generationMediaKind(input: GenerateInput) {
+  const kind = input.kind || defaultKindForIntent(input.intent || 'image', false)
+  if (isImageTask(kind)) return 'image'
+  if (kind === 'text_to_video' || kind === 'image_to_video') return 'video'
+  if (kind === 'text_to_audio' || kind === 'image_to_audio') return 'audio'
+  return 'other'
+}
+
 /**
  * 触发一次生成。构造高层 TaskRequest → runTask（主进程组装请求体 + 发 vendor + 落资产）。
  * 异步 vendor（modelscope 图 / 视频）首调返 queued → 用 fetchTaskResultFn **在本进程内**轮询到终态
@@ -214,7 +225,7 @@ export async function generateOnProject(
       if (!existing.error && existing.providerTask && fetchTaskResultFn && !activeGenerationTasks.has(deliveryId)) {
         activeGenerationTasks.add(deliveryId)
         try {
-          return await followCanvasGeneration(input.projectId, snapshot.capabilityCanvasId,
+          return await followCanvasGeneration(input.projectId, snapshot.capabilityCanvasId, { runId: deliveryId, mediaKind: 'image' },
             recoverShotGeneration(existing, snapshot, params, gateway, fetchTaskResultFn))
         } finally { activeGenerationTasks.delete(deliveryId) }
       }
@@ -234,14 +245,14 @@ export async function generateOnProject(
       throw new Error('逐镜图生图须先在原图片节点绑定同场前镜的正式底图，然后按图生图提交。')
     activeGenerationTasks.add(deliveryId)
     try {
-      return await followCanvasGeneration(input.projectId, snapshot.capabilityCanvasId,
+      return await followCanvasGeneration(input.projectId, snapshot.capabilityCanvasId, { runId: deliveryId, mediaKind: 'image' },
         generateOnCanvas(target, snapshot, gateway, runTaskFn, fetchTaskResultFn, deliveryId, input.retryAuthorizationId ? existing : undefined))
     } finally { activeGenerationTasks.delete(deliveryId) }
   }
   const id = `generation-${crypto.randomUUID()}`
   activeGenerationTasks.add(id)
   try {
-    return await followCanvasGeneration(input.projectId, snapshot.capabilityCanvasId,
+    return await followCanvasGeneration(input.projectId, snapshot.capabilityCanvasId, { runId: id, mediaKind: generationMediaKind(input) },
       generateOnCanvas(input, snapshot, gateway, runTaskFn, fetchTaskResultFn, id))
   } finally { activeGenerationTasks.delete(id) }
 }

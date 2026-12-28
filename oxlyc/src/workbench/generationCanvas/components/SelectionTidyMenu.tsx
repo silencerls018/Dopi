@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { runSelectionTidy } from './selectionTidyFeedback'
 
-export function SelectionTidyOptions({ nodeIds, onClose }: { nodeIds: readonly string[]; onClose: () => void }): JSX.Element {
+export function SelectionTidyOptions({ nodeIds, onClose }: { nodeIds: readonly string[]; onClose: () => void }): React.JSX.Element {
   const { t } = useTranslation()
   return <>{(['time', 'type'] as const).map(mode => <button key={mode} type="button" role="menuitem" data-selection-tidy-mode={mode}
     className="block w-full rounded-oxlyc-sm px-2 py-2 text-left text-body-sm text-oxlyc-ink hover:bg-oxlyc-ink-05 focus-visible:bg-oxlyc-ink-05"
@@ -15,7 +15,7 @@ export function SelectionTidyOptions({ nodeIds, onClose }: { nodeIds: readonly s
   </button>)}</>
 }
 
-export function SelectionTidyMenuButton(): JSX.Element {
+export function SelectionTidyMenuButton(): React.JSX.Element {
   const { t } = useTranslation()
   const id = React.useId()
   const trigger = React.useRef<HTMLButtonElement>(null)

@@ -50,7 +50,7 @@ export function MagneticConnectionHandle({
   pendingTarget,
   onStart,
   onComplete,
-}: MagneticConnectionHandleProps): JSX.Element {
+}: MagneticConnectionHandleProps): React.JSX.Element {
   const { t } = useTranslation()
   const connectionColor = connectionHighlightColorValue(useConnectionHighlightColor())
   const homeX = side === 'left' ? 'calc(100% - 28px)' : '28px'

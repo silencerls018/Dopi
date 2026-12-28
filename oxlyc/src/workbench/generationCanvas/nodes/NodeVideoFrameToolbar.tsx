@@ -28,7 +28,7 @@ type Props = {
   onOpenProvenance: () => void
 }
 
-export default function NodeVideoFrameToolbar({ node, downloading, onDownload, visible = true, onOpenProvenance }: Props): JSX.Element {
+export default function NodeVideoFrameToolbar({ node, downloading, onDownload, visible = true, onOpenProvenance }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const [busy, setBusy] = React.useState<'first' | 'last' | null>(null)
   const [shotCutOpen, setShotCutOpen] = React.useState(false)

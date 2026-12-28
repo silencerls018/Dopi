@@ -8,7 +8,7 @@ export function WorkActivityMark({ size, fallbackSize = size, label }: {
   size: number
   fallbackSize?: number
   label?: string
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const usePattern = useWorkPatternEnabled()
   if (!usePattern) return <OxlycLoadingMark size={fallbackSize} label={label} />

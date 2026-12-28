@@ -20,6 +20,20 @@ export function safeCodexError(value: unknown): Error {
   return new Error(`Codex：${message.slice(0, 1000)}`);
 }
 
+/** model/list determines support. Thread receipts independently confirm that the
+ * requested selection survived startup or resume before any inference is sent. */
+export function assertCodexThreadSelection(result: Record<string, unknown>, model?: string, effort?: string) {
+  const thread = result.thread as { model?: unknown; reasoningEffort?: unknown } | undefined;
+  const actualModel = result.model === undefined ? thread?.model : result.model;
+  const actualEffort = result.reasoningEffort === undefined ? thread?.reasoningEffort : result.reasoningEffort;
+  if (model && actualModel !== undefined && actualModel !== model) {
+    throw new Error('Codex 返回的模型与所选模型不一致，请刷新模型列表后重新选择。本轮未发送。');
+  }
+  if (effort && actualEffort !== effort) {
+    throw new Error('Codex 未确认所选推理强度，请刷新模型列表或更新客户端。本轮未发送。');
+  }
+}
+
 /** Public app-server protocol only. Never inspect or expose auth storage. */
 export class CodexRpc {
   readonly child: RpcChild;
@@ -35,6 +49,7 @@ export class CodexRpc {
     private readonly options: { args?: string[]; clientName?: string; detached?: boolean; stopProcess?: (child: RpcChild) => Promise<void> } = {}) {
     const invocation = buildCodexSpawnInvocation(bin, options.args ?? codexTextArgs());
     this.child = launch(invocation.command, invocation.args, {
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       cwd, env: buildCodexSpawnEnv(), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
       ...(options.detached ? { detached: true } : {}),
     }) as RpcChild;
@@ -72,11 +87,25 @@ export class CodexRpc {
     this.onError?.(error);
     this.close();
   }
-  request(method: string, params: unknown): Promise<Record<string, unknown>> {
+  request(method: string, params: unknown, options?: { timeoutMs: number; signal: AbortSignal }): Promise<Record<string, unknown>> {
     if (this.closed) return Promise.reject(new Error('Codex 连接已经关闭。'));
     const id = ++this.sequence;
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+    return new Promise<Record<string, unknown>>((resolve, reject) => {
+      if (options) {
+        const stop = () => {
+          this.pending.delete(id);
+          cleanup();
+          reject(new Error('Codex 未及时返回接收确认，请核对聊天记录后再重试。'));
+        };
+        const timer = setTimeout(stop, options.timeoutMs);
+        const cleanup = () => { clearTimeout(timer); options.signal.removeEventListener('abort', stop); };
+        if (options.signal.aborted) return stop();
+        options.signal.addEventListener('abort', stop, { once: true });
+        this.pending.set(id, {
+          resolve: value => { cleanup(); resolve(value); },
+          reject: error => { cleanup(); reject(error); },
+        });
+      } else this.pending.set(id, { resolve, reject });
       this.child.stdin.write(JSON.stringify({ id, method, params }) + '\n');
     });
   }

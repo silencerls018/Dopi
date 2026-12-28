@@ -9,7 +9,7 @@ import { normalizeToV3 } from '../../../electron/conversations/conversationsStor
 import type { PersistedConversationsV3 } from '../../desktop/bridgeSharedTypes'
 import { beginCreationProjectSwitch } from '../creation/creationBackgroundTurn'
 import { alignDoubaoCanvasAccount, bindDoubaoCanvasThread, flushConversationsNow, getActiveConversationId,
-  getCanvasAssistantRole, initConversationPersistence, listConversations, listLegacyCanvasConversations, loadProjectConversations, persistActiveProjectConversations,
+  getCanvasAssistantRole, initConversationPersistence, listConversations, listLegacyCanvasConversations, loadProjectConversations, markCanvasReplyRead, persistActiveProjectConversations,
   startNewConversation, switchCanvasAssistantRole, switchConversation, readCanvasMessageQueue, setCanvasConversationWire, consumeCanvasReference, updateRoleConversationMessages } from './conversationPersistence'
 
 const api = vi.hoisted(() => ({ read: vi.fn(async (): Promise<{ ok: boolean; conversations: PersistedConversationsV3 | null }> => ({ ok: true, conversations: null })),
@@ -21,6 +21,44 @@ let dispose: (() => void) | undefined
 afterEach(() => { dispose?.(); vi.clearAllMocks() })
 
 describe('native canvas conversation isolation', () => {
+  it('persists only newly settled canvas replies and acknowledges the exact active conversation', async () => {
+    const project = 'unseen-results', role = CANVAS_ASSISTANT_ID
+    dispose = initConversationPersistence(() => project)
+    await loadProjectConversations(project)
+    const id = getActiveConversationId('generation')!
+    const saved = () => serializeArea(project, 'generation', 1, role).threads.find(item => item.id === id)!
+    const turn = (canvasId: string, key: string, status: 'done' | 'error' | 'pending' | 'cancelled') => [
+      { role: 'user' as const, id: 'u-' + key, content: '整理', canvasRequest: { canvasId } },
+      { role: 'assistant' as const, id: key, content: '结果', status },
+    ]
+    updateRoleConversationMessages('generation', role, id, () => turn('one', 'a', 'pending'))
+    expect(saved().canvasUnread).toBeUndefined()
+    updateRoleConversationMessages('generation', role, id, () => turn('one', 'a', 'done'))
+    expect(saved().canvasUnread).toEqual(['a'])
+    startNewConversation('generation')
+    updateRoleConversationMessages('generation', role, id, rows => [...rows, ...turn('two', 'b', 'error')])
+    markCanvasReplyRead(project, role, id, 'b')
+    expect(saved().canvasUnread).toEqual(['a', 'b'])
+    updateRoleConversationMessages('generation', role, id, rows => [...rows, ...turn('one', 'c', 'done')])
+    updateRoleConversationMessages('generation', role, id, rows => [...rows, ...turn('three', 'd', 'cancelled')])
+    expect(saved().canvasUnread).toEqual(['b', 'c'])
+    switchConversation('generation', id)
+    const area = normalizeToV3({ v: 3, roles: { [role]: { generation: { activeId: id, threads: [
+      { ...saved(), canvasUnread: ['a', 'b', 'c', 'd', 'u-a', 'missing', null] },
+    ] } } } }, 1).roles[role].generation
+    hydrateArea(project, 'generation', area, 1, role)
+    const time = saved().updatedAt
+    expect(saved().canvasUnread).toEqual(['b', 'c'])
+    markCanvasReplyRead(project, role, id, 'b')
+    expect(saved().canvasUnread).toEqual(['c'])
+    expect(saved().updatedAt).toEqual(time)
+    markCanvasReplyRead(project, role, id, 'c')
+    updateRoleConversationMessages('generation', role, id, rows => rows.slice())
+    expect(saved().canvasUnread).toBeUndefined()
+    hydrateArea(project, 'generation', { activeId: id, threads: [{ ...saved(), messages: turn('one', 'old', 'done') }] }, 1, role)
+    expect(saved().canvasUnread).toBeUndefined()
+  })
+
   it('consumes only the exact draft used by a completed task, even after a chat switch or a new handoff to the same port', async () => {
     const project = 'reference-owner', role = CANVAS_ASSISTANT_ID
     dispose = initConversationPersistence(() => project)
@@ -56,9 +94,10 @@ describe('native canvas conversation isolation', () => {
     const wire = { nodeId: 'document', wireSide: 'left' } as const
     const saved = () => serializeArea(project, 'generation', 1, role).threads.find(item => item.id === thread)!
     setCanvasConversationWire(project, role, thread, 'first', { ...wire, nodeId: 'old' })
-    setCanvasConversationWire(project, role, thread, 'second', wire)
+    const menu = { ...wire, petMenu: true, referenceId: 'handed' } as const
+    setCanvasConversationWire(project, role, thread, 'second', menu)
     setCanvasConversationWire(project, role, thread, 'first', wire)
-    const wires = ['second', 'first'].map(canvasId => ({ canvasId, ...wire }))
+    const wires = [{ canvasId: 'second', ...menu }, { canvasId: 'first', ...wire }]
     expect(saved().canvasWires).toEqual(wires)
     startNewConversation('generation')
     expect(getActiveConversationId('generation')).not.toBe(thread)
@@ -67,7 +106,7 @@ describe('native canvas conversation isolation', () => {
     expect(saved().canvasWires).toEqual(wires)
     switchConversation('generation', thread)
     const area = normalizeToV3({ v: 3, roles: { [role]: { generation: { activeId: thread, threads: [
-      { ...saved(), canvasWires: [...wires, { ...wires[0], wireSide: 'invalid' }, { ...wires[1], url: 'not stored' }, null] },
+      { ...saved(), canvasWires: [...wires, { ...wires[0], wireSide: 'invalid' }, { ...wires[1], petMenu: 'false', url: 'not stored' }, null] },
     ] } } } }, 1).roles[role].generation
     expect(area.threads[0].canvasWires).toEqual(wires)
     hydrateArea(project, 'generation', area, 1, role)

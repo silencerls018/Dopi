@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import i18n from '../../i18n'
 import { useEffect, useRef, useState } from 'react'
 import type { BlockingPhase, SceneBlockingRecord, SceneBlockingSnapshot } from '../../../electron/shared/sceneBlocking'
 import { blockingVideoCue, hasReadyShotDiagramReference, blockingPhaseCue, blockingShotKeys, blockingShotNumberKey, describeFrame, parseBlockingShotNumberKey, resolveBlockingShotUsage, sceneBlockingCueKey } from '../../../electron/shared/blockingShot'
@@ -38,19 +40,20 @@ function assign(record: SceneBlockingRecord, key: string, cleared: string[], pha
 }
 
 function usageLabel({ cue, source, phase, endSource, endPending }: ReturnType<typeof resolveBlockingShotUsage>) {
-  if (!cue) return '尚未匹配站位'
-  if (source === 'script') return '按本镜剧本'
-  if (source === 'timing') return '按本镜最后一段分镜'
-  const origin = source === 'scene' ? '本场通用' : '单镜设置'
-  if (!phase) return origin + ' · 自定义文字'
-  if (endSlot(phase) === 'script') return startSlot(phase) + ' 作开场 · ' +
-    (endPending ? '收尾待定' : endSource === 'timing' ? '按最后一段分镜收尾' : '按本镜剧本收尾')
-  return origin + ' · ' + (phase === 'A' || phase === 'B' ? '首尾用 ' + phase : startSlot(phase) + ' → ' + endSlot(phase))
+  if (!cue) return i18n.t('runtime.sceneBlocking.notMatched')
+  if (source === 'script') return i18n.t('runtime.sceneBlocking.shotScript')
+  if (source === 'timing') return i18n.t('runtime.sceneBlocking.lastPanel')
+  const origin = source === 'scene' ? i18n.t('runtime.sceneBlocking.sceneDefault') : i18n.t('runtime.sceneBlocking.shotSetting')
+  if (!phase) return origin + ' ' + i18n.t('runtime.sceneBlocking.customSuffix')
+  if (endSlot(phase) === 'script') return startSlot(phase) + ' ' + i18n.t('runtime.sceneBlocking.asOpening') + ' ' +
+    (endPending ? i18n.t('runtime.sceneBlocking.undecidedEnd') : endSource === 'timing' ? i18n.t('runtime.sceneBlocking.lastStoryboardEnd') : i18n.t('runtime.sceneBlocking.scriptEnd'))
+  return origin + ' · ' + (phase === 'A' || phase === 'B' ? i18n.t('runtime.sceneBlocking.bothUse') + ' ' + phase : startSlot(phase) + ' → ' + endSlot(phase))
 }
 
 function CueForm({ snapshot, scopeKey, keys, owned, shot, shots, locked, onSave, initial }: Pick<Props,'snapshot'|'shots'|'locked'|'onSave'> & {
   scopeKey: string; keys: string[]; owned: string[]; shot?: GenerationCanvasNode; initial?: ReturnType<typeof resolveBlockingShotUsage>
 }) {
+  const { t } = useTranslation()
   const record = snapshot.record
   const previous = owned.find(key => hasAssignment(record, key))
   const existing = previous ? record.shotPositions?.[previous] : undefined
@@ -79,10 +82,10 @@ function CueForm({ snapshot, scopeKey, keys, owned, shot, shots, locked, onSave,
   const usage = resolveBlockingShotUsage(projected, keys, shot, shots, 'assigned')
   const cue = mode === 'custom' && !custom ? '' : blockingVideoCue(usage.cue)
   const waitingForEnd = usage.endPending || (mode === 'frames' && end === 'script' && !shot)
-  const pendingText = shot ? '本镜原文还没有明确的收尾站位。可补充本镜原文，或选择自定义文字。' :
-    '可先保存开场设置。对应视频节点有剧本原文后，会按本镜动作补上收尾。'
-  const vacant = mode === 'custom' ? '填写开场站位，收尾留空可沿用开场。' :
-    mode === 'frames' ? '所选站位还没有空间描述。可先选「自定义文字」填写。' : '当前没有可沿用的站位文字。'
+  const pendingText = shot ? t('runtime.sceneBlocking.unclearEnd') :
+    t('runtime.sceneBlocking.saveOpening')
+  const vacant = mode === 'custom' ? t('runtime.sceneBlocking.emptyEnd') :
+    mode === 'frames' ? t('runtime.sceneBlocking.noPositions') : t('runtime.sceneBlocking.noNotes')
   function changeMode(nextMode: typeof mode) {
     if (nextMode === 'custom' && !seeded.current) {
       const first = usage.start ?? ''
@@ -94,44 +97,45 @@ function CueForm({ snapshot, scopeKey, keys, owned, shot, shots, locked, onSave,
   async function copy(ownerDocument: Document) {
     try {
       if (!await copyTextToClipboard(cue, ownerDocument)) throw new Error()
-      setStatus('已复制站位文字')
+      setStatus(t('runtime.sceneBlocking.copied'))
     } catch {
       const details = preview.current?.closest('details')
       if (details) details.open = true
       preview.current?.focus(); preview.current?.select()
-      setStatus('已选中预览文字，可用系统复制命令复制。')
+      setStatus(t('runtime.sceneBlocking.selectedCopy'))
     }
   }
   return <div className="blocking-cue-form" onChange={() => setStatus('')}>
-    <fieldset disabled={locked} className="blocking-cue-fields"><label>文字来源<select value={mode} onChange={e => changeMode(e.target.value as typeof mode)}>
-      {hasEndpoints && <option value="current">当前逐镜站位</option>}
-      {(!shot || previous) && <option value="inherit">{scopeKey === sceneBlockingCueKey ? '清除本场通用设置' : '清除单镜设置，沿用本场默认'}</option>}
-      <option value="frames">指定开场与收尾</option><option value="custom">自定义文字</option>
+    <fieldset disabled={locked} className="blocking-cue-fields"><label>{t('runtime.sceneBlocking.textSource')}<select value={mode} onChange={e => changeMode(e.target.value as typeof mode)}>
+      {hasEndpoints && <option value="current">{t('runtime.sceneBlocking.currentBlocking')}</option>}
+      {(!shot || previous) && <option value="inherit">{scopeKey === sceneBlockingCueKey ? t('runtime.sceneBlocking.clearScene') : t('runtime.sceneBlocking.clearShot')}</option>}
+      <option value="frames">{t('runtime.sceneBlocking.setEndpoints')}</option><option value="custom">{t('runtime.sceneBlocking.customNotes')}</option>
     </select></label>
     {mode === 'frames' && <div className="blocking-cue-endpoints">
-      <label>开场站位<select aria-label="开场站位" value={start} onChange={e => setStart(e.target.value as Slot)}><option value="A">A · 起始</option><option value="B">B · 调度后</option></select></label>
-      <label>收尾站位<select aria-label="收尾站位" value={end} onChange={e => setEnd(e.target.value as Slot | 'script')}><option value="A">A · 起始</option><option value="B">B · 调度后</option><option value="script">按本镜剧本与分镜</option></select></label>
+      <label>{t('runtime.sceneBlocking.openingPositions')}<select aria-label={t('runtime.sceneBlocking.openingPositions')} value={start} onChange={e => setStart(e.target.value as Slot)}><option value="A">{t('runtime.sceneBlocking.startA')}</option><option value="B">{t('runtime.sceneBlocking.movedB')}</option></select></label>
+      <label>{t('runtime.sceneBlocking.endingPositions')}<select aria-label={t('runtime.sceneBlocking.endingPositions')} value={end} onChange={e => setEnd(e.target.value as Slot | 'script')}><option value="A">{t('runtime.sceneBlocking.startA')}</option><option value="B">{t('runtime.sceneBlocking.movedB')}</option><option value="script">{t('runtime.sceneBlocking.scriptAndStoryboard')}</option></select></label>
     </div>}
     {mode === 'custom' && <div className="blocking-cue-endpoints">
-      <label>开场位置<textarea rows={2} value={opening} maxLength={16000} placeholder="例如：队长站在球门左侧，面向入口" onChange={e => setOpening(e.target.value)} /></label>
-      <label>收尾位置<textarea rows={2} value={closing} maxLength={16000} placeholder="留空沿用开场" onChange={e => setClosing(e.target.value)} /></label>
+      <label>{t('runtime.sceneBlocking.startPositions')}<textarea rows={2} value={opening} maxLength={16000} placeholder={t('runtime.sceneBlocking.examplePosition')} onChange={e => setOpening(e.target.value)} /></label>
+      <label>{t('runtime.sceneBlocking.endPositions')}<textarea rows={2} value={closing} maxLength={16000} placeholder={t('runtime.sceneBlocking.sameAsOpening')} onChange={e => setClosing(e.target.value)} /></label>
     </div>}</fieldset>
     <details className="blocking-text-preview" open={!shot}>
-      <summary>预览写入「素材引用」的文字</summary>
-      <textarea aria-label="视频节点文字预览" readOnly ref={preview} rows={4} value={cue} placeholder={vacant} />
+      <summary>{t('runtime.sceneBlocking.previewReferences')}</summary>
+      <textarea aria-label={t('runtime.sceneBlocking.videoPreview')} readOnly ref={preview} rows={4} value={cue} placeholder={vacant} />
     </details>
     {waitingForEnd ? <small role="status">{pendingText}</small> : shot && cue && mode === 'frames' && <small>{usageLabel(usage)}</small>}
-    {shot && mode !== 'inherit' && mode !== 'current' && <small>{shot.locked ? '节点已锁定，解锁后同步站位文字。' :
-      hasEndpoints ? '保存后将改用这段文字，替换本镜原有的开场和结尾设置。' : '保存后同步到本镜的「素材引用」。'}</small>}
+    {shot && mode !== 'inherit' && mode !== 'current' && <small>{shot.locked ? t('runtime.sceneBlocking.lockedNotes') :
+      hasEndpoints ? t('runtime.sceneBlocking.replaceNotes') : t('runtime.sceneBlocking.syncNotes')}</small>}
     <div className="blocking-cue-actions">
-      <button type="button" className="blocking-primary" disabled={!scopeKey || locked || mode === 'current' || (mode === 'custom' && !custom) || (!previous && mode === 'inherit') || (mode === 'frames' && !cue && !(waitingForEnd && describeFrame(record[start])))} onClick={() => onSave(next, owned)}>保存站位文字</button>
-      <button type="button" disabled={!cue || waitingForEnd} onClick={event => void copy(event.currentTarget.ownerDocument)}>复制站位文字</button>
+      <button type="button" className="blocking-primary" disabled={!scopeKey || locked || mode === 'current' || (mode === 'custom' && !custom) || (!previous && mode === 'inherit') || (mode === 'frames' && !cue && !(waitingForEnd && describeFrame(record[start])))} onClick={() => onSave(next, owned)}>{t('runtime.sceneBlocking.saveNotes')}</button>
+      <button type="button" disabled={!cue || waitingForEnd} onClick={event => void copy(event.currentTarget.ownerDocument)}>{t('runtime.sceneBlocking.copyNotes')}</button>
       {status && <small role="status">{status}</small>}
     </div>
   </div>
 }
 
 export function SceneBlockingVideoText({ snapshot, shots, nodes, edges, onDrawShot, usageByShot, nodeId, frameSlot, locked, onSave, onEndpoints, onFrameDone }: Props) {
+  const { t } = useTranslation()
   const [selection, setScope] = useState(nodeId ? 'node:' + nodeId : '')
   const panel = useRef<HTMLDivElement>(null)
   const [editing, setEditing] = useState(false)
@@ -168,48 +172,48 @@ export function SceneBlockingVideoText({ snapshot, shots, nodes, edges, onDrawSh
   return <div ref={panel} className="blocking-shot-settings">
     {frameSlot ? <BlockingFrameAssignment slot={frameSlot} initialId={shot?.id} interactions={interactions} done={onFrameDone} /> :
     <div className="blocking-cue-panel">
-      <div className="blocking-cue-scope"><label>{shot ? '当前镜头' : '应用范围'}<select value={scope} onChange={e => selectScope(e.target.value)}>
-        {missingShot && <option value="" disabled>原镜头已不可用，请重新选择</option>}
-        {shots.length > 0 && <option value="overview">本场节点一览</option>}
-        <option value="scene">本场通用</option>
-        {shots.length > 0 && <optgroup label="已有视频节点">{shots.map(n => <option key={n.id} value={'node:' + n.id}>{n.title || n.id}</option>)}</optgroup>}
-        {!!numbers.length && <optgroup label="已预留镜号">{numbers.map(n => <option key={n} value={'plan:' + blockingShotNumberKey(n)}>第 {n} 镜</option>)}</optgroup>}
-        <option value="number">按镜号预留…</option>
+      <div className="blocking-cue-scope"><label>{shot ? t('runtime.sceneBlocking.currentShot') : t('runtime.sceneBlocking.scope')}<select value={scope} onChange={e => selectScope(e.target.value)}>
+        {missingShot && <option value="" disabled>{t('runtime.sceneBlocking.missingShot')}</option>}
+        {shots.length > 0 && <option value="overview">{t('runtime.sceneBlocking.allSceneNodes')}</option>}
+        <option value="scene">{t('runtime.sceneBlocking.sceneDefault')}</option>
+        {shots.length > 0 && <optgroup label={t('runtime.sceneBlocking.existingVideos')}>{shots.map(n => <option key={n.id} value={'node:' + n.id}>{n.title || n.id}</option>)}</optgroup>}
+        {!!numbers.length && <optgroup label={t('runtime.sceneBlocking.reservedNumbers')}>{numbers.map(n => <option key={n} value={'plan:' + blockingShotNumberKey(n)}>{t('runtime.sceneBlocking.shotIndex', { number: n })}</option>)}</optgroup>}
+        <option value="number">{t('runtime.sceneBlocking.reserveNumber')}</option>
       </select></label>
-      {scope === 'number' && <label>镜头编号<input type="number" min="1" value={number} onChange={e => setNumber(e.target.value)} /></label>}</div>
+      {scope === 'number' && <label>{t('runtime.sceneBlocking.shotNumber')}<input type="number" min="1" value={number} onChange={e => setNumber(e.target.value)} /></label>}</div>
       {scope === 'overview' && <BlockingTimeline {...interactions} select={id => selectScope('node:' + id)} />}
       {shot && <div className="blocking-shot-workspace">
         <BlockingShotPicture key={shot.id} shot={shot} nodes={nodes} edges={edges} onDrawShot={onDrawShot} />
         {editing && !referenced ? <section className="blocking-shot-edit">
-          <div className="blocking-frame-heading"><h3>编辑站位文字</h3><button type="button" onClick={() => setEditing(false)}>返回</button></div>
+          <div className="blocking-frame-heading"><h3>{t('runtime.sceneBlocking.editNotes')}</h3><button type="button" onClick={() => setEditing(false)}>{t('runtime.sceneBlocking.back')}</button></div>
           {cueForm}
-        </section> : <section className="blocking-shot-text" aria-label="本镜站位文字">
-          <h3>{referenced ? '站位文字' : '用文字指定站位'}</h3>
-          {referenced ? <p>本镜优先使用已引用的逐镜站位图。移除图片引用后，再按这里的设置同步文字。</p> : <>
-            {showSuggestion && <span className="blocking-suggestion-label">本镜剧本建议 · 尚未应用</span>}
+        </section> : <section className="blocking-shot-text" aria-label={t('runtime.sceneBlocking.currentNotes')}>
+          <h3>{referenced ? t('runtime.sceneBlocking.notes') : t('runtime.sceneBlocking.specifyPositions')}</h3>
+          {referenced ? <p>{t('runtime.sceneBlocking.preferDiagram')}</p> : <>
+            {showSuggestion && <span className="blocking-suggestion-label">{t('runtime.sceneBlocking.scriptSuggestion')}</span>}
             {position?.cue ? <dl>
-              {position.start && <><dt>{position.start === position.end ? '全镜' : '开场'}</dt><dd>{position.start}</dd></>}
-              {position.end && position.end !== position.start && <><dt>结尾</dt><dd>{position.end}</dd></>}
-            </dl> : <p>{usage?.endpoints.start.unavailable || usage?.endpoints.end.unavailable ? '原来的站位来源已不可用，请重新设置开场或结尾。'
-              : usage?.endpoints.start.omitted || usage?.endpoints.end.omitted ? '本镜已设置为不引用站位。' : '可以直接写明人物位置。镜头中有人走动时，再补上结尾的位置。'}</p>}
-            <small>{shot.locked ? '视频节点已锁定，解锁后同步。' : !shot.prompt?.trim() ? '视频提示词为空，填写后会同步已保存的站位。'
-              : usage?.cue ? '已设置，站位文字会同步到本镜的「素材引用」。' : '应用后会写入本镜的「素材引用」。'}</small>
+              {position.start && <><dt>{position.start === position.end ? t('runtime.sceneBlocking.entireShot') : t('runtime.sceneBlocking.opening')}</dt><dd>{position.start}</dd></>}
+              {position.end && position.end !== position.start && <><dt>{t('runtime.sceneBlocking.ending')}</dt><dd>{position.end}</dd></>}
+            </dl> : <p>{usage?.endpoints.start.unavailable || usage?.endpoints.end.unavailable ? t('runtime.sceneBlocking.unavailableSource')
+              : usage?.endpoints.start.omitted || usage?.endpoints.end.omitted ? t('runtime.sceneBlocking.omitted') : t('runtime.sceneBlocking.addShotNotes')}</p>}
+            <small>{shot.locked ? t('runtime.sceneBlocking.unlockToSync') : !shot.prompt?.trim() ? t('runtime.sceneBlocking.emptyPrompt')
+              : usage?.cue ? t('runtime.sceneBlocking.applied') : t('runtime.sceneBlocking.applyWillWrite')}</small>
             <div className="blocking-cue-actions">
               {showSuggestion && <button type="button" disabled={interactions.locked} onClick={() => onEndpoints({
                 [shot.id]: { ...(suggestion.start && { start: 'script' }), ...(suggestion.end && { end: 'script' }) },
-              })}>应用到本镜</button>}
-              <button type="button" onClick={() => setEditing(true)}>{position?.cue ? '编辑站位文字' : '填写站位文字'}</button>
+              })}>{t('runtime.sceneBlocking.applyThisShot')}</button>}
+              <button type="button" onClick={() => setEditing(true)}>{position?.cue ? t('runtime.sceneBlocking.editNotes') : t('runtime.sceneBlocking.enterNotes')}</button>
             </div>
           </>}
         </section>}
       </div>}
       {shot && <details key={shot.id} className="blocking-endpoint-settings">
-        <summary>设置开场、结尾与镜头衔接</summary>
+        <summary>{t('runtime.sceneBlocking.adjustCut')}</summary>
         <BlockingTimeline {...interactions} selectedId={shot.id} select={id => selectScope('node:' + id)} />
       </details>}
-      {scope === 'scene' && <small>{shots.length ? '本场视频节点可共用这段文字，单镜设置优先。' :
-        '第 ' + snapshot.sceneId + ' 场还没有视频节点。可先按整场剧本准备；原文未写明的位置可作为建议站位，在「自定义文字」中调整。'}</small>}
-      {(scope === 'number' || scope.startsWith('plan:')) && <small>可先保存镜号。以后本场出现唯一对应镜号的视频节点时，会自动带入。</small>}
+      {scope === 'scene' && <small>{shots.length ? t('runtime.sceneBlocking.shareNotes') :
+        t('runtime.sceneBlocking.noVideos', { id: snapshot.sceneId })}</small>}
+      {(scope === 'number' || scope.startsWith('plan:')) && <small>{t('runtime.sceneBlocking.reserveHelp')}</small>}
       {!shot && cueForm}
     </div>}
   </div>

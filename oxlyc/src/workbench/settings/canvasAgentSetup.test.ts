@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { NATIVE_CANVAS_AGENTS } from '../../../electron/shared/nativeCanvas'
+import { TRAE_CN_DESKTOP_VERSIONS } from '../../../electron/shared/canvasClientSetup'
+import { enModelConnections, zhModelConnections } from '../../i18n/locales/modelConnections'
 import { canvasAgentConnectionState, canvasAgentSetup } from './canvasAgentSetup'
 
 describe('canvas agent connection evidence', () => {
+  it('lists every supported TRAE CN release in setup and update guidance', () => {
+    for (const { canvasAgents } of [zhModelConnections, enModelConnections]) {
+      for (const version of TRAE_CN_DESKTOP_VERSIONS) {
+        expect(canvasAgents.instructions.traedesktop).toContain(version)
+        expect(canvasAgents.manualUpdates.traedesktop).toContain(version)
+      }
+    }
+  })
   it('keeps every native canvas provider and only official setup links', () => {
     expect(Object.keys(canvasAgentSetup).sort()).toEqual([...NATIVE_CANVAS_AGENTS].sort())
     for (const setup of Object.values(canvasAgentSetup)) expect(new URL(setup.docsUrl).protocol).toBe('https:')

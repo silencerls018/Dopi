@@ -47,7 +47,7 @@ export function NodeErrorReport({
   audioStrip?: boolean
   /** 节点 meta（内部经 nodeSelectedModelAddress 取双键寻址，防同名 modelKey 误路由）。 */
   meta?: Record<string, unknown>
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const report = classifyGenerationError(message, elevenAudioMode(meta, elevenLabsPurpose(meta) || ''))
   const [showRaw, setShowRaw] = React.useState(false)

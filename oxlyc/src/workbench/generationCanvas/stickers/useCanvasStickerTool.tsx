@@ -8,7 +8,7 @@ import { stickerPoint } from './stickerModel'
 import { stampNode } from './stickerActions'
 
 export function useCanvasStickerTool({ stageRef, categoryId, disabled }: {
-  stageRef: React.RefObject<HTMLDivElement>; categoryId: string; disabled: boolean
+  stageRef: React.RefObject<HTMLDivElement | null>; categoryId: string; disabled: boolean
 }) {
   const [active, setActive] = React.useState<StickerKind | null>(null)
   const [open, setOpen] = React.useState(false)

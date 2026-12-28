@@ -66,7 +66,7 @@ describe('canvas queued message persistence', () => {
     const saved = serializeArea('legacy-switch', 'generation', 4, 'canvas-assistant')
     const thread = saved.threads.find(item => item.id === 't')!
     expect(thread.messages).toEqual([sameText, completed])
-    expect(thread.canvasQueue).toEqual([{ ...cold, state: 'held', error: '已恢复排队消息，点击立刻发送继续。' }, row, { ...row, id: 'second-intent' }])
+    expect(thread.canvasQueue).toEqual([{ ...cold, state: 'held', error: '已恢复排队消息，点击立即发送继续。' }, row, { ...row, id: 'second-intent' }])
     expect(saved.threads.find(item => item.id === 'other')?.canvasQueue).toEqual([switched])
   })
   it.each(['pending', 'streaming', 'error', 'cancelled', undefined])('requires a successful owner turn and a settled thread (%s)', status => {

@@ -2,16 +2,16 @@ import { uiText } from '../../../../electron/i18n/uiText'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Editor } from '@tiptap/react'
-import { createPortal } from 'react-dom'
-import { AnimatePresence, motion } from 'framer-motion'
+import { AnimatePresence } from 'framer-motion'
 import { IconFileText, IconMaximize } from '../../../vendor/tablerIcons'
-import { AssetThumbnail } from '../../../media/AssetThumbnail'
+import { BrowserPromptPickerPopover, type PromptPickerItem, type PromptPickerPosition } from './BrowserPromptPickerPopover'
 import { OxlycLoadingMark } from '../../../design'
 import { NodeGenerateButton } from './NodeGenerateButton'
 import { useGenerationCost } from './useGenerationCost'
 import { cn } from '../../../utils/cn'
-import { fetchUserPrompts, type PromptMediaType, type PromptReferenceImage } from '../../api/promptLibraryApi'
+import { fetchUserPrompts } from '../../api/promptLibraryApi'
 import PromptEditor from '../../assets/PromptEditor'
+import { focusPromptOnOpen } from './focusPromptOnOpen'
 import { promptToContent } from '../../assets/promptEditorContent'
 import { useCurrentVideoReferenceAssets } from '../../assets/useDramaVideoReferences'
 import { useNodeMentionSource } from './useNodeMentionSource'
@@ -26,8 +26,6 @@ import { collectUngeneratedReferenceAncestors } from '../runner/referenceAncesto
 import { buildDependencyWaves } from '../runner/dependencyWaves'
 import { useBatchPlanPreviewStore } from '../components/batchPlanPreview'
 import NodeParameterControls from './NodeParameterControls'
-import { ShotBlockingUsageList } from './ShotBlockingUsageList'
-import { isBlockingDiagram } from '../../../../electron/shared/blockingLineArt'
 import type { InlineComposerIntent } from './NodeInlineComposer'
 import { useNodeAssetDrop } from './useNodeAssetDrop'
 import { persistActiveWorkbenchProjectNow } from '../../project/workbenchProjectSession'
@@ -78,15 +76,6 @@ const PROMPT_PICKER_WIDTH = 245
 const PROMPT_PICKER_MIN_WIDTH = 240
 const PROMPT_PICKER_MAX_HEIGHT = 310
 const PROMPT_PICKER_MARGIN = 12
-const PROMPT_PICKER_PREVIEW_WIDTH = 296
-const PROMPT_PICKER_PREVIEW_GAP = 4
-const PROMPT_PICKER_PREVIEW_MAX_HEIGHT = 380
-
-type PromptPickerPosition = {
-  left: number
-  top: number
-  width: number
-}
 
 // 生成节点的浮动 composer：references + 提示词 + 参数 + 生成/重新生成按钮。
 // 从 BaseGenerationNode 抽出（A1.5 接缝）：只有「生成类」节点挂它，素材节点不挂。
@@ -98,152 +87,12 @@ type Props = {
   inline?: boolean
   intent?: InlineComposerIntent | null
   onIntentHandled?: () => void
+  notices?: React.ReactNode
   inlineQuantity?: GenerationVariantCount
   onInlineQuantityChange?: (count: GenerationVariantCount) => void
 }
 
-// 提示词只此一家（素材面收敛 2026-07-22）：picker 读主提示词库「我的库」（原素材盒 localStorage 私账已并入）。
-type PromptPickerItem = {
-  id: string
-  title: string
-  prompt: string
-  promptType: PromptMediaType
-  referenceImages: PromptReferenceImage[]
-}
-
-type BrowserPromptPickerPopoverProps = {
-  items: PromptPickerItem[]
-  position: PromptPickerPosition | null
-  onSelect: (item: PromptPickerItem) => void
-  setNodeRef: (node: HTMLDivElement | null) => void
-}
-
-function BrowserPromptPickerPopover({
-  items,
-  position,
-  onSelect,
-  setNodeRef,
-}: BrowserPromptPickerPopoverProps): React.ReactPortal | null {
-  const { t } = useTranslation()
-  const [hoveredPromptId, setHoveredPromptId] = React.useState<string | null>(null)
-  const [previewTop, setPreviewTop] = React.useState(0)
-  const [previewAnchorCenter, setPreviewAnchorCenter] = React.useState(0)
-  const previewCardRef = React.useRef<HTMLElement | null>(null)
-  const hoveredItem = hoveredPromptId ? items.find((item) => item.id === hoveredPromptId) ?? null : null
-  const hoveredReferences = hoveredItem?.referenceImages ?? []
-  const showHoveredPrompt = React.useCallback((id: string, row: HTMLElement): void => {
-    setHoveredPromptId(id)
-    const root = row.closest('[data-prompt-picker-root="true"]')
-    const rootRect = root?.getBoundingClientRect()
-    const rowRect = row.getBoundingClientRect()
-    const anchorCenter = rootRect ? rowRect.top - rootRect.top + rowRect.height / 2 : rowRect.height / 2
-    const nextItem = items.find((item) => item.id === id)
-    const referenceCount = nextItem?.referenceImages.length ? 1 : 0
-    const innerWidth = PROMPT_PICKER_PREVIEW_WIDTH - 16
-    const promptPreviewHeight = nextItem?.prompt ? 118 : 0
-    const estimatedHeight = Math.min(
-      PROMPT_PICKER_PREVIEW_MAX_HEIGHT,
-      16 + referenceCount * (innerWidth * 9 / 16) + promptPreviewHeight,
-    )
-    setPreviewAnchorCenter(anchorCenter)
-    setPreviewTop(anchorCenter - estimatedHeight / 2)
-  }, [items])
-  React.useLayoutEffect(() => {
-    if (hoveredReferences.length === 0) return
-    const card = previewCardRef.current
-    if (!card) return
-    setPreviewTop(previewAnchorCenter - card.getBoundingClientRect().height / 2)
-  }, [hoveredReferences.length, previewAnchorCenter])
-  if (!position || typeof document === 'undefined') return null
-
-  return createPortal(
-    <motion.div
-      ref={setNodeRef}
-      data-prompt-picker-root="true"
-      className="fixed z-[80] overflow-visible"
-      style={{ left: position.left, top: position.top, width: position.width, transformOrigin: 'top right' }}
-      initial={{ opacity: 0, y: -6, scale: 0.96 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: -4, scale: 0.98 }}
-      transition={{ type: 'spring', stiffness: 420, damping: 34, mass: 0.7 }}
-      role="menu"
-      aria-label={t('generationCommon.composer.promptLibrary')}
-      onPointerDown={(event) => event.stopPropagation()}
-      onMouseLeave={() => setHoveredPromptId(null)}
-    >
-      <div className="max-h-[310px] overflow-hidden rounded-oxlyc bg-oxlyc-paper shadow-oxlyc-lg">
-        <div className="min-w-0 overflow-y-auto py-1">
-          {items.length === 0 ? (
-            <div className="grid min-h-24 place-items-center px-4 text-center text-caption text-oxlyc-ink-40">
-              {t('generationCommon.composer.emptyPromptLibrary')}
-            </div>
-          ) : (
-            items.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                role="menuitem"
-                className={cn(
-                  'grid w-full min-w-0 grid-cols-[32px_minmax(0,1fr)] items-center gap-2 border-0 bg-transparent px-2.5 py-1.5 text-left',
-                  'cursor-pointer transition-colors duration-[var(--oxlyc-transition-fast)]',
-                  'text-oxlyc-ink-70 hover:bg-oxlyc-ink-05 hover:text-oxlyc-ink',
-                )}
-                onMouseEnter={(event) => showHoveredPrompt(item.id, event.currentTarget)}
-                onFocus={(event) => showHoveredPrompt(item.id, event.currentTarget)}
-                onClick={() => onSelect(item)}
-              >
-                {item.referenceImages[0]?.url ? (
-                  <AssetThumbnail
-                    url={item.referenceImages[0].url}
-                    className="block size-8 rounded-oxlyc-sm object-cover"
-                  />
-                ) : (
-                  <span className="grid size-8 place-items-center rounded-oxlyc-sm bg-oxlyc-bg text-oxlyc-ink-35">
-                    <IconFileText size={15} stroke={1.6} aria-hidden="true" />
-                  </span>
-                )}
-                <span className="block min-w-0 overflow-hidden whitespace-nowrap text-caption leading-none">
-                  {item.prompt}
-                </span>
-              </button>
-            ))
-          )}
-        </div>
-      </div>
-      {hoveredReferences.length > 0 ? (
-        <aside
-          ref={previewCardRef}
-          className="absolute left-full overflow-hidden rounded-oxlyc bg-oxlyc-paper p-2 shadow-oxlyc-lg"
-          style={{
-            top: previewTop,
-            marginLeft: PROMPT_PICKER_PREVIEW_GAP,
-            width: PROMPT_PICKER_PREVIEW_WIDTH,
-            maxHeight: PROMPT_PICKER_PREVIEW_MAX_HEIGHT,
-          }}
-        >
-          <div className="grid gap-2">
-            {hoveredReferences.slice(0, 1).map((reference, index) => (
-              <div
-                key={`${reference.url}-${index}`}
-                className="overflow-hidden rounded-oxlyc-sm bg-oxlyc-paper shadow-oxlyc-sm"
-              >
-                <AssetThumbnail url={reference.url} profile="canvas" className="block aspect-video w-full object-cover" />
-              </div>
-            ))}
-            {hoveredItem?.prompt ? (
-              <div className="overflow-hidden rounded-oxlyc-sm bg-oxlyc-bg/70 px-2 py-1.5 text-caption leading-snug text-oxlyc-ink-70 [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:6] [overflow-wrap:anywhere]">
-                {hoveredItem.prompt}
-              </div>
-            ) : null}
-          </div>
-        </aside>
-      ) : null}
-    </motion.div>,
-    document.body,
-  )
-}
-
-export default function NodeGenerationComposer({ node, visualSize, inline = false, intent, onIntentHandled, inlineQuantity, onInlineQuantityChange }: Props): JSX.Element {
+export default function NodeGenerationComposer({ node, visualSize, inline = false, notices, intent, onIntentHandled, inlineQuantity, onInlineQuantityChange }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const updateNode = useGenerationCanvasStore((state) => state.updateNode)
   const status = node.status || 'idle'
@@ -487,14 +336,19 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
     inline,
   })
   const [expandedPromptHost, setExpandedPromptHost] = React.useState<HTMLElement | null>(null)
-  const closeExpandedPrompt = React.useCallback((): void => setExpandedPromptHost(null), [])
+  const { dismiss: dismissQuote } = cost
+  const closeExpandedPrompt = React.useCallback(() => {
+    dismissQuote()
+    setExpandedPromptHost(null)
+  }, [dismissQuote])
   const openExpandedPrompt = React.useCallback((event?: React.MouseEvent<HTMLElement>): void => {
     event?.stopPropagation()
     const host = anchorRef.current?.closest<HTMLElement>('.generation-canvas-v2__stage') ?? null
     if (!host) return
     setPromptPickerOpen(false)
+    dismissQuote()
     setExpandedPromptHost(host)
-  }, [anchorRef])
+  }, [anchorRef, dismissQuote])
   const promptPlaceholder = isTextKind
     ? t(`generationCommon.${TEXT_MODE_PLACEHOLDER_KEY[textGenMode]}`)
     : musicMode === 'video_music' && music ? uiText('musicPromptOptional')
@@ -507,7 +361,7 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
     if (!intent || !promptEditor || promptEditor.isDestroyed) return
     onIntentHandled?.()
     if (intent === 'expand') { openExpandedPrompt(); return }
-    if (intent === 'prompt') { promptEditor.commands.focus('end'); return }
+    if (intent === 'prompt') { focusPromptOnOpen(promptEditor); return }
     if (intent === 'context') {
       const box = (promptEditor.view.dom.closest('.node-inline-composer__prompt') || promptEditor.view.dom).getBoundingClientRect()
       promptEditor.view.dom.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: box.left + 12, clientY: box.top + 12 }))
@@ -524,6 +378,42 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
     else if (!button && ['ratio', 'resolution', 'duration'].includes(intent)) anchorRef.current?.querySelector<HTMLButtonElement>('.node-inline-composer__model')?.click()
     else button?.click()
   }, [intent, promptEditor, onIntentHandled, openExpandedPrompt, anchorRef, browseAssets])
+
+  // Keep a single set of live controls so the price anchor, pending links and quantity belong to one node.
+  const expanded = !!expandedPromptHost
+  const expandedControls = React.useRef<HTMLDivElement>(null)
+  const parameters = (
+    <NodeParameterControls
+      node={node}
+      section="parameters"
+      composerAttachmentSide="bottom"
+      parameterPortalTarget={expandedPromptHost?.ownerDocument.body}
+      inline={inline || expanded}
+      quantity={variantCount}
+      onQuantityChange={inline ? setVariantCount : undefined}
+      quantityDisabled={isGenerating}
+    />
+  )
+  const smartLink = videoReferences && (
+    <MagicReferenceButton
+      node={node} assets={linkAssets} sceneLooks={sceneLooks} assetsLoading={projectAssetsLoading}
+      compact expanded={expanded}
+      onChooseModel={() => (expandedControls.current ?? anchorRef.current)?.querySelector<HTMLButtonElement>('.node-inline-composer__model')?.click()}
+    />
+  )
+  const generateButton = (
+    <NodeGenerateButton
+      node={node} cost={cost} acceptsDrop={acceptsDrop} hasPendingRefs={hasPendingRefs}
+      enabled={canGenerateNow} loading={isGenerating || preparingVoice} expanded={expanded}
+      onClick={handleGenerate}
+      disabledReason={!canGenerateNow && !isGenerating ? musicHold || issue ||
+        (music || elevenPurpose === 'stems' ? (musicMode === 'video_music' ? '请先连接或上传视频。' : '请先连接或上传音频。') : '') ||
+        (cloneRequired || cloneActive ? '请补齐声音样本和音色名称；如需声音验证，请先在官网完成。' : undefined) : undefined}
+      label={elevenPurpose ? audioMode?.id === 'conversion' ? uiText('convertVoice') : elevenPurpose === 'stems'
+        ? uiText('separateStems') : musicMode === 'extract_music' ? uiText('musicExtractAction')
+          : music ? uiText('generateMusic') : uiText('generateSpeech') : undefined}
+    />
+  )
 
   return (
     <NodeMentionScope node={node} references={mentionCandidates} search={mentionSearch} loading={projectAssetsLoading}>
@@ -566,7 +456,6 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
         )}
         style={{ maxHeight: inline ? undefined : 400, cursor: 'default', touchAction: 'auto' }}
       >
-      {(node.kind === 'video' || (node.kind === 'image' && isBlockingDiagram(node.meta))) && <ShotBlockingUsageList node={node} />}
       {music ? <ElevenMusicPanel key={`${node.id}:${node.meta?.modelKey}`} node={node} mode={musicMode} disabled={isGenerating} onExpand={openExpandedPrompt} onHold={setMusicHold}>
         {!inline && audioMode?.slots.length ? <NodeParameterControls node={node} section="references" onInsertMention={insertMention} browseAllRequest={browseAssetsRequest} /> : null}
       </ElevenMusicPanel> : elevenPurpose ? <ElevenLabsAudioPanel key={`${node.id}:${node.meta?.modelKey}`} node={node} cloneRef={cloneRef} onCloneReady={setCloneReady} onCloneModeChange={setCloneActive} busy={preparingVoice} /> : null}
@@ -702,61 +591,23 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
           <NodeParameterControls node={node} section="references" onInsertMention={insertMention} browseAllRequest={expandedPromptHost ? 0 : browseAssetsRequest} inline />
         </NodePromptReferenceRail>
       </div> : null}
-      {/* 底栏铺满卡宽（w-full）：生成钮 ml-auto 永远贴右。底栏恒单行——参数已主次分层（最常调的内联、
-          其余收进 InlineParameterBar 的「更多」弹层，方案 B），不会再横排超长/截断/换行（D2 根治）。 */}
       <div className={cn(inline ? 'node-inline-composer__action-row' : 'flex items-center gap-2 mt-auto pt-1 shrink-0 w-full', isAudioKind && 'eleven-audio-actions')}>
-        {inline ? <>
-          {showsPromptEditor ? <div className={cn('node-inline-composer__tools', videoReferences && 'node-inline-composer__tools--stacked')}>
+        {inline && showsPromptEditor ? (
+          <div className={cn('node-inline-composer__tools', videoReferences && 'node-inline-composer__tools--stacked')}>
             <button type="button" data-inline-expand className="node-inline-composer__icon-button node-inline-composer__expand" aria-label={t('generationCommon.composer.expandPrompt')} title={t('generationCommon.composer.expandPrompt')} onClick={openExpandedPrompt}><IconMaximize size={18} /></button>
-            {videoReferences ? <MagicReferenceButton node={node} assets={linkAssets} sceneLooks={sceneLooks} assetsLoading={projectAssetsLoading} compact
-              onChooseModel={() => anchorRef.current?.querySelector<HTMLButtonElement>('.node-inline-composer__model')?.click()} /> : null}
-          </div> : null}
-        </> : null}
-        <div className={inline ? 'node-inline-composer__run-controls' : 'contents'}>
-        {!inline ? <NodeParameterControls
-          node={node}
-          section="parameters"
-          composerAttachmentSide="bottom"
-        /> : null}
-        {(() => {
-          const videoArchetype = !canGenerateNow && nodeExecutionKind === 'video' ? archetypeForNode(node) : null
-          const videoMode = videoArchetype ? currentArchetypeMode(videoArchetype,node.meta ?? {}) : undefined
-          const videoSlots = videoMode?.slots
-          const videoHint = videoMode?.intent !== 'single' && videoMode?.intent !== 'firstlast' && videoSlots?.some(slot => slot.kind === 'image_ref')
-            ? t('generationCommon.composer.videoImageReferenceRequired')
-            : videoMode?.intent === 'single' || videoMode?.intent === 'firstlast' || videoSlots?.some(slot => slot.kind === 'first_frame') || (!videoSlots && !acceptsDrop)
-              ? t('generationCommon.composer.videoFirstFrameRequired') : t('generationCommon.composer.videoReferenceRequired')
-          const disabledReason = !canGenerateNow && !isGenerating
-            ? musicHold || issue || (music || elevenPurpose === 'stems' ? (musicMode === 'video_music' ? '请先连接或上传视频。' : '请先连接或上传音频。') : '') ||
-              (cloneRequired || cloneActive ? '请补齐声音样本和音色名称；如需声音验证，请先在官网完成。' : nodeExecutionKind === 'video'
-              ? videoHint
-              : nodeExecutionKind === 'image'
-                ? acceptsDrop
-                  ? t('generationCommon.composer.imageReferenceRequired')
-                  : t('generationCommon.composer.imageConnectionRequired')
-                : t('generationCommon.composer.unsupportedKind', { kind: node.kind }))
-            : undefined
-          const title = disabledReason
-            ?? (isGenerating
-              ? t('generationCommon.composer.generating')
-              : hasPendingRefs
-                ? t('generationCommon.composer.generateReferencesFirst')
-                : hasResult
-                  ? t('generationCommon.composer.regenerate')
-                  : t('generationCommon.composer.generate'))
-          return (
-            <NodeGenerateButton
-              cost={cost} kind={nodeExecutionKind} enabled={canGenerateNow} loading={isGenerating || preparingVoice}
-              title={title} disabledReason={disabledReason} onClick={handleGenerate}
-              label={elevenPurpose ? audioMode?.id === 'conversion' ? uiText('convertVoice') : elevenPurpose === 'stems' ? uiText('separateStems') : musicMode === 'extract_music' ? uiText('musicExtractAction') : music ? uiText('generateMusic') : uiText('generateSpeech') : hasResult ? t('generationCommon.composer.regenerate') : t('generationCommon.composer.generateAsset')}
-            />
-          )
-        })()}
+            {!expanded && smartLink}
+          </div>
+        ) : null}
+        {!expanded && (
+          <div className={inline ? 'node-inline-composer__run-controls' : 'contents'}>
+            {!inline && parameters}
+            {generateButton}
+          </div>
+        )}
       </div>
       </div>
       </div>
-      </div>
-      {inline ? <div className="node-inline-composer__parameters"><NodeParameterControls node={node} section="parameters" inline composerAttachmentSide="bottom" quantity={variantCount} onQuantityChange={setVariantCount} quantityDisabled={isGenerating} /></div> : null}
+      {inline && <div className="node-inline-composer__parameters">{!expanded && parameters}</div>}
       {isDragOver ? (
         <div
           className={cn(
@@ -779,6 +630,13 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
           nodeId={node.id}
           key={elevenPurpose || node.kind}
           host={expandedPromptHost}
+          controls={<>
+            <div className="expanded-prompt__notices">{notices}</div>
+            <div ref={expandedControls} data-expanded-composer-controls>
+              <div className="node-inline-composer__parameters">{parameters}</div>
+              <div className="expanded-prompt__actions">{smartLink}{generateButton}</div>
+            </div>
+          </>}
           renderReferences={(onInsertMention, browseAllRequest) => <NodeParameterControls node={node} section="references" onInsertMention={onInsertMention} browseAllRequest={browseAllRequest} inline />}
           value={node.prompt || ''}
           placeholder={promptPlaceholder}
@@ -790,6 +648,7 @@ export default function NodeGenerationComposer({ node, visualSize, inline = fals
           onSaveSelectedText={(text) => requestSelectionPromptSave({ nodeId: node.id, text })}
           onChange={(next) => updateNode(node.id, { prompt: next })}
           onBlur={() => { void persistActiveWorkbenchProjectNow().catch(() => {}) }}
+          dismissQuote={cost.bubble ? dismissQuote : undefined}
           onClose={closeExpandedPrompt}
         />
       ) : null}

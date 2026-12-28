@@ -1,4 +1,5 @@
 import React from 'react'
+import { chatText } from '../../../../electron/shared/canvasChatCopy'
 import { useTranslation } from 'react-i18next'
 import { canvasModelRefreshInterval, useCanvasModelRefresh } from './useCanvasModelRefresh'
 import { deleteNativeCanvasSkill, importNativeCanvasSkill, listNativeCanvasModels, listNativeCanvasSkills, renameNativeCanvasSkill, type NativeCanvasAgent, type NativeCanvasSkill } from '../agent/nativeCanvasClient'
@@ -48,7 +49,7 @@ export function useNativeCanvasOptions(enabled: boolean, agent: NativeCanvasAgen
       const revision = ++skillsRevision.current
       void listNativeCanvasSkills().then(rows => {
         if (!cancelled && revision === skillsRevision.current) { setSkills(rows); setImportError('') }
-      }).catch(error => { if (!cancelled) setImportError(`Skill 列表读取失败：${errorText(error)}`) })
+      }).catch(error => { if (!cancelled) setImportError(chatText('Skill 列表读取失败：{1}', 'Could not read skills: {1}', errorText(error))) })
     }
     if (!enabled) refreshSkills()
     window.addEventListener('oxlyc-canvas-skills-changed', refreshSkills)
@@ -78,6 +79,7 @@ export function useNativeCanvasOptions(enabled: boolean, agent: NativeCanvasAgen
     if (operation.force || !lastChecked.current.has(agent)) lastChecked.current.set(agent, Date.now())
     const checked = modelsResult.status === 'fulfilled' ? modelsResult.value : null
     const codexWarning = agent === 'codex' && checked?.installed && checked.loggedIn && !checked.emptyCatalog && !!checked.message?.trim()
+    const missingModels = checked?.installed && checked.loggedIn && !checked.models.some(model => !model.unavailableReason)
     const previous = runtimes.current.get(agent)
     // A Codex catalog failure may resolve over IPC with an empty list. Keep the
     // old choices for display only, never as evidence of account capabilities.
@@ -88,13 +90,15 @@ export function useNativeCanvasOptions(enabled: boolean, agent: NativeCanvasAgen
     if (!alive.current || !enabledRef.current || sequence.current !== request) return checked
     const runtime = runtimes.current.get(agent) || null
     const errors: string[] = []
-    if (modelsResult.status === 'rejected') errors.push(`${runtime && !runtime.previousModelsOnly ? '模型列表更新失败，保留上次结果：' : '模型列表读取失败：'}${errorText(modelsResult.reason)}`)
+    if (modelsResult.status === 'rejected') errors.push((runtime && !runtime.previousModelsOnly
+      ? chatText('模型列表更新失败，保留上次结果：', 'Could not refresh models. Showing previous results: ')
+      : chatText('模型列表读取失败：', 'Could not read models: ')) + errorText(modelsResult.reason))
     else if (codexWarning) errors.push(errorText(modelsResult.value.message))
     if (skillsRevision.current === operation.skillsRevision) {
-      if (skillsResult.status === 'rejected') errors.push(`Skill 列表更新失败：${errorText(skillsResult.reason)}`)
+      if (skillsResult.status === 'rejected') errors.push(chatText('Skill 列表更新失败：{1}', 'Could not refresh skills: {1}', errorText(skillsResult.reason)))
       else if (skillsResult.value) setSkills(skillsResult.value)
     }
-    setResult({ agent, runtime, refreshing: false, modelReadFailed: modelsResult.status === 'rejected' || !!codexWarning, error: errors.join('；') })
+    setResult({ agent, runtime, refreshing: false, modelReadFailed: modelsResult.status === 'rejected' || !!codexWarning || !!missingModels, error: errors.join(chatText('；', ' · ')) })
     return checked
   }, [agent])
   // Desktop probes can start a client or its bundled runtime. Refresh on interaction only.
@@ -152,10 +156,12 @@ export function useNativeCanvasOptions(enabled: boolean, agent: NativeCanvasAgen
   const modelReadFailed = current && result.modelReadFailed
   const codexFailed = agent === 'codex' && modelReadFailed
   const unavailableStatus = codexFailed && (runtime?.previousModelsOnly || !runtime?.models.length)
-    ? t('settings.connections.canvasAgents.codexCatalogFailed') : ''
+    ? t('settings.connections.canvasAgents.codexCatalogFailed')
+    : runtime?.loggedIn && !runtime.models.some(model => !model.unavailableReason)
+      ? runtime.models[0]?.unavailableReason || t('settings.connections.canvasAgents.states.modelsPending') : ''
   const error = codexFailed
     ? [result.error, runtime?.previousModelsOnly && t('settings.connections.canvasAgents.previousModelsOnly'), importError].filter(Boolean).join(' ')
     : importError || (current ? result.error : '')
   return { runtime, skills, loading: refreshing && !runtime, refreshing, importing, deleting, modelReadFailed, unavailableStatus,
-    error, refresh, invalidateAccount, checkOnOpen, importSkill, deleteSkill, renameSkill }
+    error, refresh, invalidateAccount, checkOnOpen, importSkill, importError, deleteSkill, renameSkill }
 }

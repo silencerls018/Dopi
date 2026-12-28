@@ -1,3 +1,4 @@
+import { flowLabel } from './assetFlowLabels'
 import { builtinPortraitText, dramaPromptReadingVersions, inspectDramaPromptText, type DramaPromptLanguage } from '../../../electron/shared/drama/promptLanguage'
 import { wardrobePromptIssue } from '../../../electron/shared/drama/wardrobeContext'
 import { dramaWritingSource, savedDramaSkillPrompt, type DramaImageWriting, type ImagePromptText } from './generationWriting'
@@ -69,9 +70,9 @@ export function readSavedGenerationPrompt(doc: LibraryDocument, asset: DramaAsse
   const negative = dramaPromptReadingVersions(savedNegative)
   const prompt = positive.kind === 'pair' ? positive[language] : positive.text
   const negativePrompt = negative.kind === 'pair' ? negative[language] : negative.text
-  const cardLabel = ['资产卡原文', profile?.mode === 'builtin' ? '总表内置规范' : profile?.source,
-    direct && asset.prompt !== asset.sourcePrompt && '已手动编辑'].filter(Boolean).join(' · ')
-  const label = skill ? 'Skill 成品 · ' + dramaWritingSource(skill) : showCard ? cardLabel : ''
+  const cardLabel = [flowLabel('资产卡原文'), profile?.mode === 'builtin' ? flowLabel('总表内置规范') : profile?.source,
+    direct && asset.prompt !== asset.sourcePrompt && flowLabel('已手动编辑')].filter(Boolean).join(' · ')
+  const label = skill ? flowLabel('Skill 成品 · ') + dramaWritingSource(skill) : showCard ? cardLabel : ''
   const editedFrom = skill && skill.profile.mode !== 'asset' ? skill.profile : !direct && showCard ? profile : undefined
   // Keep the source text intact until the same language/negative-field checks
   // that run during preview. A card must not become a cached model receipt.

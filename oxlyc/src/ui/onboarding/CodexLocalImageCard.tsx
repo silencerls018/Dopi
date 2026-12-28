@@ -27,7 +27,7 @@ type CodexLocalImageCardProps = {
   onChanged: () => void
 }
 
-export function CodexLocalImageCard({ enabled, onChanged }: CodexLocalImageCardProps): JSX.Element | null {
+export function CodexLocalImageCard({ enabled, onChanged }: CodexLocalImageCardProps): React.JSX.Element | null {
   const { t } = useTranslation()
   const catalog = getDesktopBridge()?.modelCatalog
   const [busy, setBusy] = React.useState(false)

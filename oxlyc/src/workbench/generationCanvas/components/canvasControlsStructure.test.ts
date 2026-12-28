@@ -123,9 +123,9 @@ describe('generation canvas control structure', () => {
     expect(generationCanvas).toContain('contextUpload.open(menu)')
     expect(creationMenus).toContain('onAddNode={(kind) => onAddContextNode(kind, contextMenu)}')
     expect(creationMenus).toContain('kinds={allowedConnectionKinds}')
-    expect(creationMenus).toContain("label: 'Chat AI'")
+    expect(creationMenus).toContain("petEnabled ? t('generationCommon.scriptDocument.handoffPet') : t('generationCommon.scriptDocument.handoff')")
     expect(menuActions).toContain('availableConnectionCreateKinds(anchorNode, connectionCreateMenu.sourceSide, allEdges)')
-    expect(menuActions).toContain('queueCanvasNodeForChat(connectionCreateMenu.sourceNodeId)')
+    expect(menuActions).toContain('connectCanvasNodeToChat(connectionCreateMenu.sourceNodeId, connectionCreateMenu.sourceSide)')
     const assistantPanel = source('./CanvasAssistantPanel.tsx')
     const assistantEntry = source('./CanvasAssistantEntry.tsx')
     expect(assistantPanel).toContain('<OxlycAILabel markSize={18} wordSize={13} suffix="AI" suffixVariant="dot" />')
@@ -227,10 +227,14 @@ describe('generation canvas control structure', () => {
     expect(generationCanvas).not.toContain('setCanvasTransform(zoom, offset)')
   })
 
-  it('limits pan transform hints to bounded media cards', () => {
+  it('limits pan hints to bounded cards without promoting the infinite root', () => {
     const generationCanvas = source('./GenerationCanvas.tsx')
     const baseNode = source('../nodes/BaseGenerationNode.tsx')
 
+    const documentStyles = source('../nodes/render/textDocumentNode.css')
+    expect(documentStyles).toContain("[data-viewport-panning='true'] .generation-canvas-v2-node[data-text-card]")
+    expect(documentStyles).not.toContain('will-change: transform')
+    expect(baseNode).toContain('isTextKind && visualSize.width <= 1024 && visualSize.height <= 1024')
     expect(generationCanvas).not.toContain('will-change-transform')
     expect(baseNode).toContain("node.result && ['image', 'video', 'audio'].includes(node.result.type) && 'group-data-[viewport-panning=true]/canvas:will-change-transform'")
     expect(baseNode).not.toContain('group-data-[viewport-moving=true]/canvas:will-change-transform')
@@ -259,7 +263,8 @@ describe('generation canvas control structure', () => {
     expect(generationCanvas).toContain('!edgeVisibility.highlightedNodeIds.has(node.id)')
     expect(generationCanvas).toContain('hoveredConnectionTargetId !== node.id')
     expect(generationCanvas).toContain('dimmed={dimmed}')
-    expect(baseNode).toContain("data-selection-dimmed={dimmed ? 'true' : undefined}")
+    expect(baseNode).toContain('<NodeFrame')
+    expect(source('../nodes/NodeFrame.tsx')).toContain("data-selection-dimmed={dimmed ? 'true' : undefined}")
     expect(baseNode).toContain('prev.dimmed === next.dimmed')
     expect(lightweightNode).toContain("data-selection-dimmed={dimmed ? 'true' : undefined}")
     expect(lightweightNode).toContain('prev.dimmed === next.dimmed')

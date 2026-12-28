@@ -6,9 +6,7 @@ import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { useReducedMotion, motion } from 'framer-motion'
 import { useCanvasPerformanceStore } from '../../../media/canvasPerformanceStore'
 
-// 节点浮动工具栏的**单一共享实现**（P1 收口）：图片编辑 / 视频抽帧 / 全景 / 下载三+条以前是三份
-// 几乎一字不差的拷贝、且各自带一堆 token 违规（rgba 硬编码 / gap-[7px] / 图标 16/1.8…）。这里一次性
-// 做成 token 合规的容器 + 按钮原子，所有浮条改用它。规范见 docs/design/oxlyc-design-system.md §2/§6。
+// 图片编辑、视频抽帧和下载等节点操作共用这套浮动工具栏。规范见 docs/design/oxlyc-design-system.md §2/§6。
 //
 // 几何：浮在节点标题上方、反向缩放抵消画布 zoom（恒定屏幕尺寸，缩放也看得清），transform-origin 贴工具栏底边。
 // 标题自身离节点 6px、最小高度 24px；标题之上的间距按 zoom 反算，保证屏幕上始终是 10px，
@@ -42,7 +40,7 @@ function alignOpenToolbarMenu(toolbar: HTMLElement, toolbarLeft: number, left: n
 
 export function FloatingToolbarShell({ ariaLabel, children, visible = true, className, keepAboveNode }: {
   ariaLabel: string; children: React.ReactNode; visible?: boolean; className?: string; keepAboveNode?: boolean
-}): JSX.Element {
+}): React.JSX.Element {
   const performanceMode = useCanvasPerformanceStore((state) => state.enabled)
   const reducedMotion = useReducedMotion()
   // Keep compensating for canvas zoom until the exit fade unmounts the toolbar.
@@ -181,7 +179,7 @@ type ToolbarButtonProps = {
 }
 
 /** 带文字的工具栏按钮（定妆 / 裁剪 / 下载 / 抽首帧…）。 */
-export function ToolbarButton({ icon, label, accent, disabled, ariaBusy, title, ariaLabel, onClick }: ToolbarButtonProps): JSX.Element {
+export function ToolbarButton({ icon, label, accent, disabled, ariaBusy, title, ariaLabel, onClick }: ToolbarButtonProps): React.JSX.Element {
   return (
     <button
       type="button"
@@ -199,7 +197,7 @@ export function ToolbarButton({ icon, label, accent, disabled, ariaBusy, title, 
 }
 
 /** 仅图标的工具栏按钮（方形）。 */
-export function ToolbarIconButton({ icon, disabled, title, ariaLabel, onClick }: Omit<ToolbarButtonProps, 'label' | 'accent'>): JSX.Element {
+export function ToolbarIconButton({ icon, disabled, title, ariaLabel, onClick }: Omit<ToolbarButtonProps, 'label' | 'accent'>): React.JSX.Element {
   return (
     <button
       type="button"
@@ -215,7 +213,7 @@ export function ToolbarIconButton({ icon, disabled, title, ariaLabel, onClick }:
 }
 
 /** 竖分隔线。 */
-export function ToolbarDivider(): JSX.Element {
+export function ToolbarDivider(): React.JSX.Element {
   return <span className="node-toolbar__divider w-px h-5 bg-oxlyc-line" aria-hidden />
 }
 
@@ -227,7 +225,7 @@ export type ToolbarMenuItem = {
 }
 
 /** 分组下拉（切图▾ / 变换▾）：向下展开，自带点外关闭。 */
-export function ToolbarMenu({ icon, label, items, disabled, chevron }: { icon: React.ReactNode; label: string; items: ToolbarMenuItem[]; disabled?: boolean; chevron?: React.ReactNode }): JSX.Element {
+export function ToolbarMenu({ icon, label, items, disabled, chevron }: { icon: React.ReactNode; label: string; items: ToolbarMenuItem[]; disabled?: boolean; chevron?: React.ReactNode }): React.JSX.Element {
   const [open, setOpen] = React.useState(false)
   const ref = React.useRef<HTMLDivElement>(null)
   React.useEffect(() => {
@@ -300,11 +298,9 @@ export function ToolbarMenu({ icon, label, items, disabled, chevron }: { icon: R
  * 光把鼠标移上去不出现，得单击选中节点。最初这里写的是「hover 浮条」，
  * 2026-08-04 对着渲染条件复核时改正——注释写错会让下一个人按错的前提做判断。
  *
- * 它是 ProvenancePanel 的**唯一入口**，所以只能搬不能删。一份定义、**四处**复用：
- * 图片与图编辑（同一条 NodeImageEditToolbar）/ 视频（NodeVideoFrameToolbar）/
- * 全景（BaseGenerationNode）/ 其余结果（NodeResultDownloadButton）。不留近似拷贝（P1）。
+ * 各类结果工具栏共用同一个 ProvenancePanel 入口。
  */
-export function ToolbarProvenanceButton({ onOpen, icon }: { onOpen: () => void; icon?: React.ReactNode }): JSX.Element {
+export function ToolbarProvenanceButton({ onOpen, icon }: { onOpen: () => void; icon?: React.ReactNode }): React.JSX.Element {
   const { t } = useTranslation()
   return (
     <ToolbarIconButton

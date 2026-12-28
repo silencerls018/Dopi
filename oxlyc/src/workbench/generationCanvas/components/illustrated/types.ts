@@ -7,5 +7,5 @@ export interface SceneFactory {
     render: (timeSeconds: number, pointerX: number, pointerY: number, scale: number, viewportZoom: number) => void
     dispose: () => void
   }
-  budget?: { maxPixels: number; frameInterval: number; antialias: boolean }
+  budget?: { maxPixels: number; frameInterval: number; antialias: boolean; powerPreference?: WebGLPowerPreference }
 }

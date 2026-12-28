@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { ensureBuiltinBotProfiles, ensureBotProfile, type BotProfile } from './botProfileStore';
+import { ensureBuiltinBotProfiles, prepareFreshBotSkills, ensureBotProfile, type BotProfile } from './botProfileStore';
 import { newDramaBot } from './dramaBot';
 
 describe("botProfileStore", () => {
@@ -60,6 +60,25 @@ describe("botProfileStore", () => {
     expect(fs.existsSync(skill)).toBe(true);
     expect(fs.readFileSync(path.join(home, "memories", "keep.txt"), "utf8")).toBe("memory");
     expect(fs.existsSync(home)).toBe(true);
+  });
+
+  it('prepares a missing profile alongside a historical profile with a damaged index', async () => {
+    const drama = path.join(temporaryHome, 'profiles', 'oxlyc-bot-jubao');
+    const visual = path.join(temporaryHome, 'profiles', 'oxlyc-bot-jingzai');
+    fs.mkdirSync(path.join(drama, 'skills', 'short-drama'), { recursive: true });
+    fs.writeFileSync(path.join(temporaryHome, 'oxlyc-bots-v1.json'), '{');
+    fs.writeFileSync(path.join(drama, 'SOUL.md'), 'my identity\r\n');
+    fs.writeFileSync(path.join(drama, 'skills', 'short-drama', 'SKILL.md'), 'my workflow');
+    await prepareFreshBotSkills(new AbortController().signal);
+    expect(fs.readdirSync(drama).sort()).toEqual(['SOUL.md', 'skills']);
+    expect(fs.existsSync(path.join(visual, 'skills', 'ai-visual-director', 'SKILL.md'))).toBe(true);
+    ensureBuiltinBotProfiles();
+    expect(readBots()).toHaveLength(2);
+    expect(readBots().find(bot => bot.id === 'bot-jubao')?.soul).toBe('my identity');
+    expect(fs.readFileSync(path.join(drama, 'SOUL.md'), 'utf8')).toBe('my identity\r\n');
+    expect(fs.readFileSync(path.join(drama, 'skills', 'short-drama', 'SKILL.md'), 'utf8')).toBe('my workflow');
+    expect(fs.existsSync(path.join(drama, 'skills', 'short-drama-write', 'SKILL.md'))).toBe(true);
+    expect(fs.existsSync(path.join(visual, 'config.yaml'))).toBe(true);
   });
 
   it('preserves edited builtin personas and skills across ordinary startup', () => {

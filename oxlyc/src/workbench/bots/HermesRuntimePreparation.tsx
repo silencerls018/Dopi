@@ -4,7 +4,7 @@ import { PortableRuntimeError } from '../settings/PortableRuntimeError'
 import { PortableRuntimeSourcePicker } from '../settings/PortableRuntimeSourcePicker'
 import type { useHermesRenderer } from './useHermesRenderer'
 
-export function HermesRuntimePreparation({ runtime }: { runtime: ReturnType<typeof useHermesRenderer> }): JSX.Element {
+export function HermesRuntimePreparation({ runtime }: { runtime: ReturnType<typeof useHermesRenderer> }): React.JSX.Element {
   const { t } = useTranslation()
   const status = runtime.status
   const switchAndRetry = runtime.switchAndRetry

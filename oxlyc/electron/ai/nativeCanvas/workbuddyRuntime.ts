@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { beginCanvasAssistantTurn } from '../../capabilityCore/canvasAssistantScope';
 import { readProxyPrefs } from '../../proxySettings';
-import type { NativeCanvasResult } from '../../shared/nativeCanvas';
+import type { NativeCanvasResult, NativeCanvasSteer } from '../../shared/nativeCanvas';
 import { isDramaAssetWritingTurn, isDramaDraftThread, needsFinalDramaReply } from '../../shared/dramaSkill';
 import type { RpcLaunch } from '../codexAgent/rpcClient';
 import { acpAbortable as abortable } from './acpRpc';
@@ -23,7 +23,7 @@ import { nativeCanvasTaskGuidance } from './taskGuidance';
 import { restrictNativeTools } from './canvasToolPolicy';
 import { acpPermission } from './acpPermission';
 import { acpSkillAttachments, providerCanvasTools } from './providerCanvasTools';
-import { applyWorkBuddyReasoning } from './workbuddyReasoning';
+import { applyWorkBuddyReasoning, assertWorkBuddyModel, assertWorkBuddyReasoning } from './workbuddyReasoning';
 import { applyWorkBuddyContext } from './workbuddyContext';
 import { AcpReplyText } from './acpReplyText';
 import { countWritingCharacters, withWritingCharacterCount } from './workbuddyWritingTools';
@@ -33,14 +33,15 @@ type Json = Record<string, unknown>;
 const object = (value: unknown): value is Json => !!value && typeof value === 'object' && !Array.isArray(value);
 type Dependencies = { resolveEntry?: typeof resolveConfiguredWorkBuddyEntry; launch?: RpcLaunch;
   createMcpClient?: typeof createCanvasMcpClient; beginTurn?: typeof beginCanvasAssistantTurn; timeoutMs?: number;
-  resolveDefaultModel?: typeof resolveWorkBuddyDefaultModel };
+  resolveDefaultModel?: typeof resolveWorkBuddyDefaultModel; steerTimeoutMs?: number; steerProbeTimeoutMs?: number };
 
-export function nativeCanvasWorkBuddyArgs(entry: WorkBuddyEntry, model?: string, mcpFile?: string, reasoningEffort = 'medium', instructions?: string, restricted = true): string[] {
+export function nativeCanvasWorkBuddyArgs(entry: WorkBuddyEntry, model?: string, mcpFile?: string, reasoningEffort?: string, instructions?: string, restricted = true): string[] {
   return [...(entry.runtimeScript ? [entry.runtimeScript] : []), '--acp',
     // The empty argv entry disables built-ins only. The per-turn MCP allowlist is independent.
     '--tools', restricted ? '' : 'Read,Write,Edit,Bash,Glob,Grep', '--permission-mode', 'default',
     '--strict-mcp-config', '--mcp-config', mcpFile || '{"mcpServers":{}}', '--allowedTools', 'mcp__oxlyc_canvas__*',
-    '--setting-sources', 'none', '--settings', '{"disableAllHooks":true,"enabledPlugins":{}}', '--effort', reasoningEffort,
+    '--setting-sources', 'none', '--settings', '{"disableAllHooks":true,"enabledPlugins":{}}',
+    ...(reasoningEffort ? ['--effort', reasoningEffort] : []),
     ...(model && model !== 'auto' ? ['--model', model] : []), '--append-system-prompt', instructions ?? (restricted ? '只用本轮提供的应用工具。' : [
       'You are the native WorkBuddy agent in the Oxlyc canvas. The provided oxlyc_canvas MCP tools can read and edit the current canvas when the task requires it.',
       nativeCanvasTaskGuidance,
@@ -108,8 +109,9 @@ export async function runWorkBuddyCanvasTurn(input: NativeCanvasTurnInput, depen
   let mcpFile: string | undefined;
   let active = false, sessionId = '', waiting = 0;
   let promptAccepted = false;
+  let steer: NativeCanvasSteer | undefined;
   let ownerRequestId: string | undefined;
-  const steerReceipts = new Map<string, (delivered: boolean) => void>();
+  const steerReceipts = new Map<string, (receipt: { owner?: string } | null) => void>();
   let previewDeniedOperation = '';
   let usage: NativeCanvasResult['usage'];
   let deadline: ReturnType<typeof replyWaitNotice> | undefined;
@@ -218,19 +220,26 @@ export async function runWorkBuddyCanvasTurn(input: NativeCanvasTurnInput, depen
       if (frame.method !== 'session/update' || !active || !object(params) || params.sessionId !== sessionId || !object(params.update)) return;
       const update = params.update;
       if (historyUpdate(params, update) || object(update._meta) && update._meta['codebuddy.ai/memberEvent']) return;
-      if (!ownerRequestId && object(update._meta) && typeof update._meta['codebuddy.ai/conversationRequestId'] === 'string') {
-        ownerRequestId = update._meta['codebuddy.ai/conversationRequestId'];
-      }
       const kind = update.sessionUpdate;
+      const meta = object(update._meta) ? update._meta : {};
+      const owner = typeof meta['codebuddy.ai/conversationRequestId'] === 'string' ? meta['codebuddy.ai/conversationRequestId'] : undefined;
+      if (kind === 'user_message_chunk') {
+        const id = update.messageId || meta['codebuddy.ai/messageId'];
+        const receipt = typeof id === 'string' ? steerReceipts.get(id) : undefined;
+        if (receipt) {
+          if (owner && ownerRequestId && owner !== ownerRequestId) return;
+          if (meta['codebuddy.ai/messageId'] && meta['codebuddy.ai/messageId'] !== id) return;
+          receipt({ owner });
+          return;
+        }
+      }
+      ownerRequestId ??= owner;
       if (!promptAccepted && ['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update'].includes(String(kind))) {
         promptAccepted = true;
+        if (steer) input.onSteerReady?.(steer);
         input.onPromptSubmitted?.();
       }
-      if (kind === 'user_message_chunk') {
-        const id = update.messageId || (object(update._meta) && update._meta['codebuddy.ai/messageId']);
-        if (typeof id === 'string') steerReceipts.get(id)?.(true);
-        return;
-      }
+      if (kind === 'user_message_chunk') return;
       if (['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update'].includes(String(kind))) markSkillsProvided();
       if (kind === 'agent_message_chunk' && object(update.content) && update.content.type === 'text' && typeof update.content.text === 'string') {
         const delta = update.content.text;
@@ -265,11 +274,20 @@ export async function runWorkBuddyCanvasTurn(input: NativeCanvasTurnInput, depen
     } else if (changeModel) {
       if (input.contextWindow !== undefined) {
         response = await abortable(connection.request('session/set_config_option', { sessionId, configId: 'model', value: requestedModel }), controller.signal);
-        const modelConfig = Array.isArray(response.configOptions) ? response.configOptions.find(row => object(row) && row.id === 'model') : undefined;
-        if (!object(modelConfig) || modelConfig.currentValue !== requestedModel) throw new Error('WorkBuddy 未确认模型切换，本轮未发送');
-      } else await abortable(connection.request('session/set_model', { sessionId, modelId: requestedModel }), controller.signal);
+        assertWorkBuddyModel(response, changeModel);
+      } else {
+        const applied = await abortable(connection.request('session/set_model', { sessionId, modelId: changeModel }), controller.signal);
+        // Older ACP versions return an empty success. Newer CLIs echo the effective ID.
+        if (applied.modelId !== undefined && applied.modelId !== changeModel) throw new Error('WorkBuddy 未确认模型切换，本轮未发送');
+      }
     }
-    if (input.contextWindow !== undefined) await abortable(applyWorkBuddyContext(connection, sessionId, input.contextWindow, response, controller.signal), controller.signal);
+    if (input.contextWindow !== undefined) {
+      response = await abortable(applyWorkBuddyContext(connection, sessionId, input.contextWindow, response, controller.signal), controller.signal);
+      if (input.reasoningEffort !== undefined) assertWorkBuddyReasoning(response, input.reasoningEffort);
+    }
+    if (requestedModel && requestedModel !== 'auto' && (input.contextWindow !== undefined || input.reasoningEffort !== undefined)) {
+      assertWorkBuddyModel(response, requestedModel);
+    }
     controller.signal.throwIfAborted();
     const hasContext = !!(input.hostContext || !input.execution && (input.selectedNodeIds?.length || saved && !assetWriting) || skills.length);
     const prompt: unknown[] = [{ type: 'text', text: input.message }, ...(hasContext ? [{ type: 'resource', resource: {
@@ -286,29 +304,35 @@ export async function runWorkBuddyCanvasTurn(input: NativeCanvasTurnInput, depen
     // session/new persists even an empty ACP session (verified against the installed official CLI).
     // Bind before prompting so cancellation or a model error can still resume its actual native history.
     store.write(sessionId, toolsHash);
-    const canSteer = input.onSteerReady && await abortable(connection.supportsSteering(), controller.signal);
+    const canSteer = input.onSteerReady && await abortable(connection.supportsSteering(dependencies.steerProbeTimeoutMs), controller.signal);
     controller.signal.throwIfAborted();
     active = true; clearTimeout(setupTimer); restartDeadline(); status('WorkBuddy 正在准备回复');
-    const promptResult = connection.request('session/prompt', { sessionId, prompt });
-    if (canSteer) input.onSteerReady?.(async (messageId, text) => {
+    if (canSteer) steer = async (messageId, text) => {
       if (!active || controller.signal.aborted) throw new Error('WorkBuddy 本轮已结束');
-      const delivered = new Promise<boolean>(resolve => steerReceipts.set(messageId, resolve));
+      if (steerReceipts.has(messageId)) throw new Error('这条补充正在等待 WorkBuddy 确认');
+      const timeout = dependencies.steerTimeoutMs ?? 30_000;
+      const delivered = new Promise<{ owner?: string } | null>(resolve => steerReceipts.set(messageId, resolve));
+      const timer = setTimeout(() => steerReceipts.get(messageId)?.(null), timeout);
       try {
         const ack = await connection.request('session/steer', {
           sessionId, ...(ownerRequestId && { expectedRequestId: ownerRequestId }),
           clientUserMessageId: messageId, contentBlocks: [{ type: 'text', text }],
-        });
+        }, timeout);
         if (ack.steered !== true) throw new Error('WorkBuddy 未接收这条补充，消息仍在队列中');
-        // Current CLI acknowledges buffering first, then echoes the ID when the model
-        // receives the message. Older implementations only return { steered: true }.
-        if (typeof ack.ownerRequestId === 'string') {
+        // A successful RPC can be a buffer acknowledgement only. Require the live
+        // message echo even when an older CLI omits the owning request ID.
+        if (typeof ack.ownerRequestId === 'string' && ack.ownerRequestId) {
           ownerRequestId ??= ack.ownerRequestId;
-          if (ack.ownerRequestId !== ownerRequestId || !await delivered) {
-            throw new Error('WorkBuddy 尚未确认在本轮读到这条补充');
-          }
+          if (ack.ownerRequestId !== ownerRequestId) throw new Error('WorkBuddy 返回了不同轮次的追加回执，请核对本轮回复');
         }
-      } finally { steerReceipts.delete(messageId); }
-    });
+        const receipt = await delivered;
+        if (!receipt || (receipt.owner && ownerRequestId && receipt.owner !== ownerRequestId)) {
+          throw new Error('WorkBuddy 尚未确认在本轮读到这条补充，请核对本轮回复');
+        }
+        ownerRequestId ??= receipt.owner;
+      } finally { clearTimeout(timer); steerReceipts.delete(messageId); }
+    };
+    const promptResult = connection.request('session/prompt', { sessionId, prompt });
     const result = await abortable(promptResult, controller.signal);
     controller.signal.throwIfAborted();
     if (result.stopReason === 'cancelled') {
@@ -325,7 +349,7 @@ export async function runWorkBuddyCanvasTurn(input: NativeCanvasTurnInput, depen
     return { text: reply.text, ...(usage ? { usage } : {}) };
   } finally {
     input.onSteerReady?.(null);
-    for (const settle of steerReceipts.values()) settle(false);
+    for (const settle of steerReceipts.values()) settle(null);
     steerReceipts.clear();
     clearTimeout(setupTimer); deadline?.clear(); controller.abort(); release(); relay?.close();
     input.signal.removeEventListener('abort', abort);

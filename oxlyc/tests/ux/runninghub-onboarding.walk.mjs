@@ -50,17 +50,5 @@ const opts = await win.locator('[role=option], [role=menuitem], [class*=option],
 console.log('  图片节点下拉项:', JSON.stringify([...new Set(opts.filter(Boolean))].slice(0, 40)))
 await win.keyboard.press('Escape'); await win.waitForTimeout(400)
 
-// ── 加 3D 节点，验混元/HiTem/Meshy ──
-await tryClick(win, '[aria-label="添加节点菜单"]', 'add-menu2'); await win.waitForTimeout(400)
-if (!await tryClick(win, '[aria-label="添加3D 模型节点"]', 'add-3d')) { await dumpButtons(win) }
-await win.waitForTimeout(1200); await snap(win, '3d-node')
-await tryClick(win, 'text=3D 模型', 'select-3d'); await win.waitForTimeout(700)
-await snap(win, '3d-node-selected')
-for (const s of ['button:has-text("混元")','button:has-text("3D")','[aria-label*="模型"] button','button:has-text("Meshy")']) {
-  if (await tryClick(win, s, `3d-model-select ${s}`)) { await win.waitForTimeout(800); break }
-}
-await snap(win, '3d-model-dropdown')
-const opts3d = await win.locator('[role=option], [role=menuitem], [class*=option]').allInnerTexts().catch(() => [])
-console.log('  3D节点下拉项:', JSON.stringify([...new Set(opts3d.filter(Boolean))].slice(0, 20)))
 await app.close()
 console.log('DONE')

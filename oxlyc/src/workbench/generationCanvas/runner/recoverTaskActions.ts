@@ -7,7 +7,7 @@ import { liveNodeRuns } from '../store/liveNodeRuns'
 import { waitForCatalogTaskResult } from './catalogTaskActions'
 import { clearComfyuiCancel, isComfyuiCancelRequested } from './comfyuiTaskControl'
 import { resolveGenerationReferences } from './generationReferenceResolver'
-import { asTrimmedString, resolveTaskKind, selectedModelKey, selectedVendor } from './catalogTaskResolve'
+import { asTrimmedString, plannedGenerationMedium, resolveTaskKind, selectedModelKey, selectedVendor } from './catalogTaskResolve'
 import { normalizeCatalogTaskResult } from './catalogTaskResultParse'
 import i18n from '../../../i18n'
 import { getDesktopBridge } from '../../../desktop/bridge'
@@ -135,7 +135,7 @@ async function observeNodeResult(nodeId: string, afterConfirmation: boolean): Pr
   const runId = node.runs?.[0]?.id
   const key = runId || JSON.stringify([origin.projectId, origin.canvasId, id, payload.taskId])
   if (liveNodeRuns.has(key)) return
-  liveNodeRuns.add(key, origin)
+  liveNodeRuns.add(key, origin, runId ? undefined : plannedGenerationMedium(node))
   const target = generationRunTarget(origin, id, runId)
   const originals = doubaoAspectRecovery(node)
   try {

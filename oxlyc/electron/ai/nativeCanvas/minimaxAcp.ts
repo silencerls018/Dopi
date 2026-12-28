@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFile } from 'node:child_process';
 import type { RpcChild, RpcLaunch } from '../codexAgent/rpcClient';
+import { nodeRuntimeEnvironment, resolveNodeRuntime } from '../../runtime/nodeRuntime';
 import { buildNativeAccountEnv } from '../nativeAccountNetwork';
 import { stopNativeCanvasProcess } from './processStop';
 import { geminiAbortable, geminiConfig, geminiObject, geminiOptions, type GeminiFrame, type GeminiJson } from './geminiAcp';
@@ -17,8 +18,7 @@ const boundedText = (value: string) => { try { return fs.statSync(value).size <=
 /** Resolve the official agent CLI. mcode-tools and the Electron desktop executable are not agent entrypoints. */
 export function resolveMiniMaxCanvasEntry(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): MiniMaxEntry | null {
   const directories = (env.PATH || env.Path || '').split(path.delimiter).map(value => value.replace(/^"|"$/g, '')).filter(Boolean);
-  const node = directories.map(dir => path.join(dir, process.platform === 'win32' ? 'node.exe' : 'node')).find(file)
-    || (!process.versions.electron ? process.execPath : 'node');
+  const node = directories.filter(dir => path.isAbsolute(dir)).map(dir => path.join(dir, process.platform === 'win32' ? 'node.exe' : 'node')).find(file);
   const candidate = (cliPath: string, executable = node): MiniMaxEntry | null => {
     if (!file(cliPath)) return null;
     try {
@@ -27,7 +27,9 @@ export function resolveMiniMaxCanvasEntry(env: NodeJS.ProcessEnv = process.env, 
       const declared = path.resolve(path.dirname(cliPath), manifest.bin.mcode);
       if (declared !== path.resolve(cliPath)) return null;
     } catch { return null; }
-    return { executable, args: [path.resolve(cliPath)], cliPath: path.resolve(cliPath) };
+    // Prefer the runtime that installed the CLI's native SQLite addon. Only a validated
+    // npm entry without a usable Node needs Dopi's integrity-checked runtime.
+    return { executable: executable || resolveNodeRuntime(), args: [path.resolve(cliPath)], cliPath: path.resolve(cliPath) };
   };
   if (env.OXLYC_MINIMAX_CLI) return candidate(path.resolve(env.OXLYC_MINIMAX_CLI));
   const installRoots = [...new Set([env.MCODE_INSTALL_DIR, path.join(home, '.minimax-code'), ...directories].filter((v): v is string => !!v))];
@@ -44,7 +46,7 @@ export function resolveMiniMaxCanvasEntry(env: NodeJS.ProcessEnv = process.env, 
       if (result) return result;
       // POSIX releases pin Node in the official launcher, including on a clean machine.
       const unixLauncher = path.join(release, '.mcode-launcher');
-      const unix = candidate(path.join(release, 'lib', 'node_modules', '@minimax-ai', 'code', 'cli.js'));
+      const unix = candidate(path.join(release, 'lib', 'node_modules', '@minimax-ai', 'code', 'cli.js'), unixLauncher);
       if (process.platform !== 'win32' && unix && file(unixLauncher)) return { executable: unixLauncher, args: [], cliPath: unix.cliPath };
     }
     for (const relative of ['node_modules/@minimax-ai/code/cli.js', '../lib/node_modules/@minimax-ai/code/cli.js']) {
@@ -61,8 +63,8 @@ export function resolveMiniMaxCanvasEntry(env: NodeJS.ProcessEnv = process.env, 
 }
 
 export function miniMaxEnvironment(env: NodeJS.ProcessEnv) {
-  const clean = { ...env };
-  for (const key of Object.keys(clean)) if (/^(?:__MAVIS_(?:PARENT|RUNTIME)_|AGENT_?ARCHON_|MAVIS_ACCESS_TOKEN$|MCODE_AUTH_BROKER_|ELECTRON_RUN_AS_NODE$)/i.test(key)) delete clean[key];
+  const clean = nodeRuntimeEnvironment(env);
+  for (const key of Object.keys(clean)) if (/^(?:__MAVIS_(?:PARENT|RUNTIME)_|AGENT_?ARCHON_|MAVIS_ACCESS_TOKEN$|MCODE_AUTH_BROKER_)/i.test(key)) delete clean[key];
   return clean;
 }
 
@@ -78,9 +80,14 @@ export async function startMiniMaxCanvasLogin(region: 'cn' | 'global' = 'cn') {
   });
 }
 
+export class MiniMaxLoginRequired extends Error {
+  constructor() { super('MiniMax Code CLI 尚未登录，请在画布选择账号地区并点击「登录」。'); }
+}
+
 export function miniMaxError(value: unknown): Error {
+  if (value instanceof MiniMaxLoginRequired) return value;
   const raw = value instanceof Error ? value.message : String(value);
-  if (/auth(?:entication)? required|mcode login|not logged|unauthenticated/i.test(raw)) return new Error('MiniMax Code CLI 尚未登录，请在画布选择账号地区并点击「登录」。');
+  if (/auth(?:entication)? required|mcode login|not logged|unauthenticated/i.test(raw)) return new MiniMaxLoginRequired();
   return new Error(raw.replace(/Bearer\s+\S+/gi, 'Bearer [redacted]').replace(/((?:access_token|refresh_token|api_key|authorization)["\s:=]+)[^\s,}]+/gi, '$1[redacted]').slice(0, 2000));
 }
 

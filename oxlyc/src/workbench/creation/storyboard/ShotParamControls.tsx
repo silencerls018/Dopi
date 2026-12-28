@@ -60,7 +60,7 @@ function ParamSelect({
   control,
   params,
   onUpdate,
-}: { control: ModelParameterControl } & Pick<ParamIO, 'params' | 'onUpdate'>): JSX.Element {
+}: { control: ModelParameterControl } & Pick<ParamIO, 'params' | 'onUpdate'>): React.JSX.Element {
   const { valueOf, setParam } = makeParamIO(params, onUpdate)
   return (
     <OxlycSelect
@@ -85,7 +85,7 @@ export function ShotParamsInline({
   onUpdate,
   open,
   onToggleOpen,
-}: ParamIO & { open: boolean; onToggleOpen: () => void }): JSX.Element | null {
+}: ParamIO & { open: boolean; onToggleOpen: () => void }): React.JSX.Element | null {
   const { t } = useTranslation()
   const resolved = resolveShotParams(modelOption, modeId)
   if (!resolved) return null
@@ -131,7 +131,7 @@ export function ShotParamsDrawer({
   params,
   onUpdate,
   onApplyToAll,
-}: ParamIO & { onApplyToAll?: () => void }): JSX.Element | null {
+}: ParamIO & { onApplyToAll?: () => void }): React.JSX.Element | null {
   const { t } = useTranslation()
   const { valueOf, setParam } = makeParamIO(params, onUpdate)
   const resolved = resolveShotParams(modelOption, modeId)

@@ -17,7 +17,7 @@ type Props = {
   readOnly?: boolean
 } & ImageMeasurements
 
-function CharacterCardNodeImpl({ node, readOnly, onNaturalSize, onPreviewAspectRatio }: Props): JSX.Element {
+function CharacterCardNodeImpl({ node, readOnly, onNaturalSize, onPreviewAspectRatio }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const meta = readCharacterMeta(node)
   const handleUpload = useNodeImageUpload(node.id, 'character-card-upload')

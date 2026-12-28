@@ -27,7 +27,7 @@ export function NodeRecoverableReport({
   onRecover?: () => Promise<void>
   onDismiss?: () => void
   node: GenerationCanvasNode
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const [pending, setPending] = React.useState(false)
   const original = doubaoAspectRecovery(node)

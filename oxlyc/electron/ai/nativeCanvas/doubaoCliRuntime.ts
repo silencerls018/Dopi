@@ -31,6 +31,7 @@ function cliError(value: unknown): Error {
  */
 export async function runDoubaoCliCanvasTurn(input: NativeCanvasTurnInput, deps: Dependencies = {}): Promise<NativeCanvasResult> {
   input.signal.throwIfAborted()
+  if (input.contextWindow !== undefined) throw new Error('豆包 CLI 未提供上下文窗口调节，本轮未发送。')
   if (!input.message.trim()) throw new Error('请输入消息')
   const attachmentError = doubaoChatAttachmentError('doubaocli', input.attachments, input.message)
   if (attachmentError) throw new Error(attachmentError)
@@ -84,7 +85,13 @@ export async function runDoubaoCliCanvasTurn(input: NativeCanvasTurnInput, deps:
       if (!collecting || frame.method !== 'session/update' || frame.params?.sessionId !== sessionId) return
       const update = frame.params.update
       if (!isAcpObject(update)) return
-      if (!promptAccepted && ['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk'].includes(String(update.sessionUpdate))) {
+      // ACP 2.38 has no advertised in-flight steering. Only a matching prompt echo
+      // or live assistant output permits the host's explicit stop-and-send action.
+      const echoed = update.sessionUpdate === 'user_message_chunk' && isAcpObject(update.content) && update.content.type === 'text'
+        && (update.content.text === input.message || update.content.text === prompt)
+      const assistantText = update.sessionUpdate === 'agent_message_chunk' && isAcpObject(update.content) && update.content.type === 'text'
+        && typeof update.content.text === 'string' && update.content.text.length > 0
+      if (!promptAccepted && (echoed || assistantText || update.sessionUpdate === 'agent_thought_chunk')) {
         promptAccepted = true
         input.onPromptSubmitted?.()
       }
@@ -115,6 +122,15 @@ export async function runDoubaoCliCanvasTurn(input: NativeCanvasTurnInput, deps:
     controller.signal.throwIfAborted()
     if (input.model && isAcpObject(session.models) && typeof session.models.currentModelId === 'string' && input.model !== session.models.currentModelId) {
       throw new Error('豆包 CLI 会话返回的模型与当前选择不一致，请重新选择模型。')
+    }
+    // 2.38 takes startup flags. When ACP reports effective values, a restored session must not override them.
+    if (Array.isArray(session.configOptions)) for (const config of session.configOptions) {
+      if (!isAcpObject(config)) continue
+      const expected = config.id === 'model' ? input.model
+        : ['effort', 'reasoning_effort', 'thought_level'].includes(String(config.id)) ? input.reasoningEffort : undefined
+      if (expected !== undefined && config.currentValue !== expected) {
+        throw new Error('豆包 CLI 返回的模型或推理强度与选择不一致，本轮未发送。')
+      }
     }
     store.write(sessionId, toolsHash)
     clearTimeout(setupTimer)

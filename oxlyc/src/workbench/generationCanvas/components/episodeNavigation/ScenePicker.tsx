@@ -3,12 +3,16 @@ import { IconArrowLeft, IconCheck, IconChevronLeft, IconChevronRight, IconFolder
 import { useTranslation } from 'react-i18next'
 import { SceneCanvasLabel } from '../../../project/SceneCanvasLabel'
 import { ScenePreview } from './ScenePreview'
+import { SceneGenerationMark, SceneGenerationSummary } from './SceneGenerationMark'
+import { generationDescription, generationMark } from './generationLabels'
+import type { GenerationSummary } from './sceneGeneration'
 import { numberIndex, pickerLayout, type Choice } from './navigationModel'
 
 type Props = {
   directory: boolean
   label: string
   choices: Choice[]
+  generation: ReadonlyMap<string, GenerationSummary>
   currentKey?: string
   initialKey?: string
   width: number
@@ -22,7 +26,7 @@ function titleOf(item: Choice) {
   return item.detail ? item.label + ' · ' + item.detail : item.label
 }
 
-export function ScenePicker({ directory, label, choices, currentKey, initialKey, width, touch, onPick, onBack, onCreate }: Props) {
+export function ScenePicker({ directory, label, choices, generation, currentKey, initialKey, width, touch, onPick, onBack, onCreate }: Props) {
   const { t } = useTranslation()
   const panel = useRef<HTMLDivElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
@@ -41,6 +45,8 @@ export function ScenePicker({ directory, label, choices, currentKey, initialKey,
   const sequential = grid && choices.every((choice, i) => choice.number !== null &&
     (!i || (choices[i - 1].number ?? Infinity) < choice.number))
   const preview = slice.find(item => item.key === hovered && !digits) ?? choices[index]
+  const summary = preview && generation.get(preview.key)
+  const hasActivity = slice.some(item => (generation.get(item.key)?.phase ?? 'idle') !== 'idle')
   const match = numberIndex(choices, digits)
   const count = directory
     ? t('generationCommon.canvas.scene.episodeCount', { count: choices.filter(item => item.number !== null).length })
@@ -137,19 +143,25 @@ export function ScenePicker({ directory, label, choices, currentKey, initialKey,
         onPointerLeave={() => setHovered(undefined)} style={{ gridTemplateColumns: 'repeat(' + cols + ', minmax(0, 1fr))' }}>
         {slice.map((item, i) => {
           const selected = currentKey === item.key
+          const value = generation.get(item.key)
+          const mark = generationMark(value)
+          const description = generationDescription(t, value)
           return (
             <button type="button" key={item.key} role="menuitem" data-menu-item="" data-choice={item.key}
+              data-generation={mark} data-three-digits={grid && item.number !== null && item.number >= 100 || undefined}
               aria-current={selected || undefined} data-cursor={index === start + i} data-match={!!digits && match === start + i}
-              title={grid ? undefined : titleOf(item)} aria-label={item.label} aria-description={item.detail}
+              title={grid ? undefined : [titleOf(item), description].filter(Boolean).join(' · ')} aria-label={item.label}
+              aria-description={[item.detail, description].filter(Boolean).join(' · ') || undefined}
               tabIndex={index === start + i ? 0 : -1}
               onFocus={() => { setCursor(item.key); setHovered(undefined) }}
-              onPointerEnter={() => { if (grid) setHovered(item.key) }}
+              onPointerEnter={() => setHovered(item.key)}
               onClick={() => onPick(item.key)}>
               {grid ? item.number === null ? <IconFolders size={16} /> : String(item.number).padStart(2, '0') : <>
                 {item.canvas && <ScenePreview canvas={item.canvas} />}
                 {item.canvas ? <SceneCanvasLabel scene={item.canvas} /> : <span>{titleOf(item)}</span>}
-                {selected && <IconCheck size={16} aria-hidden="true" />}
+                {selected && !mark && <IconCheck size={16} aria-hidden="true" />}
               </>}
+              <SceneGenerationMark phase={mark} />
             </button>
           )
         })}
@@ -159,6 +171,7 @@ export function ScenePicker({ directory, label, choices, currentKey, initialKey,
         <strong>{preview.label}</strong><span>{preview.detail}</span>
         {(!touch || digits) && <small aria-live="polite">{keyHint}</small>}
       </div>}
+      {hasActivity && summary && <SceneGenerationSummary value={summary} />}
       {pages > 1 && <footer>
         <button type="button" disabled={!page} aria-label={t('generationCommon.canvas.scene.previous')} onClick={() => move(start - pageSize)}>
           <IconChevronLeft size={16} />

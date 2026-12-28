@@ -24,7 +24,7 @@ const EASE = 'cubic-bezier(.2, .7, .3, 1)'
 const ANIM_MS = 260
 
 // 预览浮层:从被点卡片的位置 FLIP 放大浮到屏幕中央(transform-origin 0 0,先映射回原位再过渡到正位)。
-export function PromptPreviewOverlay({ prompt, originRect, onClose, onSendToCanvas }: Props): JSX.Element {
+export function PromptPreviewOverlay({ prompt, originRect, onClose, onSendToCanvas }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const boxRef = React.useRef<HTMLDivElement>(null)
   const [closing, setClosing] = React.useState(false)

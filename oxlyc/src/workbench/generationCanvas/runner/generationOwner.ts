@@ -61,7 +61,15 @@ export function editInactiveCanvas(origin: GenerationOrigin, change: (snapshot: 
     if (!entry) return
     const snapshot = produce(entry.snapshot, change)
     if (snapshot === entry.snapshot) return
-    useProjectCanvasStore.setState({ canvases: state.canvases.map(item => item === entry ? { ...entry, snapshot, updatedAt: Date.now() } : item) })
+    // Inactive runs only edit in place or append fresh siblings (multi-track audio).
+    useProjectCanvasStore.setState({
+      canvases: state.canvases.map(item => item === entry ? { ...entry, snapshot, updatedAt: Date.now() } : item),
+      ...(snapshot.nodes.length > entry.snapshot.nodes.length && {
+        transientSceneCreations: [{
+          canvasId: entry.id, nodeIds: snapshot.nodes.slice(entry.snapshot.nodes.length).map(node => node.id),
+        }],
+      }),
+    })
     useGenerationCanvasStore.getState().commitPersistedChange()
     return
   }

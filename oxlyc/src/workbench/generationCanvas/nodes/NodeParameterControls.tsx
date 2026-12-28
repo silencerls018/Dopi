@@ -83,7 +83,8 @@ import {
   parseAspectRatioValue,
   preferredVideoAspect,
 } from './aspectRatio'
-import { buildNodeModelChangePatch } from './buildNodeModelChangePatch'
+import { buildNodeModelChange, videoVariantChange } from './buildNodeModelChangePatch'
+import { videoAdjustmentMessage } from './videoAdjustmentMessage'
 import { rememberNodeGenerationChoice } from './nodeGenerationMemory'
 import { planCanvasAssetReference } from './planCanvasAssetReference'
 import { resolveReferenceAsset } from './resolveAssetPick'
@@ -100,6 +101,7 @@ type NodeParameterControlsProps = {
   onInsertMention?: (url: string) => void
   /** 当前 composer 连在节点哪条边；比例切换用它保持同一连接锚点。 */
   composerAttachmentSide?: ComposerAttachmentSide
+  parameterPortalTarget?: HTMLElement
   browseAllRequest?: number
   inline?: boolean
   quantity?: GenerationVariantCount
@@ -119,6 +121,7 @@ export default function NodeParameterControls({
   section = 'all',
   onInsertMention,
   composerAttachmentSide = 'bottom',
+  parameterPortalTarget,
   browseAllRequest = 0,
   inline = false,
   quantity = 1,
@@ -126,7 +129,7 @@ export default function NodeParameterControls({
   quantityDisabled,
   readOnly = false,
   onReferenceActivate,
-}: NodeParameterControlsProps): JSX.Element | null {
+}: NodeParameterControlsProps): React.JSX.Element | null {
   const { t } = useTranslation()
   const nodes = useGenerationCanvasStore((state) => state.nodes)
   const edges = useGenerationCanvasStore((state) => state.edges)
@@ -146,7 +149,7 @@ export default function NodeParameterControls({
   const [uploadingArrayKey, setUploadingArrayKey] = React.useState('')
   const isImageLike = isImageLikeGenerationNodeKind(node.kind)
   const isVideoLike = isVideoLikeGenerationNodeKind(node.kind)
-  // 文本、音频、3D 模型都走同一套选择器。不能仅按图片和视频的参考能力判断。
+  // 文本和音频也使用同一套选择器。
   const isGenerationNode = isImageLike || Boolean(getGenerationNodeExecutionKind(node.kind))
 
   // 模型寻址链单源在 parameterControlModel.nodeSelectedModelAddress（报错卡自定义调用入口共用）。
@@ -222,7 +225,7 @@ export default function NodeParameterControls({
   const handleModelChange = (value: string, vendor?: string) => {
     const state = useGenerationCanvasStore.getState()
     const latestNode = state.nodes.find((candidate) => candidate.id === node.id) || node
-    const patch = buildNodeModelChangePatch({
+    const change = buildNodeModelChange({
       node: latestNode,
       nodes: state.nodes,
       edges: state.edges,
@@ -230,10 +233,11 @@ export default function NodeParameterControls({
       value,
       vendor,
     })
-    updateNode(node.id, patch)
+    updateNode(node.id, { meta: change.meta })
     rememberNodeGenerationChoice(node.kind, getLatestMeta(), modelOptions)
-    if (patch.meta.pendingAspectRatio) {
-      showInfoToast(t('generationCommon.parameters.unsupportedAspect', { ratio: patch.meta.pendingAspectRatio }))
+    if (change.adjustments.length) showInfoToast(videoAdjustmentMessage([change.adjustments]))
+    else if (change.meta.pendingAspectRatio) {
+      showInfoToast(t('generationCommon.parameters.unsupportedAspect', { ratio: change.meta.pendingAspectRatio }))
     }
   }
 
@@ -257,7 +261,7 @@ export default function NodeParameterControls({
   React.useEffect(() => {
     if (!preferred) return
     const latest = getLatestMeta()
-    if (latest.aspect_ratio_user_set === true) return
+    if (latest.aspect_ratio_user_set === true || latest.pendingAspectRatio) return
     const current = ((): string | null => {
       for (const key of ASPECT_RATIO_KEYS) {
         const wh = normalizeAspectRatioToWH(String(latest[key] ?? ''))
@@ -300,7 +304,11 @@ export default function NodeParameterControls({
   // 切型号变体：只改 variantId（正交轴，不动模式/参考值）。决定实际发请求的 model + 参数收窄。
   const handleVariantSwitch = (variantId: string) => {
     if (!archetype) return
-    updateNode(node.id, { meta: applyArchetypeVariantSwitch(getLatestMeta(), archetype, variantId) })
+    const latest = { ...node, meta: getLatestMeta() }
+    const next = applyArchetypeVariantSwitch(latest.meta, archetype, variantId)
+    const change = videoVariantChange(latest, next, selectedModelOption, preferred ?? '16:9')
+    updateNode(node.id, { meta: change.meta })
+    if (change.adjustments.length) showInfoToast(videoAdjustmentMessage([change.adjustments]))
     rememberNodeGenerationChoice(node.kind, getLatestMeta(), modelOptions)
     setOpenSlotKey('')
   }
@@ -661,6 +669,7 @@ export default function NodeParameterControls({
   if (section === 'parameters') {
     return (
       <InlineParameterBar
+        portalTarget={parameterPortalTarget}
         inline={inline}
         mediaNode={isImageLike || isVideoLike}
         alwaysShowAdvanced={inline && isImageLike}

@@ -49,7 +49,7 @@ function CanvasAgentVersion({ agent, setup, pending }: { agent: NativeCanvasAgen
 export function CanvasAgentConnectionPanel({ agent, connection, available, clientSetup, onVerify, onLogin }: {
   agent: NativeCanvasAgent; connection: CanvasAgentConnection; available: boolean; clientSetup: CanvasClientSetup
   onVerify: () => void; onLogin: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const setup = canvasAgentSetup[agent], name = NATIVE_CANVAS_AGENT_NAMES[agent]
   const { status, pending, error, loginOpened } = connection
@@ -82,7 +82,7 @@ export function CanvasAgentConnectionPanel({ agent, connection, available, clien
       </span>
     </div>
     <CanvasAccountAction key={agent} agent={agent} setup={clientSetup} signedIn={status?.authState === 'verified'} checking={pending === 'verify'} />
-    {state !== 'noModels' && <p className="mt-2 text-caption leading-relaxed text-oxlyc-ink-60">{t(`settings.connections.canvasAgents.instructions.${agent}`)}</p>}
+    {state !== 'error' && state !== 'noModels' && status?.authState !== 'verified' && <p className="mt-2 text-caption leading-relaxed text-oxlyc-ink-60">{t(`settings.connections.canvasAgents.instructions.${agent}`)}</p>}
     {status?.message && !zcodeProgress && !(agent === 'zcode' && !status.installed && setupState?.error) ? <p className="mt-2 text-caption leading-relaxed text-oxlyc-ink-60">{status.message}</p> : null}
     <div className="mt-4 flex flex-wrap items-center gap-2" data-canvas-agent-actions>
       {fallbackPicker ? <CanvasClientPathControls client={agent} configured={status?.configuredPath} disabled={!!pending} />

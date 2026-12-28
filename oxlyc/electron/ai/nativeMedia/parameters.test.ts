@@ -10,6 +10,15 @@ describe('installed native parameter contracts', () => {
     expect(nativeParameterValues(controls, { aspect_ratio: '3:4' })).toEqual({ AspectRatio: '3:4' });
     expect(() => nativeParameterValues(controls, { aspect_ratio: '3:4', native_AspectRatio: '1:1' })).toThrow('比例参数冲突');
   });
+  it.each(['1:2', '9:21'])('passes %s to an existing native image ratio field only', ratio => {
+    const schema = parseNativeImageSchema('antigravity', Buffer.from("Optional aspect ratio for the generated image. Supported values: '1:1', '16:9'. Default is '1:1'."));
+    const controls = applyNativeImageSchema('antigravity', model, schema, 'fixture').parameters!.image_edit!;
+    expect(nativeParameterValues(controls, { native_AspectRatio: ratio }, 'image')).toEqual({ AspectRatio: ratio });
+    expect(() => nativeParameterValues(controls, { native_AspectRatio: ratio }, 'video')).toThrow('原生工具支持');
+    expect(() => nativeParameterValues(controls, { native_AspectRatio: '6:11' }, 'image')).toThrow('原生工具支持');
+    const unrelated = { ...controls[0], key: 'native_background', nativeKey: 'background' };
+    expect(() => nativeParameterValues([unrelated], { native_background: ratio }, 'image')).toThrow('原生工具支持');
+  });
   it('reads Qoder native size enums, including newly added sizes, without borrowing API quality', () => {
     const schema = parseNativeImageSchema('qoder', 'ImageGen:{parametersJsonSchema:{properties:{size:{enum:["1024x1024","1536x1024","2048x2048"]}}}},VideoGen:{enum:["720P"]}');
     const controls = applyNativeImageSchema('qoder', model, schema, 'fixture').parameters!.text_to_image!;

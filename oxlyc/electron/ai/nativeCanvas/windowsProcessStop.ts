@@ -49,7 +49,9 @@ try {
 } finally { foreach ($p in $handles) { $p.Dispose() } }`;
   const shell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   return new Promise((resolve, reject) => {
+    // Unlike taskkill, this fallback reads two process snapshots. Budget for
+    // both on a busy machine, plus shell startup and waiting for owned exits.
     execute(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
-      { windowsHide: true, timeout: 8000 }, error => error ? reject(error) : resolve());
+      { windowsHide: true, timeout: 20_000 }, error => error ? reject(error) : resolve());
   });
 }

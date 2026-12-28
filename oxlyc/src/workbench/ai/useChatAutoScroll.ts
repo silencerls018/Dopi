@@ -9,7 +9,7 @@ export function isChatNearBottom(element: Pick<HTMLElement, 'scrollHeight' | 'sc
  * until the reader scrolls away. A direct send can resume via scrollToBottom.
  */
 export function useChatAutoScroll(options: {
-  scrollRef: React.RefObject<HTMLElement>
+  scrollRef: React.RefObject<HTMLElement | null>
   contextKey: string
   disabled?: boolean
 }): { showScrollToBottom: boolean; scrollToBottom: () => void } {

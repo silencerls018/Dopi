@@ -37,6 +37,35 @@ describe('LibTV model refresh transaction', () => {
     expect(await syncLibtvModels()).toMatchObject({ ok: false })
     expect(mocks.upsertVendor).not.toHaveBeenCalled()
   })
+  it('reports an unreadable directory without showing parser errors or raw output', async () => {
+    mocks.cli.mockResolvedValue({ code: 0, stdout: 'unexpected CLI output' })
+    const { syncLibtvModels } = await import('./libtvModelSync')
+    const result = await syncLibtvModels(true)
+    expect(result.ok).toBe(false)
+    expect(result.message).toContain('无法读取 LibTV 模型目录')
+    expect(result.message).not.toContain('unexpected CLI output')
+    expect(mocks.upsertVendor).not.toHaveBeenCalled()
+  })
+  it('only imports compatible details and accepts image-only text models without a modality field', async () => {
+    const details: Record<string, unknown> = {
+      fresh: { schema: { modelKey: 'fresh', config: { generateTypes: { text: 1 } } } },
+      rejected: { ok: false, modality: 'image', schema: { ...schema, modelKey: 'rejected' } },
+      wrongType: { modality: 'video', schema: { modelKey: 'wrongType', config: { generateTypes: { text: 1 } } } },
+      malformed: { schema: null },
+      incompatible: { modality: 'image', schema: { modelKey: 'incompatible', config: {} } },
+    }
+    const images = Object.keys(details).map(modelKey => ({ modelKey, modelName: modelKey }))
+    mocks.cli.mockImplementation(async (args: string[]) => ({ code: 0, stdout: JSON.stringify(args[1] === 'search'
+      ? { matches: args[3] === 'image' ? images : [] }
+      : details[args[1]]) }))
+    const { syncLibtvModels } = await import('./libtvModelSync')
+    expect(await syncLibtvModels()).toMatchObject({ ok: true, updated: 1, skipped: 4 })
+    expect(mocks.upsert).toHaveBeenCalledTimes(1)
+    expect(mocks.upsert).toHaveBeenCalledWith(expect.objectContaining({ modelKey: 'fresh', kind: 'image', enabled: false }))
+    expect(mocks.upsertVendor).toHaveBeenCalledWith(expect.objectContaining({
+      meta: expect.objectContaining({ libtvImageModelKeys: ['fresh'] }),
+    }))
+  })
   it('records a successfully read empty image directory without disabling or removing any saved models', async () => {
     mocks.cli.mockResolvedValue({ code: 0, stdout: JSON.stringify({ matches: [] }) })
     const { syncLibtvModels } = await import('./libtvModelSync')

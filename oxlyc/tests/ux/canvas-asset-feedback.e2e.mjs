@@ -80,9 +80,10 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
     assert.equal(consultation.assetFeedback, 'readOnly')
     assert.ok(assetReference(consultation).includes(prompt))
     if (agent === 'workbuddy') await page.evaluate(() => nativeCanvasFixture.emit({ type: 'steer-availability', available: true }))
+    else await page.evaluate(() => nativeCanvasFixture.emitHermes({ type: 'steer-ready', ready: true }))
     const clarification = '我问你的是原图是哪个，你能显示出来给我看么？'
     await send(clarification)
-    await page.getByRole('button', { name: '立刻发送', exact: true }).click()
+    await page.getByRole('button', { name: '立即发送', exact: true }).click()
     await page.locator('.canvas-assistant__messages').getByText(clarification, { exact: true }).waitFor()
     assert.deepEqual(await page.evaluate(() => nativeCanvasAudit.steers.map(s => s.text)), [clarification])
     assert.equal(await page.evaluate(key => nativeCanvasAudit[key].length, requests), 3)
@@ -139,12 +140,14 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
       ['把走廊的资产提示词贴给我', 'scene-hall'],
     ].entries()) {
       if (agent === 'workbuddy') await page.evaluate(() => nativeCanvasFixture.emit({ type: 'steer-availability', available: true }))
+      else await page.evaluate(() => nativeCanvasFixture.emitHermes({ type: 'steer-ready', ready: true }))
       await send(text)
       const next = page.getByRole('button', { name: '停止旧轮并发送', exact: true })
       await next.click()
       await page.waitForFunction(() => typeof nativeCanvasFixture.releaseStoppedTurn === 'function')
       assert.equal(await page.evaluate(key => nativeCanvasAudit[key].length, requests), 8 + index)
-      assert.equal(await next.isDisabled(), true)
+      assert.equal(await next.count(), 0)
+      await page.getByText('确认中', { exact: true }).waitFor()
       await page.evaluate(() => {
         nativeCanvasFixture.releaseStoppedTurn()
         delete nativeCanvasFixture.releaseStoppedTurn
@@ -156,8 +159,9 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
       assert.deepEqual(await page.evaluate(() => nativeCanvasAudit.steers.map(row => row.text)), [clarification])
     }
     if (agent === 'workbuddy') await page.evaluate(() => nativeCanvasFixture.emit({ type: 'steer-availability', available: true }))
+    else await page.evaluate(() => nativeCanvasFixture.emitHermes({ type: 'steer-ready', ready: true }))
     await send('把走廊的提示词贴给我，保留白墙。')
-    await page.getByRole('button', { name: '立刻发送', exact: true }).click()
+    await page.getByRole('button', { name: '立即发送', exact: true }).click()
     await page.waitForFunction(() => nativeCanvasAudit.steers.at(-1)?.text === '把走廊的提示词贴给我，保留白墙。')
     assert.equal(await page.evaluate(key => nativeCanvasAudit[key].length, requests), 10)
     await finishTurn('已把新版走廊提示词贴在聊天中。')

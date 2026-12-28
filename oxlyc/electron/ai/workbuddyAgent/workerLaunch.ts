@@ -19,7 +19,11 @@ import { buildNativeAccountEnv } from '../nativeAccountNetwork';
 import { nodeRuntimeEnvironment } from '../../runtime/nodeRuntime';
 
 export const WORKBUDDY_AGENT_MODEL_KEY = 'workbuddy-agent';
-export type WorkBuddyModelOption = { id: string; name: string; description?: string };
+export type WorkBuddyModelOption = { id: string; name: string; description?: string; reasoningEfforts?: string[] };
+/** --effort accepts a subset of thought_level. A CLI flag alone never grants a model capability. */
+export function workBuddyCliEfforts(levels: unknown): string[] {
+  return ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'].filter(level => Array.isArray(levels) && levels.includes(level));
+}
 export type WorkBuddyLoginState = {
   installed: boolean; loggedIn: boolean; message: string; models?: string[]; modelOptions?: WorkBuddyModelOption[];
   checkState: 'ready' | 'needs-login' | 'unavailable' | 'error';
@@ -147,8 +151,7 @@ export function checkWorkBuddyLogin(entry: WorkBuddyEntry | null, timeoutMs = 30
             ...(typeof model.description === 'string' ? { description: model.description } : {}) }] : []);
         const config = Array.isArray(frame.result.configOptions) ? frame.result.configOptions : [];
         const levels = config.find((option: { id?: string } | null) => option?.id === 'thought_level')?.options;
-        const reasoningEfforts: string[] = (Array.isArray(levels) ? levels : [])
-          .flatMap((option: { value?: string } | null) => option?.value && ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(option.value) ? [option.value] : []);
+        const reasoningEfforts = workBuddyCliEfforts(Array.isArray(levels) ? levels.map(option => option?.value) : []);
         if (!modelOptions.some(model => model.id === 'auto')) modelOptions.unshift({ id: 'auto', name: 'CLI 默认模型' });
         finish({ installed: true, loggedIn: true, checkState: 'ready', message: '', models: modelOptions.map(model => model.id), modelOptions, reasoningEfforts,
           ...(modelOptions.length === 1 ? { modelWarning: '官方 CLI 尚未返回模型目录；可使用账号默认模型，或稍后刷新。' } : {}) });

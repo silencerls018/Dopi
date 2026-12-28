@@ -7,7 +7,7 @@ import './canvasStarWind.css'
 const INTERACTIVE = `${CANVAS_INTERACTIVE_TARGET_SELECTOR}, .orb-board-node, .generation-canvas-v2__group-box, [data-board-controls], a, audio, video, [contenteditable="true"], [role="dialog"], [role="listbox"]`
 const GESTURE = '[data-panning], [data-space-pan], [data-viewport-moving="true"], [data-dragging="true"]'
 
-export function CanvasStarWind(): JSX.Element {
+export function CanvasStarWind(): React.JSX.Element {
   const baseRef = React.useRef<HTMLCanvasElement>(null)
   const motionRef = React.useRef<HTMLCanvasElement>(null)
   React.useEffect(() => {

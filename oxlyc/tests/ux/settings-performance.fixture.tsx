@@ -6,6 +6,7 @@ import '@mantine/core/styles.css'
 import '@fontsource-variable/inter/wght.css'
 import '../../src/i18n'
 import { SettingsDialog } from '../../src/workbench/settings/SettingsDialog'
+import { ConfirmDialogHost } from '../../src/design/confirmDialog'
 import { DEFAULT_NOTIFICATION_SETTINGS } from '../../electron/settings/notificationSettingsContract'
 import type { DesktopBridge } from '../../src/desktop/bridge'
 import { installLibtvSettingsStub } from './libtv-settings.stub'
@@ -62,6 +63,10 @@ let selected = choices[0]
 if (params.has('retired')) { selected = { vendorKey: 'qoder-agent', modelKey: 'qoder-agent', label: 'Qoder 旧文本转接', available: true }; choices.push(selected) }
 let notificationSettings = { ...DEFAULT_NOTIFICATION_SETTINGS }
 const collaborationSettings = { a2aEnabled: false, sessionSearchEnabled: params.has('legacySearch') }
+const crewRoles = [
+  { id: 'director', name: '导演', wikiReadEnabled: false, wikiHasContent: params.has('wiki') },
+  { id: 'editor', name: '剪辑师', wikiReadEnabled: params.has('legacyWiki'), wikiHasContent: false },
+].map(role => ({ ...role, defaultsAvailable: true, apiMode: 'general', hasCustomApi: false }))
 const screenshot = { enabled: false, registered: false, accelerator: 'Alt+Shift+Q', screenAccess: 'granted' }
 const selection = () => ({ choices, selected: { vendorKey: selected.vendorKey, modelKey: selected.modelKey }, effective: { vendorKey: selected.vendorKey, modelKey: selected.modelKey } })
 const syncWrite = (key: string) => { fixture.writes.push(key); blocking('credential-write'); return {} }
@@ -91,7 +96,23 @@ window.oxlycDesktop = {
     listModelsAsync: async () => models, listVendorsAsync: async () => vendors, healthAsync: async () => ({ ok: true, counts: {}, issues: [] }),
   },
   capability: { mcpInfo: () => { blocking('mcp'); return mcp }, mcpInfoAsync: async () => { fixture.asyncCalls.push('mcp'); await new Promise(resolve => setTimeout(resolve, delay)); return mcp } },
-  roleProfiles: { textApis: async () => { fixture.asyncCalls.push('textApis'); return selection() }, setDefaultTextApi: async (ref: { vendorKey: string }) => { fixture.writes.push('textApi:' + ref.vendorKey); selected = choices.find(item => item.vendorKey === ref.vendorKey)!; return selection() }, list: async () => ({ ok: true, roles: [] }), nativeSkills: async () => ({ ok: true, groups: [], total: 0 }) },
+  roleProfiles: {
+    textApis: async () => { fixture.asyncCalls.push('textApis'); return selection() },
+    setDefaultTextApi: async (ref: { vendorKey: string }) => { fixture.writes.push('textApi:' + ref.vendorKey); selected = choices.find(item => item.vendorKey === ref.vendorKey)!; return selection() },
+    maintenance: async (project: string) => {
+      fixture.asyncCalls.push('maintenance:' + project)
+      return { ok: true, roles: crewRoles.map(role => ({ ...role })) }
+    },
+    saveSettings: async (project: string, roleId: string, patch: { wikiReadEnabled: boolean }) => {
+      fixture.writes.push(`role:${project}:${roleId}:${JSON.stringify(patch)}`)
+      Object.assign(crewRoles.find(role => role.id === roleId)!, patch)
+      return { ok: true, settings: { ...patch } }
+    },
+    restoreDefaults: async (project: string, roleId: string) => {
+      fixture.writes.push(`restore:${project}:${roleId}`)
+      return { ok: true, backupPath: 'fixture-backup', projectBackupPath: 'fixture-project-backup' }
+    },
+  },
   nativeCanvas: {
     textCompatibility: async () => {
       const value = canvasFixture.compatibility
@@ -201,7 +222,8 @@ if (params.has('showcase')) {
 function App() {
   const [open, setOpen] = React.useState(true)
   return <MantineProvider forceColorScheme={params.get('theme') === 'light' ? 'light' : 'dark'}><div className="min-h-screen bg-oxlyc-bg p-6 text-oxlyc-ink"><button onClick={() => setOpen(true)}>打开设置</button>
-    {open ? <SettingsDialog initialTab={params.has('presets') ? 'presets' : params.has('libtv') ? 'libtv' : params.has('models') ? 'models' : params.has('ai') ? 'ai' : 'file'} onClose={() => setOpen(false)} /> : null}
+    {open ? <SettingsDialog initialTab={params.has('roles') ? 'roles' : params.has('presets') ? 'presets' : params.has('libtv') ? 'libtv' : params.has('models') ? 'models' : params.has('ai') ? 'ai' : 'file'} onClose={() => setOpen(false)} /> : null}
+    <ConfirmDialogHost />
   </div></MantineProvider>
 }
 createRoot(document.getElementById('root')!).render(<App />)

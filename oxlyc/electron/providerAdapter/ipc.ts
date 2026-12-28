@@ -15,10 +15,11 @@ function adapterStartInput(payload: unknown): ProviderAdapterStartInput {
     ? raw.models.map((item) => {
         const model = (item || {}) as Record<string, unknown>;
         const kind = String(model.kind || "text");
+        if (kind === "model3d" || kind === "3d") throw new Error("不支持此模型类型。");
         return {
           modelKey: String(model.modelKey || model.id || ""),
           labelZh: String(model.labelZh || model.displayName || "") || undefined,
-          kind: (kind === "image" || kind === "video" || kind === "audio" || kind === "model3d" ? kind : "text") as ProviderAdapterStartInput["models"][number]["kind"],
+          kind: (kind === "image" || kind === "video" || kind === "audio" ? kind : "text") as ProviderAdapterStartInput["models"][number]["kind"],
         };
       })
     : [];

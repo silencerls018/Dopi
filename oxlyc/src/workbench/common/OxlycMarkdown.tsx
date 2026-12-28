@@ -82,7 +82,7 @@ export const OxlycMarkdown = memo(function OxlycMarkdown({
   /** Scoped consumers can add real resource links while keeping shared Markdown formatting. */
   components?: Components
   remarkPlugins?: ComponentProps<typeof ReactMarkdown>['remarkPlugins']
-}): JSX.Element {
+}): React.JSX.Element {
   const resolvedComponents = useMemo(() => ({ ...(compact ? compactComponents : docComponents), ...components }), [compact, components])
   const resolvedPlugins = useMemo(() => remarkPlugins?.length ? [...REMARK_PLUGINS, ...remarkPlugins] : REMARK_PLUGINS, [remarkPlugins])
   return (

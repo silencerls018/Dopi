@@ -12,7 +12,7 @@ export function WorkbenchIconButton({
     className,
     type = "button",
     ...props
-}: WorkbenchIconButtonProps): JSX.Element {
+}: WorkbenchIconButtonProps): React.JSX.Element {
     const rootClassName = cn(
         "tc-workbench-icon-button",
         "inline-grid place-items-center",
@@ -47,7 +47,7 @@ export function WorkbenchButton({
     className,
     type = "button",
     ...props
-}: WorkbenchButtonProps): JSX.Element {
+}: WorkbenchButtonProps): React.JSX.Element {
     const rootClassName = cn(
         "tc-workbench-button",
         "inline-flex items-center justify-center gap-1.5",

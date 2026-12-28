@@ -9,7 +9,7 @@ type GraphicsState = {
   restartRequired: boolean
 }
 
-export function GpuAccelerationSection(): JSX.Element {
+export function GpuAccelerationSection(): React.JSX.Element {
   const { t } = useTranslation()
   const api = getDesktopBridge()?.settings?.graphics
   const [state, setState] = React.useState<GraphicsState | null>(null)

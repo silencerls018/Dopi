@@ -1,3 +1,5 @@
+import { assetText } from './assetText'
+import { useTranslation } from 'react-i18next'
 import React from 'react'
 import { createPortal } from 'react-dom'
 import { DRAMA_OPEN_EVENT, type DramaLibraryRequest } from '../../../electron/shared/dramaAnalysisTool'
@@ -11,6 +13,7 @@ const Workspace = React.lazy(() => importWithRetry(() => import('./DramaWorkspac
 type View = { request: DramaLibraryRequest; ownerDocument?: Document }
 
 export function DramaConversationEntry({ projectId }: { projectId: string }) {
+  useTranslation()
   const [view, setView] = React.useState<View>()
   const popup = React.useRef<Window | null>(null)
   // Electron can release the child's IPC context while the opener still holds its WindowProxy.
@@ -54,7 +57,8 @@ export function DramaConversationEntry({ projectId }: { projectId: string }) {
       const args = (event as CustomEvent).detail
       if (args?.projectId !== projectId) return
       const intent = { taskId: typeof args.taskId === 'string' ? args.taskId : undefined, openSkill: args.openSkill === true,
-        openRewrite: args.openRewrite === true, assetId: typeof args.assetId === 'string' ? args.assetId : undefined }
+        openRewrite: args.openRewrite === true, openMissing: args.openMissing === true,
+        assetId: typeof args.assetId === 'string' ? args.assetId : undefined }
       if (bridge?.focusWindow && bridge.closeLibraryWindow) {
         if (!popup.current || popup.current.closed) {
           popup.current = window.open('about:blank', 'oxlyc-drama-library', 'popup=yes')
@@ -65,7 +69,7 @@ export function DramaConversationEntry({ projectId }: { projectId: string }) {
         }
       }
       const ownerDocument = popup.current?.document
-      setView(previous => previous && previous.ownerDocument === ownerDocument && !intent.taskId && !intent.openSkill && !intent.openRewrite && !intent.assetId
+      setView(previous => previous && previous.ownerDocument === ownerDocument && !intent.taskId && !intent.openSkill && !intent.openRewrite && !intent.openMissing && !intent.assetId
         ? previous : { request: intent, ownerDocument })
     }
     window.addEventListener(DRAMA_OPEN_EVENT, open)
@@ -86,13 +90,13 @@ export function DramaConversationEntry({ projectId }: { projectId: string }) {
     <>
       {/* Recovery must remain styled if the popup's copied stylesheets belong to a stale build. */}
       <style>{statusStyles}</style>
-      <ChunkErrorBoundary label="全剧资产库" manualRecovery={(error, reload) =>
+      <ChunkErrorBoundary label={assetText('全剧资产库')} manualRecovery={(error, reload) =>
         <div className="drama-window-status" role="alert">
-          <strong>全剧资产库未能打开</strong>
-          <span>{isChunkLoadNetworkError(error) ? '资产库界面文件加载失败，重新加载工作台后可再打开。' : error.message}</span>
-          <div><button type="button" onClick={close}>关闭</button><button type="button" onClick={reload}>重新加载工作台</button></div>
+          <strong>{assetText('全剧资产库未能打开')}</strong>
+          <span>{isChunkLoadNetworkError(error) ? assetText('资产库界面文件加载失败，重新加载工作台后可再打开。') : error.message}</span>
+          <div><button type="button" onClick={close}>{assetText('关闭')}</button><button type="button" onClick={reload}>{assetText('重新加载工作台')}</button></div>
         </div>}>
-        <React.Suspense fallback={<div className="drama-window-status" role="status">正在打开全剧资产库…</div>}>
+        <React.Suspense fallback={<div className="drama-window-status" role="status">{assetText('正在打开全剧资产库…')}</div>}>
           <DramaDocument.Provider value={ownerDocument}>
             <Workspace key={projectId} projectId={projectId} request={request} ownerDocument={ownerDocument} close={close} />
           </DramaDocument.Provider>

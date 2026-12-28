@@ -1,12 +1,37 @@
 import { useId, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 import { DesignSwitch } from '../../design/forms'
+import { OxlycSegmented } from '../../design/OxlycSegmented'
 import { PetSprite } from '../generationCanvas/components/pet/PetSprite'
-import { PET_SCALE, setCanvasPetEnabled, setCanvasPetScale, useCanvasPetEnabled, useCanvasPetScale } from '../generationCanvas/components/pet/petPreference'
+import {
+  PET_SCALE, setCanvasPetEnabled, setCanvasPetScale, setPetHandoffEffect,
+  useCanvasPetEnabled, useCanvasPetScale, usePetHandoffEffect,
+} from '../generationCanvas/components/pet/petPreference'
 import { PET_NAME } from '../generationCanvas/components/pet/petWords'
+import { useFlowPauseReason } from '../generationCanvas/components/useFlowPaused'
 import './canvasAppearanceSettings.css'
 
 const previewSize = 54
+
+function PetHandoffControl() {
+  const { t } = useTranslation()
+  const effect = usePetHandoffEffect()
+  const title = t('settings.general.canvasPetHandoff')
+  return <div className="pet-handoff">
+    <div className="min-w-0">
+      <div className="text-body-sm font-medium text-oxlyc-ink">{title}</div>
+      <p className="mt-1 text-caption leading-relaxed text-oxlyc-ink-60">
+        {effect === 'throw' ? t('settings.general.canvasPetThrowHint') : t('settings.general.canvasPetWireHint')}
+      </p>
+    </div>
+    <OxlycSegmented ariaLabel={title} value={effect}
+      onChange={value => setPetHandoffEffect(value === 'throw' ? 'throw' : 'wire')}
+      options={[
+        { value: 'wire', label: t('settings.general.canvasPetWire') },
+        { value: 'throw', label: t('settings.general.canvasPetThrow') },
+      ]} />
+  </div>
+}
 
 function PetSizeControl() {
   const { t } = useTranslation()
@@ -39,10 +64,11 @@ function PetSizeControl() {
   </div>
 }
 
-export function CanvasPetSection(): JSX.Element {
+export function CanvasPetSection(): React.JSX.Element {
   const { t } = useTranslation()
   const id = useId()
   const enabled = useCanvasPetEnabled()
+  const pauseReason = useFlowPauseReason()
   return (
     <section data-canvas-pet-settings data-enabled={enabled} className="appearance-pet mb-5">
       <div className="flex items-center gap-3">
@@ -56,12 +82,13 @@ export function CanvasPetSection(): JSX.Element {
           </h3>
           <p id={`${id}-hint`} className="text-caption leading-relaxed text-oxlyc-ink-60">
             {t('settings.general.canvasPetHint')}
+            {enabled && pauseReason && <span className="block">{t(`settings.general.motionPause.${pauseReason}`)}</span>}
           </p>
         </div>
         <DesignSwitch id={id} checked={enabled} aria-describedby={`${id}-hint`}
           onChange={event => setCanvasPetEnabled(event.currentTarget.checked)} />
       </div>
-      {enabled && <PetSizeControl />}
+      {enabled && <><PetSizeControl /><PetHandoffControl /></>}
     </section>
   )
 }

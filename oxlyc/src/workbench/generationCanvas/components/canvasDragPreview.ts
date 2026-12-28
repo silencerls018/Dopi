@@ -22,8 +22,30 @@ type CanvasNodeBounds = {
   height: number
 }
 
+/** Stacked drawings share a gutter on the right, away from the video wires on their left.
+ * For separate columns use facing sides, offset from the ordinary material sockets. */
+export function shotDrawingPath(source: CanvasNodeBounds, target: CanvasNodeBounds): string {
+  const left = target.x + target.width < source.x
+  const gap = left ? source.x - target.x - target.width : target.x - source.x - source.width
+  const down = target.y + target.height / 2 >= source.y + source.height / 2
+  const y1 = source.y + source.height * (down ? .74 : .26)
+  const y2 = target.y + target.height * (down ? .26 : .74)
+  if (gap >= 32) {
+    const direction = left ? -1 : 1
+    const x1 = (left ? source.x : source.x + source.width) + direction * 3
+    const x2 = (left ? target.x + target.width : target.x) - direction * 5
+    const bend = Math.min(180, gap * .48) * direction
+    return 'M ' + x1 + ' ' + y1 + ' C ' + (x1 + bend) + ' ' + y1 + ', ' + (x2 - bend) + ' ' + y2 + ', ' + x2 + ' ' + y2
+  }
+  const x1 = source.x + source.width + 3
+  const x2 = target.x + target.width + 5
+  const gutter = Math.max(x1, x2) + Math.max(48, Math.min(112, Math.abs(y2 - y1) * .4))
+  return 'M ' + x1 + ' ' + y1 + ' C ' + gutter + ' ' + y1 + ', ' + gutter + ' ' + y2 + ', ' + x2 + ' ' + y2
+}
+
 export type CanvasEdgeDragPreviewTarget = {
   stage?: Element
+  drawingArrow?: boolean
   element: SVGGElement
   paths: Array<{ element: SVGPathElement; previousPath: string | null }>
   dot: { element: SVGCircleElement; previousCx: string | null; previousCy: string | null } | null
@@ -120,7 +142,7 @@ export function collectCanvasEdgeDragPreviewTargets(
   const stage = origin.closest('.generation-canvas-v2__stage')
   if (!stage || !movedNodeIds.size) return []
   const targets: CanvasEdgeDragPreviewTarget[] = []
-  for (const element of stage.querySelectorAll<SVGGElement>('.generation-canvas-v2__edge[data-edge-id]')) {
+  for (const element of stage.querySelectorAll<SVGGElement>('.generation-canvas-v2__edge[data-edge-id], [data-drawing-arrow]')) {
     const sourceId = element.dataset.sourceId || ''
     const targetId = element.dataset.targetId || ''
     const sourceMoves = movedNodeIds.has(sourceId)
@@ -136,6 +158,7 @@ export function collectCanvasEdgeDragPreviewTargets(
     const dotElement = element.querySelector<SVGCircleElement>('.generation-canvas-v2__edge-dot')
     targets.push({
       stage,
+      drawingArrow: !!element.dataset.drawingArrow,
       element,
       paths,
       dot: dotElement
@@ -181,6 +204,11 @@ export function applyCanvasEdgeDragPreview(
   for (const target of targets) {
     const source = shiftedBounds(target.sourceBounds, target.sourceMoves, delta)
     const destination = shiftedBounds(target.targetBounds, target.targetMoves, delta)
+    if (target.drawingArrow) {
+      const curve = shotDrawingPath(source, destination)
+      for (const path of target.paths) path.element.setAttribute('d', curve)
+      continue
+    }
     const geometry = resolveCanvasEdgePreviewGeometry(source, destination)
     if (painter) moved.push({ id: target.element.dataset.edgeId!, curve: geometry,
       active: target.element.dataset.active === 'true', incident: true, dot: Boolean(target.dot) })

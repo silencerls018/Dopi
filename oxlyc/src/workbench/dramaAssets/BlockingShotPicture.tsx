@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import { IconArrowRight, IconSparkles, IconUser } from '@tabler/icons-react'
 import { useState } from 'react'
 import { promptMediaEdgeInputs } from '../../../electron/shared/promptMediaEdges'
@@ -12,41 +13,42 @@ export type ShotPictureProps = {
   onDrawShot?: (id: string) => boolean
 }
 
-const roles = { start: '开场', end: '结尾', both: '开场与结尾', moment: '镜中' }
 
 export function BlockingShotPicture({ shot, nodes, edges, onDrawShot }: ShotPictureProps & { shot: GenerationCanvasNode }) {
+  const { t } = useTranslation()
+  const roles = { start: t('runtime.sceneBlocking.opening'), end: t('runtime.sceneBlocking.ending'), both: t('runtime.sceneBlocking.both'), moment: t('runtime.sceneBlocking.middle') }
   const [error, setError] = useState('')
   const { sourcesByUrl } = shotDiagramSources(nodes)
   const pictures = new Map<string, string>()
   for (const { url, role } of explicitShotDiagramReferences(shot.prompt ?? '', new Set(sourcesByUrl.keys()))) {
-    pictures.set(url, role ? roles[role] : '本镜参考')
+    pictures.set(url, role ? roles[role] : t('runtime.sceneBlocking.shotReference'))
   }
   for (const url of promptMediaEdgeInputs(shot, nodes, edges).connectedDiagramUrls) {
-    if (!pictures.has(url)) pictures.set(url, '本镜参考')
+    if (!pictures.has(url)) pictures.set(url, t('runtime.sceneBlocking.shotReference'))
   }
   const drawing = nodes.find(node => isBoundShotBlockingImage(node) && node.meta?.blockingForVideoNodeId === shot.id)
   const running = drawing?.status === 'running' || drawing?.status === 'queued'
   const ready = pictures.size > 0
   const available = drawing?.result?.type === 'image' && drawing.result.url
   const canRequest = !shot.locked && !!shot.prompt?.trim() && !running
-  return <section className="blocking-shot-picture" aria-label="本镜站位图">
+  return <section className="blocking-shot-picture" aria-label={t('runtime.sceneBlocking.shotDiagram')}>
     {ready ? <div className="blocking-shot-images">
-      {[...pictures].map(([url, label]) => <figure key={url}><img src={url} alt={label + '站位图'} /><figcaption>{label}</figcaption></figure>)}
-    </div> : available ? <img src={available} alt="本镜已画好的站位图" /> :
+      {[...pictures].map(([url, label]) => <figure key={url}><img src={url} alt={t('runtime.sceneBlocking.namedDiagram', { label })} /><figcaption>{label}</figcaption></figure>)}
+    </div> : available ? <img src={available} alt={t('runtime.sceneBlocking.drawnDiagram')} /> :
       <div aria-hidden className="blocking-diagram-example">
         <IconUser size={34} /><IconArrowRight size={22} /><IconArrowRight size={22} /><IconUser size={34} />
       </div>}
-    <h3>{ready ? '本镜已引用站位图' : running ? '正在绘制本镜站位图' : available ? '这张图还未用于本镜' : '用图说明人物位置'}</h3>
-    <p>{ready ? '图片用于参考人物的位置和朝向，图上的线条和姓名只作标记。' :
-      running ? '完成后可在画布上查看图片节点。' :
-      available ? '在视频节点的「素材引用」中用 @ 选择这张站位图。' :
-      onDrawShot ? '画布助手会根据本镜内容画出人物位置和朝向。' :
-      '在画布上打开这个视频节点，可以请画布助手为本镜绘图。'}</p>
+    <h3>{ready ? t('runtime.sceneBlocking.diagramInUse') : running ? t('runtime.sceneBlocking.drawingShot') : available ? t('runtime.sceneBlocking.diagramNotInUse') : t('runtime.sceneBlocking.explainPositions')}</h3>
+    <p>{ready ? t('runtime.sceneBlocking.diagramHelp') :
+      running ? t('runtime.sceneBlocking.seeImageNode') :
+      available ? t('runtime.sceneBlocking.mentionDiagram') :
+      onDrawShot ? t('runtime.sceneBlocking.drawingHelp') :
+      t('runtime.sceneBlocking.openForDrawing')}</p>
     {onDrawShot && !running && <button type="button" className={ready || available ? '' : 'blocking-primary'} disabled={!canRequest}
-      onClick={() => { if (!onDrawShot(shot.id)) setError('无法打开本镜任务，请在当前画布重新选择视频节点。') }}>
-      <IconSparkles size={16} aria-hidden />{ready || available ? '让画布助手调整本镜站位图' : '让画布助手画本镜站位图'}
+      onClick={() => { if (!onDrawShot(shot.id)) setError(t('runtime.sceneBlocking.openFailed')) }}>
+      <IconSparkles size={16} aria-hidden />{ready || available ? t('runtime.sceneBlocking.adjustDiagram') : t('runtime.sceneBlocking.drawDiagram')}
     </button>}
-    {onDrawShot && !running && <small>{shot.locked ? '请先解锁视频节点。' : !shot.prompt?.trim() ? '请先在视频节点填写本镜内容。' : '下一步在画布助手中确认发送。'}</small>}
+    {onDrawShot && !running && <small>{shot.locked ? t('runtime.sceneBlocking.unlockFirst') : !shot.prompt?.trim() ? t('runtime.sceneBlocking.enterShotFirst') : t('runtime.sceneBlocking.confirmSend')}</small>}
     {error && <small role="alert">{error}</small>}
   </section>
 }

@@ -20,7 +20,11 @@ export type CanvasGenerationDelivery = {
   results: GenerationNodeResult[]
 }
 export type CanvasGenerationReceipt = { nodeIds: string[]; resultIds: string[] }
-export type GenerationCanvasScope = Pick<CanvasGenerationDelivery, 'projectId' | 'canvasId'>
+export type GenerationCanvasScope = Pick<CanvasGenerationDelivery, 'projectId' | 'canvasId'> & {
+  /** Desktop activity can precede a node update. Older bridges only report the owner. */
+  runId?: string
+  mediaKind?: 'image' | 'video' | 'audio' | 'other'
+}
 export const GENERATION_ACTIVITY_CHANNEL = 'oxlyc:capability:generation-activity'
 
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' ? value as Record<string, unknown> : {}

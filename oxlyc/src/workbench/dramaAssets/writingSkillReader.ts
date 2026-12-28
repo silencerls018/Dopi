@@ -1,3 +1,4 @@
+import { flowLabel } from './assetFlowLabels'
 import type { BoundWritingSkill, WritingSkillResource } from '../../../electron/shared/dramaSkill'
 import { CANVAS_ATTACHMENT_LIMIT, type CanvasAssistantAttachment } from '../../../electron/shared/canvasAttachments'
 import { getDesktopBridge } from '../../desktop/bridge'
@@ -10,7 +11,7 @@ export async function readWritingSkillFiles(input: {
   attachments?: CanvasAssistantAttachment[]
 }) {
   const bridge = getDesktopBridge()?.dramaAssets
-  if (!bridge?.readWritingSkillFile) throw new Error('当前桌面端无法读取 Skill 文件。')
+  if (!bridge?.readWritingSkillFile) throw new Error(flowLabel('当前桌面端无法读取 Skill 文件。'))
   const files = new Map<string, WritingSkillResource>()
   let wanted = ['SKILL.md']
   for (;;) {
@@ -21,11 +22,11 @@ export async function readWritingSkillFiles(input: {
       const file = await bridge.readWritingSkillFile(input.projectId, input.skill.id, path, input.draftToken)
       input.signal.throwIfAborted()
       if (path === 'SKILL.md' && (file.path !== path || !('text' in file) || !file.text.trim())) {
-        throw new Error('无法读取所选 Skill 的 SKILL.md 正文，请检查写词目录。')
+        throw new Error(flowLabel('无法读取所选 Skill 的 SKILL.md 正文，请检查写词目录。'))
       }
       files.set(file.path, file)
     }
-    if (files.size === previous) throw new Error('写词模型重复请求已提供的 Skill 文件，无法继续。')
+    if (files.size === previous) throw new Error(flowLabel('写词模型重复请求已提供的 Skill 文件，无法继续。'))
     const attachments = [...(input.attachments ?? [])]
     const sections = [...files.values()].map(file => {
       if ('attachment' in file) {
@@ -34,7 +35,7 @@ export async function readWritingSkillFiles(input: {
       }
       return file.path + '\n' + ('text' in file ? file.text : file.entries.join('\n'))
     })
-    if (attachments.length > CANVAS_ATTACHMENT_LIMIT) throw new Error('所读 Skill 图像超过当前连接的附件上限，请选择支持文件的智能体。')
+    if (attachments.length > CANVAS_ATTACHMENT_LIMIT) throw new Error(flowLabel('所读 Skill 图像超过当前连接的附件上限，请选择支持文件的智能体。'))
     input.signal.throwIfAborted()
     const reply = await input.send([
       '已激活 Skill ' + input.skill.name + '。下方已提供完整的 SKILL.md 和本次已读资料，直接使用。只请求尚未提供且本次需要的文件。',
@@ -49,7 +50,7 @@ export async function readWritingSkillFiles(input: {
     if (!action || typeof action !== 'object' || !Object.prototype.hasOwnProperty.call(action, 'readSkillFile')) return reply
     wanted = typeof action.readSkillFile === 'string' ? [action.readSkillFile] : action.readSkillFile
     if (!Array.isArray(wanted) || !wanted.length || wanted.some(path => typeof path !== 'string' || !path.trim())) {
-      throw new Error('写词模型请求的 Skill 文件路径无效。')
+      throw new Error(flowLabel('写词模型请求的 Skill 文件路径无效。'))
     }
   }
 }

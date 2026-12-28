@@ -1,5 +1,32 @@
 import { describe, expect, it } from 'vitest'
-import { createPetGestures } from './petGestures'
+import { createPetCircle, createPetGestures } from './petGestures'
+
+describe('follow a circle', () => {
+  const trace = (circle: ReturnType<typeof createPetCircle>, dir = 1, start = 0, radius = 55) =>
+    Array.from({ length: 25 }, (_, i) => {
+      const angle = dir * i * Math.PI / 12
+      return circle.sample(radius * Math.cos(angle), radius * Math.sin(angle), start + i * 33)
+    }).filter(Boolean)
+
+  it('follows a complete turn in either direction and cools down even after reset', () => {
+    const circle = createPetCircle()
+    expect(trace(circle)).toEqual(['clockwise'])
+    circle.reset()
+    expect(trace(circle, -1, 900)).toEqual([])
+    expect(trace(circle, -1, 6000)).toEqual(['counterclockwise'])
+  })
+
+  it('ignores jitter, broad mouse movements, reversals and interrupted arcs', () => {
+    expect(trace(createPetCircle(), 1, 0, 12)).toEqual([])
+    expect(trace(createPetCircle(), 1, 0, 100)).toEqual([])
+    const circle = createPetCircle()
+    for (let i = 0; i < 60; i++) {
+      if (i === 42) circle.reset()
+      const a = Math.abs(12 - i) * Math.PI / 12
+      expect(circle.sample(55 * Math.cos(a), 55 * Math.sin(a), i * 35 + (i >= 24 ? 500 : 0))).toBeUndefined()
+    }
+  })
+})
 
 const head = [26, 72, 26, 72, 26]
 const right = [155, 215, 155, 215, 155]

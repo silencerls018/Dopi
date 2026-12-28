@@ -3,7 +3,9 @@ import type { SceneCanvasRequest } from '../../../electron/shared/sceneCanvasToo
 import { listSceneCanvasNodes } from './sceneCanvasDirectory'
 import { deferredShotVideoIntent, deferredShotVideoReceipt, shotCueWriteBlockReason, shotWriteBlockedReceipt } from '../../../electron/shared/shotCueWriteBlockReason'
 import { applyShotBlockingCue, assertBlockingVideo, assertShotBlockingDraft, formatShotBlockingCue, generationModelControls, legacyShotDiagramRefs, shotBlockingDraftKey, shotBlockingDrawingPrompt } from '../../../electron/shared/shotBlockingDraft'
+import { hasIntegratedBlocking } from '../../../electron/shared/shotBlockingContinuity'
 import { stagedShotBlockingPlan } from '../../../electron/shared/shotBlockingChatPlan'
+import { genericShotDrawingTitle, shotDrawingTitle } from '../../../electron/shared/shotBlockingLinks'
 import { rejectShotOriginParams,shotPlacementOrigin } from '../../../electron/shared/shotBlockingOrigin'
 import { syncShotBlockingMentions } from '../../../electron/shared/shotBlockingMentions'
 import { materializeShotBlockingEdges } from '../../../electron/shared/shotBlockingAssetEdges'
@@ -160,9 +162,10 @@ export function applyAssistantSceneRequest(projectId: string, expectedCanvasId: 
         const previousLine = typeof video.meta?.shotBlockingCueLine === 'string' ? video.meta.shotBlockingCueLine : undefined
         const line = formatShotBlockingCue(draft.shotBlockingCue)
         const reason = shotCueWriteBlockReason(video)
-        const prompt = reason ? video.prompt : applyShotBlockingCue(video.prompt ?? '', draft.shotBlockingCue, previousLine)
+        const prompt = reason ? video.prompt : applyShotBlockingCue(video.prompt ?? '', draft.shotBlockingCue, previousLine, video.meta?.shotBlockingContinuity)
         if (reason) {
-          if (line !== previousLine || !video.prompt?.includes(line) || video.meta?.shotBlockingReferenceMentions !== true) deferred = { video, reason }
+          const present = video.prompt?.includes(line) || hasIntegratedBlocking(video.prompt ?? '', video.meta?.shotBlockingContinuity)
+          if (line !== previousLine || !present || video.meta?.shotBlockingReferenceMentions !== true) deferred = { video, reason }
         } else if (prompt !== video.prompt || line !== previousLine || video.meta?.shotBlockingReferenceMentions!==true) {
           const oldRefs = legacyShotDiagramRefs(video.prompt ?? '')
           const previousRefs = Array.isArray(video.meta?.shotBlockingDiagramRefs) ? video.meta.shotBlockingDiagramRefs : []
@@ -203,7 +206,8 @@ export function applyAssistantSceneRequest(projectId: string, expectedCanvasId: 
           if (blocked) return blocked
           if (sealed)
             throw new Error('该镜站位图已出图、锁定或有未完成任务；请核对现有节点后再更改。')
-          nodes[index] = { ...existing, prompt: drawingPrompt, title: draft.title, references: draft.references ?? existing.references,
+          const title = existing.meta?.canvasTitleOverride || !genericShotDrawingTitle(existing.title) ? existing.title : draft.title
+          nodes[index] = { ...existing, prompt: drawingPrompt, title, references: draft.references ?? existing.references,
             meta: { ...existing.meta, ...origin, ...params, ...model, ...(draft.shotBlockingCue && { shotBlockingCue: draft.shotBlockingCue }) } }
           corrected = true
         }
@@ -225,8 +229,9 @@ export function applyAssistantSceneRequest(projectId: string, expectedCanvasId: 
     }
     if (!id) {
       id = 'node-' + crypto.randomUUID()
-      const node = createGenerationNode({ id, kind, title: draft.title, prompt: drawingPrompt })
       const source = videoId && nodes.find(existing => existing.id === videoId)
+      const title = source ? shotDrawingTitle(source, draft.title) : draft.title
+      const node = createGenerationNode({ id, kind, title, prompt: drawingPrompt })
       if (source) node.categoryId = source.categoryId ?? 'shots'
       else newDraftIds.add(id)
       const defaults = destination.generationDefaults?.[kind]
@@ -290,6 +295,9 @@ export function applyAssistantSceneRequest(projectId: string, expectedCanvasId: 
   }
   const changed = corrected || !match || moving.size > 0 || nodes.length !== destination.nodes.length
   if (changed) {
+    // New nodes are appended after transfers. Include attached diagrams too, which
+    // are deliberately absent from the assistant's standalone draft receipt.
+    const createdIds = nodes.slice(destination.nodes.length).map(node => node.id)
     destination = { ...destination, ...materializeShotBlockingEdges(syncShotBlockingMentions(nodes),destination.edges) }
     if (newDraftIds.size) {
       // Transfers, retries and diagrams already placed beside their videos stay put.
@@ -306,11 +314,19 @@ export function applyAssistantSceneRequest(projectId: string, expectedCanvasId: 
       : entry.id === source.id && moving.size ? { ...entry, snapshot: remaining, updatedAt: now } : entry)
     const next = match ? canvases : [...canvases, updated]
     if (background) background.update(next)
-    else useProjectCanvasStore.setState({ canvases: next })
+    else useProjectCanvasStore.setState({
+      canvases: next,
+      ...(target.id !== state.activeCanvasId && createdIds.length && {
+        transientSceneCreations: [{ canvasId: target.id, nodeIds: createdIds }],
+      }),
+    })
     if (!background && target.id === state.activeCanvasId) {
       if (moving.size) {
         checkpointIncomingSceneTransfer(originalDestination, destination)
-        useGenerationCanvasStore.setState({ nodes: destination.nodes, edges: destination.edges, groups: destination.groups, ...getHistoryFlags() })
+        useGenerationCanvasStore.setState({
+          nodes: destination.nodes, edges: destination.edges, groups: destination.groups, ...getHistoryFlags(),
+          ...(createdIds.length && { transientCreatedNodeIds: createdIds }),
+        })
         store.commitPersistedChange()
       } else store.applyExternalGraph(destination)
     } else if (!background && source.id === state.activeCanvasId && moving.size) {
@@ -326,5 +342,7 @@ export function applyAssistantSceneRequest(projectId: string, expectedCanvasId: 
   const planShots = new Set((request.drafts ?? []).flatMap(draft => draft.kind === 'image' && draft.blockingForVideoNodeId && !draft.blockingCueOnly ? [draft.blockingForVideoNodeId] : []))
   const blockingPlan = stagedShotBlockingPlan(nodes, planShots)
   return { scene: target.name, canvasId: target.id, created: !match, changed, placed: [...placed], nodeCount: nodes.length,
+    // "placed" also contains transfers and retries. Only fresh drafts belong to this writing task.
+    createdNodeIds: [...newDraftIds],
     ...(blockingPlan.length && {blockingPlan}), ...(deferredVideoSync.length && {deferredVideoSync}) }
 }

@@ -17,7 +17,7 @@ type Props = {
   onSelect: (selection: ArchivedPromptSelection) => void
 }
 
-export default function ScenePromptArchiveTree({ entry, selectedKey, onSelect }: Props): JSX.Element {
+export default function ScenePromptArchiveTree({ entry, selectedKey, onSelect }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const [expanded, setExpanded] = React.useState<Set<DirectorPromptVariant>>(() => new Set())
 

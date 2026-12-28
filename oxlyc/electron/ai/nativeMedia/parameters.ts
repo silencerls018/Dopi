@@ -1,10 +1,25 @@
-import type { NativeMediaParameter } from './contract';
+import type { NativeMediaKind, NativeMediaParameter } from './contract';
+import { isRequestedImageRatio, parseImagePixelSize, portraitPixelSize } from '../../shared/imagePortraitRatios';
 import { nativeCanvasParameterValue } from '../../shared/nativeMediaParameters';
 
 export type NativeParameterValues = Record<string, string | number | boolean>;
 
+/** A pixel-only menu can request the same two extra sizes computed by the canvas. */
+function requestedImageOption(control: NativeMediaParameter, value: unknown): boolean {
+  if (control.nativeKey === 'aspect_ratio' || control.nativeKey === 'AspectRatio') return isRequestedImageRatio(value);
+  if (control.nativeKey !== 'size' || control.key !== 'native_size') return false;
+  const ratio = parseImagePixelSize(value)?.ratio;
+  if (!isRequestedImageRatio(ratio)) return false;
+  const sizes = control.options.map(option => parseImagePixelSize(option.value));
+  if (sizes.some(size => size?.ratio === ratio)) return false;
+  const base = parseImagePixelSize(control.defaultValue) ?? sizes.find(Boolean);
+  return !!base && portraitPixelSize(ratio, base.pixels) === value;
+}
+
 /** Validate against the current native schema, not potentially stale renderer metadata. */
-export function nativeParameterValues(controls: NativeMediaParameter[], params: Record<string, unknown> = {}): NativeParameterValues {
+export function nativeParameterValues(
+  controls: NativeMediaParameter[], params: Record<string, unknown> = {}, kind?: NativeMediaKind,
+): NativeParameterValues {
   const result: NativeParameterValues = {};
   for (const key of Object.keys(params)) {
     if (key.startsWith('native_') && !controls.some(control => control.key === key) && params[key] !== '' && params[key] != null)
@@ -13,7 +28,8 @@ export function nativeParameterValues(controls: NativeMediaParameter[], params: 
   for (const control of controls) {
     const value = nativeCanvasParameterValue(control.key, params) ?? control.defaultValue;
     if (value === '' || value == null) continue; // Omitted means the native default, including optional booleans.
-    if (control.type === 'select' && !control.options.some(option => option.value === value))
+    if (control.type === 'select' && !control.options.some(option => option.value === value)
+      && !(kind === 'image' && requestedImageOption(control, value)))
       throw new Error(`${control.label}不是当前原生工具支持的选项`);
     if (control.type === 'number' && (typeof value !== 'number' || !Number.isFinite(value)
       || (control.min != null && value < control.min) || (control.max != null && value > control.max)))

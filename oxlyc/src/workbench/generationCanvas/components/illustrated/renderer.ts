@@ -20,7 +20,9 @@ export function mountBackground(
 ) {
   const canvas = document.createElement('canvas')
   const { maxPixels = MAX_PIXELS, frameInterval = 32, antialias = true } = createScene.budget ?? {}
-  const context = canvas.getContext('webgl2', { alpha: false, antialias, powerPreference: 'low-power' })
+  const context = canvas.getContext('webgl2', {
+    alpha: false, antialias, powerPreference: createScene.budget?.powerPreference ?? 'low-power',
+  })
   if (!context) throw new Error('WebGL 2 unavailable')
   const renderer = new WebGLRenderer({ canvas, context, alpha: false, antialias })
   const releaseContext = () => {

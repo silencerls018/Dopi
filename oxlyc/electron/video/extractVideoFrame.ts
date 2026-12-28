@@ -11,11 +11,11 @@ import crypto from "node:crypto";
 import { resolveFfmpegPath } from "../export/ffmpegPath";
 import { probeMediaMetadata } from "../export/mediaProbe";
 import { absolutePathFromLocalAssetUrl } from "../assets/localAssetFile";
-import { findProjectAssetPathByOriginalUrl } from "../assets/projectAssetStore";
+import { findProjectAssetPathByOriginalUrl, writeAsset } from "../assets/projectAssetStore";
 import { downloadLibtvResultViaCli, isLibtvResultUrl } from "../catalog/libtvDownloadFallback";
 import { hardenedFetch } from "../hardenedFetch";
-import { writeAsset } from "../runtime";
 import { writeProjectCacheFile } from "../assets/projectCacheFile";
+import { ExtractionCache } from "./extractionCache";
 import { runFfmpegProcess } from "./runFfmpegProcess";
 
 export type VideoFrameWhich = "first" | "last" | number;
@@ -39,9 +39,11 @@ export class VideoFrameError extends Error {
   }
 }
 
-/** (projectId, videoUrl, which) → oxlyc-local URL。会话内内存缓存，避免同源同帧重复抽。 */
-const frameCache = new Map<string, string>();
-const cacheKey = (p: ExtractVideoFramePayload) => JSON.stringify([p.projectId, p.videoUrl, p.which, p.assetName, p.sceneName]);
+function extractionExists(result: ExtractVideoFrameResult, projectId: string) {
+  return Boolean(absolutePathFromLocalAssetUrl(result.url, projectId));
+}
+
+const frameCache = new ExtractionCache<ExtractVideoFrameResult>(extractionExists);
 
 /**
  * 把源视频 URL 解析成磁盘可读的绝对路径；https 下载到 temp（返回 cleanup 删临时文件）。
@@ -132,12 +134,12 @@ export async function extractVideoFrameToAsset(payload: ExtractVideoFramePayload
   if (!projectId || typeof projectId !== "string") throw new VideoFrameError("缺少 projectId");
   if (which !== "first" && which !== "last" && !Number.isFinite(which)) throw new VideoFrameError("抽帧位置必须为首帧、尾帧或有效秒数");
 
-  const key = cacheKey(payload);
-  if (!payload.forceRerun) {
-    const cached = frameCache.get(key);
-    if (cached) return { url: cached };
-  }
+  const source = JSON.stringify([videoUrl, which, payload.assetName, payload.sceneName]);
+  return frameCache.get(projectId, source, payload.forceRerun, () => extractFrame(payload));
+}
 
+async function extractFrame(payload: ExtractVideoFramePayload): Promise<ExtractVideoFrameResult> {
+  const { videoUrl, which, projectId } = payload;
   const ffmpegPath = resolveFfmpegPath();
   if (!ffmpegPath) throw new VideoFrameError("找不到 ffmpeg 可执行文件");
 
@@ -155,7 +157,6 @@ export async function extractVideoFrameToAsset(payload: ExtractVideoFramePayload
     }) as { data?: { url?: string } };
     const url = record?.data?.url;
     if (!url) throw new VideoFrameError("抽出的帧图写盘失败");
-    frameCache.set(key, url);
     return { url };
   } finally {
     cleanup();
@@ -206,9 +207,7 @@ export function buildFilmstripArgs(params: {
   ];
 }
 
-const filmstripCache = new Map<string, ExtractFilmstripResult>();
-const filmstripInflight = new Map<string, Promise<ExtractFilmstripResult>>();
-const filmstripKey = (p: ExtractFilmstripPayload) => `${p.projectId}::${p.videoUrl}`;
+const filmstripCache = new ExtractionCache<ExtractFilmstripResult>(extractionExists);
 
 /**
  * 抽 16 帧横向拼条落项目素材（jpg）。会话内缓存 + inflight 去重（时间轴多 clip 同源只抽一次）。
@@ -219,15 +218,7 @@ export async function extractVideoFilmstripToAsset(payload: ExtractFilmstripPayl
   if (!videoUrl || typeof videoUrl !== "string") throw new VideoFrameError("缺少源视频地址");
   if (!projectId || typeof projectId !== "string") throw new VideoFrameError("缺少 projectId");
 
-  const key = filmstripKey(payload);
-  if (!payload.forceRerun) {
-    const cached = filmstripCache.get(key);
-    if (cached) return cached;
-    const inflight = filmstripInflight.get(key);
-    if (inflight) return inflight;
-  }
-
-  const job = (async (): Promise<ExtractFilmstripResult> => {
+  return filmstripCache.get(projectId, videoUrl, payload.forceRerun, async () => {
     const ffmpegPath = resolveFfmpegPath();
     if (!ffmpegPath) throw new VideoFrameError("找不到 ffmpeg 可执行文件");
     const { filePath, cleanup } = await resolveVideoLocalPath(videoUrl, projectId);
@@ -247,18 +238,10 @@ export async function extractVideoFilmstripToAsset(payload: ExtractFilmstripPayl
       // （曾写成素材 → 26:1 长条涌进素材库把真素材挤成细线，素材库看着像空的。）
       const { url } = writeProjectCacheFile(projectId, bytes, "filmstrip", ".jpg");
       if (!url) throw new VideoFrameError("胶片条写盘失败");
-      const result: ExtractFilmstripResult = { url, tiles: FILMSTRIP_TILES, tileHeight: FILMSTRIP_TILE_HEIGHT };
-      filmstripCache.set(key, result);
-      return result;
+      return { url, tiles: FILMSTRIP_TILES, tileHeight: FILMSTRIP_TILE_HEIGHT };
     } finally {
       cleanup();
       try { if (fs.existsSync(outPath)) fs.unlinkSync(outPath); } catch { /* non-fatal */ }
     }
-  })();
-  filmstripInflight.set(key, job);
-  try {
-    return await job;
-  } finally {
-    filmstripInflight.delete(key);
-  }
+  });
 }

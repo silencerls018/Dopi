@@ -1,0 +1,162 @@
+.canvas-mcp, .canvas-mcp-guide {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--oxlyc-ink);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.canvas-mcp {
+  container-type: inline-size;
+  width: 100%;
+  padding-block: 4px 12px;
+}
+.canvas-mcp-head, .canvas-mcp-heading, .canvas-mcp-heading h3,
+.canvas-mcp-actions, .canvas-mcp-check, .canvas-mcp-prompt,
+.canvas-mcp-details summary, .canvas-mcp-guide__route, .canvas-mcp-guide li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.canvas-mcp-head, .canvas-mcp-heading, .canvas-mcp-prompt { justify-content: space-between; }
+.canvas-mcp-head { align-items: flex-start; flex-wrap: wrap; }
+.canvas-mcp-head > div { flex: 1 1 240px; }
+.canvas-mcp-head h2 { font-weight: 600; font-size: 17px; letter-spacing: -.02em; }
+.canvas-mcp :is(p, small), .canvas-mcp-heading > span, .canvas-mcp-guide p {
+  font-size: 13px;
+  color: var(--oxlyc-ink-60);
+}
+.canvas-mcp p, .canvas-mcp-guide p { margin: 4px 0 0; }
+.canvas-mcp .canvas-mcp-instructions, .canvas-mcp-guide strong { color: var(--oxlyc-ink); }
+.canvas-mcp-heading { margin: 20px 0 10px; }
+.canvas-mcp-heading h3 { gap: 8px; font-weight: 600; font-size: 14px; }
+.canvas-mcp-number {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  color: color-mix(in srgb, var(--oxlyc-accent) 78%, var(--oxlyc-ink));
+  background: var(--oxlyc-accent-soft);
+  font-weight: 600;
+  font-size: 12px;
+  border-radius: 50%;
+}
+.canvas-mcp-clients {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.canvas-mcp-clients button, .canvas-mcp-surface {
+  border: 1px solid var(--oxlyc-line);
+  border-radius: var(--oxlyc-radius);
+  background-color: var(--oxlyc-paper);
+}
+.canvas-mcp-clients button {
+  display: flex;
+  gap: 12px;
+  text-align: start;
+  align-items: center;
+  min-width: 0;
+  padding: 10px 14px;
+  color: var(--oxlyc-ink);
+  cursor: pointer;
+  transition: background-color var(--oxlyc-transition-fast), border-color var(--oxlyc-transition-fast);
+}
+.canvas-mcp-clients button:hover { border-color: var(--oxlyc-ink-30); }
+.canvas-mcp-clients button[aria-pressed=true] {
+  background: color-mix(in srgb, var(--oxlyc-accent-soft) 55%, var(--oxlyc-paper));
+  border-color: var(--oxlyc-accent);
+}
+.canvas-mcp-clients button > span { flex: 1; min-width: 0; }
+.canvas-mcp-clients :is(svg, img), .canvas-mcp-check svg { flex-shrink: 0; }
+.canvas-mcp-clients button > svg:last-child { color: var(--oxlyc-accent); }
+.canvas-mcp-clients button[data-mcp-client=claude] > svg:first-child { color: var(--oxlyc-warning); }
+.canvas-mcp-clients strong, .canvas-mcp-guide strong { font-weight: 600; }
+.canvas-mcp-clients small { display: block; font-size: 12px; }
+.canvas-mcp-surface { padding: 16px 18px; }
+.canvas-mcp-actions { gap: 8px; flex-wrap: wrap; }
+.canvas-mcp-access { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; margin: 0 0 8px; }
+.canvas-mcp-access [role=radiogroup] { width: min(100%, 240px); }
+.canvas-mcp-surface :is(p, details) + .canvas-mcp-actions { margin-top: 12px; }
+.canvas-mcp-line { margin: 14px 0; border-top: 1px solid var(--oxlyc-line); }
+.canvas-mcp .tc-workbench-button {
+  height: auto;
+  min-height: 34px;
+  line-height: 1.4;
+  padding-block: 6px;
+  white-space: normal;
+  max-width: 100%;
+}
+.canvas-mcp .tc-workbench-button.canvas-mcp-primary {
+  background: var(--oxlyc-ink);
+  color: var(--oxlyc-paper);
+  border-color: transparent;
+}
+.canvas-mcp .tc-workbench-button.canvas-mcp-primary:hover { opacity: .86; }
+.canvas-mcp-details { margin-top: 12px; font-size: 13px; }
+.canvas-mcp-details summary, .canvas-mcp-remove, .canvas-mcp-guide summary {
+  color: var(--oxlyc-ink-60);
+  cursor: pointer;
+  width: fit-content;
+  gap: 4px;
+}
+.canvas-mcp-details[open] summary svg { transform: rotate(180deg); }
+.canvas-mcp-details summary:hover, .canvas-mcp-guide summary:hover { color: var(--oxlyc-ink); }
+.canvas-mcp-details pre, .canvas-mcp-fallback textarea, .canvas-mcp-details code {
+  display: block;
+  user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.6 ui-monospace, Consolas, monospace;
+  margin-top: 8px;
+}
+.canvas-mcp-details pre, .canvas-mcp-fallback textarea {
+  width: 100%;
+  max-height: 220px;
+  overflow-y: auto;
+  background-color: var(--oxlyc-ink-05);
+  color: var(--oxlyc-ink);
+  padding: 12px;
+  border-radius: var(--oxlyc-radius-sm);
+}
+.canvas-mcp-remove { display: inline-flex; align-items: center; font-size: 13px; }
+.canvas-mcp-surface > .canvas-mcp-remove { margin-top: 10px; }
+.canvas-mcp [role=alert], .canvas-mcp-remove:hover {
+  color: var(--workbench-danger);
+}
+.canvas-mcp-check, .canvas-mcp-fallback {
+  font-size: 13px;
+  flex: 1 0 100%;
+  align-items: flex-start;
+  gap: 6px;
+  padding-top: 4px;
+}
+.canvas-mcp-check svg { margin-top: 2px; }
+.canvas-mcp-prompt { margin: 8px 0; padding: 12px 16px; font-size: 13px; user-select: text; }
+.canvas-mcp-prompt button { flex-shrink: 0; }
+.canvas-mcp-guide__route {
+  padding: 16px 8px;
+  justify-content: center;
+  background: var(--oxlyc-ink-05);
+  border-radius: var(--oxlyc-radius);
+  font-size: 13px;
+  gap: 8px;
+}
+.canvas-mcp-guide__route svg { width: 16px; flex-shrink: 0; color: var(--oxlyc-ink-60); }
+.canvas-mcp-guide li { margin-block: 18px; align-items: flex-start; }
+.canvas-mcp-guide .canvas-mcp-actions { margin-top: 8px; }
+.canvas-mcp-guide details { margin-bottom: 16px; }
+@container (max-width: 620px) {
+  .canvas-mcp-clients { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .canvas-mcp-clients button { padding: 8px; gap: 6px; font-size: 13px; }
+  .canvas-mcp-prompt { flex-direction: column; align-items: flex-start; }
+  .canvas-mcp-surface { padding: 12px; }
+}
+@container (max-width: 350px) {
+  .canvas-mcp-clients button > svg:last-child { display: none; }
+  .canvas-mcp-clients button > :first-child { width: 16px; }
+  .canvas-mcp-clients small { font-size: 11px; }
+  .canvas-mcp-head { gap: 8px; }
+  .canvas-mcp-actions > button { flex: 1 1 auto; }
+}

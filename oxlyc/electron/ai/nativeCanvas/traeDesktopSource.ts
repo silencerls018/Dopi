@@ -1,4 +1,11 @@
-/** These sources run inside TRAE 3.4.18's companion extension and renderer, not inside Hermes. */
+import { TRAE_CN_DESKTOP_VERSIONS } from '../../shared/canvasClientSetup';
+
+/** The renderer's module identifiers are release-specific. Never guess mappings for an unknown version. */
+const rendererModules = {
+  '3.4.18': { container: 49091, service: 57216, api: 58240, model: 35960 },
+  '3.4.44': { container: 249091, service: 257216, api: 858240, model: 935960, effort: 294050 },
+} satisfies Record<typeof TRAE_CN_DESKTOP_VERSIONS[number], Record<string, number>>;
+
 export function traeDesktopExtensionSource(endpoint: string, wsModulePath: string, renderer: string): string {
   return `'use strict'; const endpoint=${JSON.stringify(endpoint)}, wsModulePath=${JSON.stringify(wsModulePath)}, renderer=${JSON.stringify(renderer)};\n` + String.raw`
 const vscode=require('vscode'), WebSocket=require(wsModulePath);
@@ -22,14 +29,17 @@ exports.activate=async context=>{
   if(socket.readyState===1)socket.send(JSON.stringify({id:frame.id,result}));
  }catch(error){if(socket.readyState===1)socket.send(JSON.stringify({id:frame?.id,error:String(error?.message||'Companion failure').slice(0,240)}));}});
  await new Promise((resolve,reject)=>{socket.once('open',resolve);socket.once('error',reject);});
- socket.send(JSON.stringify({ready:true}));
+ if(typeof vscode.trae?.registerMcpServerDefinition!=='function'||typeof vscode.icube?.defineComponent!=='function'){socket.send(JSON.stringify({ready:true,compatible:false}));return;}
+ socket.send(JSON.stringify({ready:true,compatible:true}));
  await vscode.icube.defineComponent(renderer,{});
 }; exports.deactivate=close;
 `;
 }
 
-export function traeDesktopRendererSource(endpoint: string, workspace: string): string {
-  return `(async()=>{const endpoint=${JSON.stringify(endpoint)}, workspace=${JSON.stringify(workspace)};\n` + String.raw`
+export function traeDesktopRendererSource(endpoint: string, workspace: string, version = '3.4.18'): string {
+  if (!TRAE_CN_DESKTOP_VERSIONS.some(supported => supported === version)) throw new Error('此 TRAE CN 版本没有可用的桌面连接');
+  const modules = rendererModules[version as keyof typeof rendererModules];
+  return `(async()=>{const endpoint=${JSON.stringify(endpoint)}, workspace=${JSON.stringify(workspace)}, modules=${JSON.stringify(modules)};\n` + String.raw`
 const socket=new WebSocket(endpoint),owned=new Map(),streams=new Map(),models=new Map(),agents=new Set(),turnIds=new Map(),active=new Set(),inflight=new Map();let client,api,req,container,nativeWindow,releasing=false,releasePromise,turnEpoch=0;
 const send=value=>{if(socket.readyState===1)socket.send(JSON.stringify(value));};
 const object=v=>v&&typeof v==='object'&&!Array.isArray(v);
@@ -37,7 +47,17 @@ const safeError=e=>'TRAE CN native request failed'+(typeof e?.code==='number'?' 
 const call=async(service,method,data,context={})=>{const result=await client.request({service,method,data,context,timeout:30000});if(result?.code!==0)throw Object.assign(Error('Native request failed'),{code:result?.code});return result.data;};
 const context=id=>({workspace_folder:workspace,project_id:owned.get(id),chat_session_id:id,confirm_config:{mode:'default',auto_run:{command:{deny_list:[]},protect_delete_file:true},auto_review:{mode:'default'}}});
 const check=id=>{if(typeof id!=='string'||!owned.has(id))throw Error('Session is not owned by this companion');};
-const sanitizeModel=m=>{const id=[m.config_source,m.provider||'-',m.name].join('|');models.set(id,m);return{id,name:m.name,display_name:m.display_name,status:m.status,config_source:m.config_source,provider:m.provider,is_default:m.is_default,reasoning_effort_config:m.reasoning_effort_config};};
+const buildModel=(m,effort)=>req(modules.model).j(m,m.name,effort,false);
+const readEffort=custom=>custom?.reasoning_effort_level??custom?.reasoning_effort;
+const effortConfig=m=>{
+ const native=modules.effort?req(modules.effort):undefined,config=m.reasoning_effort_config;
+ const options=native?native.VZ(m):config?.support_thinking===true?config.options:undefined;
+ if(!Array.isArray(options)||!options.length)return;
+ const allowed=options.filter(value=>typeof value==='string'&&readEffort(buildModel(m,value))===value);
+ const default_level=native?native.qz(m,undefined):config.default_level;
+ if(allowed.includes(default_level))return{support_thinking:true,options:allowed,default_level};
+};
+const sanitizeModel=m=>{const id=[m.config_source,m.provider||'-',m.name].join('|');models.set(id,m);return{id,name:m.name,display_name:m.display_name,status:m.status,config_source:m.config_source,provider:m.provider,is_default:m.is_default,reasoning_effort_config:effortConfig(m)};};
 const catalog=async()=>{models.clear();const auth=container.resolveOrUndefined('IICubeAuthService');const status=auth?.getCurrentLoginStatusSync?.();if(status!=='trae'&&status!=='bytedance')return{loggedIn:false,models:[]};const data=await call('model','model_list',{});const result=[];const walk=(v,depth)=>{if(depth>6)return;if(Array.isArray(v)){for(const item of v)walk(item,depth+1);}else if(object(v)){if(typeof v.name==='string'&&('config_source'in v||'provider'in v)){const m=sanitizeModel(v);if(!result.some(x=>x.id===m.id))result.push(m);}else for(const value of Object.values(v))walk(value,depth+1);}};walk(data?.model_list??data,0);return{loggedIn:true,models:result};};
 const unwrap=value=>{if(typeof value?.code==='number'){if(value.code!==0)throw Object.assign(Error('Native operation failed'),{code:value.code});return value.data;}return value;};
 const terminal=s=>[4,5,6].includes(s);
@@ -67,8 +87,9 @@ socket.addEventListener('message',async e=>{let frame;try{frame=JSON.parse(e.dat
  else if(frame.method==='recover'){check(p.sessionId);const read=async()=>{const s=unwrap(await api.chat.getSession({chat_session_id:p.sessionId}));if(s?.chat_session_id!==p.sessionId||s.local_project_id!==owned.get(p.sessionId))throw Error('Stored session ownership mismatch');return s;};let session=await read();if(!terminal(session.status)){const messages=unwrap(await api.chat.getMessages({chat_session_id:p.sessionId,page_size:50}));const user=newestUser(messages?.items);if(typeof user?.message_id!=='string')throw Error('Cannot identify the pending native user turn');turnIds.set(p.sessionId,user.message_id);active.add(p.sessionId);await stop(p.sessionId);session=await read();}const remaining=[];if(terminal(session.status)){for(const agent_id of p.agentIds||[]){if(typeof agent_id!=='string'||!/^[\w:-]{1,200}$/.test(agent_id))throw Error('Invalid owned cleanup record');try{await call('agent','delete',{agent_id});}catch{remaining.push(agent_id);}}}result={recovered:terminal(session.status),status:session.status,pendingAgentIds:remaining};}
  else if(frame.method==='prompt'){
   check(p.sessionId);if(releasing)throw Error('Companion is closing');if(streams.has(p.sessionId)||inflight.has(p.sessionId))throw Error('Session already running');const epoch=turnEpoch;let finishPrompt;inflight.set(p.sessionId,new Promise(resolve=>{finishPrompt=resolve;}));try{await nativeWindow.setBackgroundThrottling(false);if(!models.size)await catalog();if(releasing)throw Error('Companion is closing');const model=models.get(p.modelId);if(!model)throw Error('Model unavailable');
-  const config=model.reasoning_effort_config;if(p.effort!==undefined&&(!config?.support_thinking||!config.options?.includes(p.effort)))throw Error('Unsupported reasoning effort');
-  const custom=req(35960).j(model,model.name,p.effort,false);
+  if(p.effort!==undefined&&!effortConfig(model)?.options.includes(p.effort))throw Error('Unsupported reasoning effort');
+  const custom=buildModel(model,p.effort);
+  if(custom?.config_name!==model.name||(p.effort!==undefined&&readEffort(custom)!==p.effort))throw Error('Unconfirmed native model configuration');
   const agent={type:'custom',name:'Dopi Canvas '+p.sessionId.slice(-8),prompt:p.instructions,built_in_tool_list:[],mcp_list:p.serverId?[{name:p.serverId,type_:'Whitelist',disabled_tools:[]}]:[],can_be_sub_agent:false,model:{name:model.name}};
   const created=await call('agent','create',agent,context(p.sessionId));const agentId=created?.agent_id;if(typeof agentId!=='string'||!agentId)throw Error('Invalid native agent');agents.add(agentId);if(releasing)throw Error('Companion is closing');
   const query=[{type:'text',data:{content:p.message}}];
@@ -87,10 +108,14 @@ socket.addEventListener('message',async e=>{let frame;try{frame=JSON.parse(e.dat
  }catch(error){send({id:frame?.id,error:safeError(error)});}});
 socket.addEventListener('close',()=>{void release().catch(()=>{});});
 await new Promise((resolve,reject)=>{socket.addEventListener('open',resolve,{once:true});socket.addEventListener('error',reject,{once:true});});
-try{const mod=await import('@byted-icube/ai-modules-chat/dist/index.mjs');req=mod.__webpack_require__;container=req(49091).m.getInstance();if(!container.isInitialized())throw Error('Container not initialized');
+try{const mod=await import('@byted-icube/ai-modules-chat/dist/index.mjs');req=mod.__webpack_require__;container=req(modules.container).m.getInstance();if(!container.isInitialized())throw Error('Container not initialized');
 // The native service is scoped to THIS companion window. Never enumerate/minimize the user's other TRAE windows.
 nativeWindow=container.resolveOrUndefined('nativeHostService');if(!Number.isInteger(nativeWindow?.windowId)||nativeWindow.windowId<=0||typeof nativeWindow.minimizeWindow!=='function'||typeof nativeWindow.setBackgroundThrottling!=='function')throw Error('Background window control unavailable');
 await nativeWindow.setBackgroundThrottling(false);await nativeWindow.minimizeWindow({targetWindowId:nativeWindow.windowId});
-const connection=container.resolveOrUndefined('IICubeAiChatConnectionService');client=await connection.getDefaultClient();api=req(57216).mc.getInstance().resolve(req(58240).u).getClient();if(typeof client.request!=='function'||typeof api.chat?.sendMessage!=='function'||typeof api.chat?.subscribe!=='function'||typeof api.project?.createProject!=='function'||typeof req(35960).j!=='function')throw Error('Protocol unavailable');send({ready:true,compatible:true});}catch{send({ready:true,compatible:false});}
+if(typeof container.resolveOrUndefined('IICubeAuthService')?.getCurrentLoginStatusSync!=='function'){send({ready:true,compatible:false,reason:'login-unavailable'});return;}
+const connection=container.resolveOrUndefined('IICubeAiChatConnectionService');client=await connection.getDefaultClient();api=req(modules.service).mc.getInstance().resolve(req(modules.api).u).getClient();
+const requiredChatMethods=['createSession','getSession','getMessages','sendMessage','subscribe','stopSession','sendUserDecision'];
+if(typeof client.request!=='function'||requiredChatMethods.some(method=>typeof api.chat?.[method]!=='function')||typeof api.project?.createProject!=='function'||typeof req(modules.model).j!=='function'||(modules.effort&&(typeof req(modules.effort).VZ!=='function'||typeof req(modules.effort).qz!=='function')))throw Error('Protocol unavailable');
+send({ready:true,compatible:true});}catch{send({ready:true,compatible:false});}
 })().catch(()=>{});`;
 }

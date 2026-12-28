@@ -214,7 +214,7 @@ export function reconcileDirectorPromptReferences(identity?: { deliveryKey: stri
       let sourceId = voice.currentCanvas ? voice.nodeId : importedVoices.get(voice.key)
       if (!sourceId) {
         const audio = referenceAssetNode(voice, currentTarget, useGenerationCanvasStore.getState().nodes)
-        latest.restoreGraph([audio], [])
+        latest.restoreGraph([audio], [], { origin: 'creation' })
         importedVoices.set(voice.key, audio.id)
         sourceId = audio.id
       }

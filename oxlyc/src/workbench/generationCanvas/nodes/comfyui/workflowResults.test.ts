@@ -32,6 +32,17 @@ function expectNoOverlap(nodes: readonly GenerationCanvasNode[]) {
   }
 }
 
+it('skips retired files in saved workflow snapshots and keeps adjacent images', () => {
+  canvas.getState().restoreSnapshot({ nodes: [parent], edges: [], groups: [] })
+  const snapshot = workflow([
+    { id: 'image', nodeId: 'out', kind: 'image', url: 'result.png' },
+    { id: 'old', nodeId: 'out', kind: 'model3d', url: 'legacy.glb' },
+  ])
+  expect(applyWorkflowResults(scope, snapshot)).toBe(true)
+  expect(canvas.getState().nodes.slice(1).map(n => n.result?.url)).toEqual(['result.png'])
+  expect(applyWorkflowResults(scope, snapshot)).toBe(false)
+})
+
 it('places only new ComfyUI outputs, leaving existing results and nearby cards in place', () => {
   const obstacle: GenerationCanvasNode = { id: 'existing', kind: 'image', title: 'still', categoryId: 'shots',
     position: { x: canvasLayoutSize(parent).width + NODE_RENDER_SAFETY, y: 0 } }

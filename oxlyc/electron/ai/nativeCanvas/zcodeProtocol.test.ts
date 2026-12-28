@@ -9,7 +9,7 @@ const selected = { providerId: 'local', modelId: 'model-a' };
 const sessionId = 'sess_test';
 const server = { type: 'http' as const, name: 'canvas', url: 'http://127.0.0.1:1010/mcp', headers: [] };
 
-function fixture() {
+function fixture(rejectStop = false) {
   const signal = new AbortController();
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(),
     stderr: new PassThrough(), kill: vi.fn(), exitCode: null, signalCode: null });
@@ -17,7 +17,9 @@ function fixture() {
   const model = { ...selected, options: { reasoningLevel: 'enabled' } };
   const snapshot = {
     session: { sessionId, workspace: { workspaceKey: 'canvas', workspacePath: process.cwd() }, mode: 'build' },
-    settings: { model: { current: model, available: [{ ref: selected, reasoning: { defaultLevel: 'enabled' } }] } },
+    settings: { model: { current: model, available: [{ ref: selected, reasoning: {
+      defaultLevel: 'enabled', levels: [{ value: 'enabled' }, { value: 'disabled' }],
+    } }] } },
   };
   const emit = (frame: AcpFrame) => child.stdout.write(JSON.stringify(frame) + '\n');
   const event = (type: string, payload: AcpJson, extra?: AcpJson) => emit({ method: 'session/event',
@@ -50,7 +52,7 @@ function fixture() {
     } else if (method === 'session/setModel') {
       snapshot.settings.model.current = params!.model as typeof model;
       emit({ id, result: snapshot });
-    } else if (method === 'session/stop') emit({ id, result: {} });
+    } else if (method === 'session/stop') emit(rejectStop ? { id, error: { message: 'stop failed' } } : { id, result: {} });
     else emit({ id, error: { message: 'unknown method' } });
   });
   return { signal, child, input, launch, requests, snapshot, onPrompt, send, event, emit };
@@ -110,6 +112,14 @@ it('probes without a turn and never submits on relay failure or an unsupported a
   expect(unsupported.launch).not.toHaveBeenCalled();
 });
 
+it('refuses a stale reasoning level before a permissive server can echo the unadvertised value', async () => {
+  const f = fixture();
+  await expect(runZCodeProtocol({ ...f.input, sessionId, model: { ...selected, options: { reasoningLevel: 'max' } } }))
+    .rejects.toThrow('不支持推理强度');
+  expect(f.requests.some(frame => frame.method === 'session/setModel')).toBe(false);
+  expect(f.onPrompt).not.toHaveBeenCalled();
+});
+
 it('never sends to a stale default after the selected model has been removed from ZCode', async () => {
   const f = fixture();
   f.snapshot.settings.model.available.length = 0;
@@ -134,6 +144,16 @@ it('asks once for a scoped tool, denies unrelated tools, and stops the native se
   f.signal.abort();
   await expect(result).rejects.toThrow('已停止');
   expect(f.requests.find(frame => frame.method === 'session/stop')?.params).toEqual({ sessionId });
+});
+
+it('does not report a confirmed cancellation if session/stop fails', async () => {
+  const f = fixture(true);
+  f.onPrompt.mockImplementation(() => {});
+  const result = runZCodeProtocol(f.input);
+  await vi.waitFor(() => expect(f.input.onSubmitted).toHaveBeenCalledOnce());
+  f.signal.abort();
+  await expect(result).rejects.toThrow('未确认停止');
+  expect(f.requests.filter(frame => frame.method === 'session/send')).toHaveLength(1);
 });
 
 it('only passes scoped relay reads for the live session, exact turn and a single request', async () => {

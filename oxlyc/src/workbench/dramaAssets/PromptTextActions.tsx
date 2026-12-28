@@ -1,3 +1,4 @@
+import { assetText } from './assetText'
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { IconMaximize, IconMinimize } from '@tabler/icons-react'
 import { copyTextToClipboard } from '../../utils/copyTextToClipboard'
@@ -19,7 +20,7 @@ export function CopyPrompt({ label, text, field }: TextProps) {
   }, [result])
   const current = result?.value === text ? result : undefined
   return <>
-    <button type="button" aria-label={'复制' + label} className="prompt-copy" disabled={!text.trim()}
+    <button type="button" aria-label={assetText('复制{0}', label)} className="prompt-copy" disabled={!text.trim()}
       onClick={async event => {
         const copied = await copyTextToClipboard(text, event.currentTarget.ownerDocument).catch(() => false)
         if (!copied && field?.current?.value === text) {
@@ -28,9 +29,9 @@ export function CopyPrompt({ label, text, field }: TextProps) {
         }
         setResult({ value: text, copied })
       }}>
-      <span role="status">{current?.copied ? '已复制' : '复制'}</span>
+      <span role="status">{current?.copied ? assetText('已复制') : assetText('复制')}</span>
     </button>
-    {current && !current.copied && <small role="alert">无法写入剪贴板，请使用系统复制快捷键。</small>}
+    {current && !current.copied && <small role="alert">{assetText('无法写入剪贴板，请使用系统复制快捷键。')}</small>}
   </>
 }
 
@@ -55,12 +56,12 @@ function ExpandedPrompt({ label, text, field, onChange, close }: TextProps & { c
       }
     }
   }, [field])
-  return <dialog ref={modal} className="drama-expanded-prompt" aria-label={'放大查看' + label}
+  return <dialog ref={modal} className="drama-expanded-prompt" aria-label={assetText('放大查看{0}', label)}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); close() }}>
     <div className="drama-writing-field-heading">
-      <strong>{label}</strong><small>{text.length.toLocaleString()} 字符</small>
+      <strong>{label}</strong><small>{text.length.toLocaleString()} {assetText('字符')}</small>
       <CopyPrompt text={text} label={label} field={editor} />
-      <button type="button" onClick={close}><IconMinimize size={15} aria-hidden />收起</button>
+      <button type="button" onClick={close}><IconMinimize size={15} aria-hidden />{assetText('收起')}</button>
     </div>
     <textarea ref={editor} aria-label={label} readOnly={!onChange} value={text}
       onChange={onChange && (event => onChange(event.target.value))} />
@@ -71,8 +72,8 @@ export function PromptTextActions(props: TextProps) {
   const [expanded, setExpanded] = useState(false)
   return <>
     <CopyPrompt {...props} />
-    <button type="button" aria-label={'放大' + props.label} aria-haspopup="dialog"
-      onClick={() => setExpanded(true)}><IconMaximize size={14} aria-hidden />放大</button>
+    <button type="button" aria-label={assetText('放大{0}', props.label)} aria-haspopup="dialog"
+      onClick={() => setExpanded(true)}><IconMaximize size={14} aria-hidden />{assetText('放大')}</button>
     {expanded && <ExpandedPrompt {...props} close={() => setExpanded(false)} />}
   </>
 }

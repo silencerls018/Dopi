@@ -44,7 +44,7 @@ const FILTER_ICONS: Partial<Record<AssetBrowserTab, DotMatrixIconName>> = {
 export function CanvasOrbBoard({ view, audioLibrary = false, revealRequest, appearance = DEFAULT_CANVAS_APPEARANCE, onBack }: {
   view: Exclude<OrbView, 'all'>; audioLibrary?: boolean; appearance?: CanvasAppearance; onBack: () => void
   revealRequest?: AudioRevealTarget
-}): JSX.Element {
+}): React.JSX.Element {
   const nodes = useGenerationCanvasStore((s) => s.nodes)
   const canvases = useProjectCanvasStore((s) => s.canvases)
   const activeId = useProjectCanvasStore((s) => s.activeCanvasId)
@@ -78,7 +78,7 @@ function OrbBoardContent({ view, audioLibrary, appearance, onBack, projectId, as
   deleteAssets: ReturnType<typeof useAssetDeletion>
   deletingAudio: number
   arrivals: ReturnType<typeof useAudioLibraryArrivals>
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const tabs = audioLibrary ? AUDIO_FILTERS : ORB_MEDIA_FILTERS
   const label = audioLibrary ? '声音' : ORB_LABELS[view]
@@ -103,7 +103,7 @@ function OrbBoardContent({ view, audioLibrary, appearance, onBack, projectId, as
     const canvasId = asset.canvasId || useProjectCanvasStore.getState().activeCanvasId
     if (value) {
       try { await renameManagedAudioAsset(projectId, canvasId, asset, value) }
-      catch (error) { toast(String(error), 'error') }
+      catch (error) { toast(error instanceof Error ? error.message : String(error), 'error') }
     }
   }
   const removeAssets = async (targets: AssetRef[]) => {

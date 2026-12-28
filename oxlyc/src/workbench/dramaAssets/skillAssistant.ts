@@ -1,3 +1,4 @@
+import { flowLabel } from './assetFlowLabels'
 import { CANVAS_ASSISTANT_ID } from '../../../electron/shared/canvasAssistant'
 import type { CanvasAssistantAttachment } from '../../../electron/shared/canvasAttachments'
 import { assistantSessionKey } from '../ai/assistantRoles'
@@ -37,7 +38,7 @@ export async function requestSkillWorkDraft(input: {
     if (!delta || signal.aborted || now - lastReport < 1000) return
     lastReport = now
     if (input.onReplyProgress) input.onReplyProgress(text.length)
-    else onStatus(`正在接收 ${writer} 回复（已收到 ${text.length} 个字符）`)
+    else onStatus(flowLabel('正在接收 {0} 回复（已收到 {1} 个字符）', writer, text.length))
   }
   const hostReadsDraft = !!input.draftToken && !!input.boundSkill && choice.kind === 'hermes'
   const message = input.sceneReview || input.writingSkillName || hostReadsDraft ? input.prompt
@@ -74,7 +75,7 @@ export async function requestSkillWorkDraft(input: {
       signal.throwIfAborted()
       return result.text
     }
-    if (choice.kind !== 'hermes') throw new Error('请选择拆解智能体')
+    if (choice.kind !== 'hermes') throw new Error(flowLabel('请选择拆解智能体'))
     // Breakdown already supplied the files under its draft lease. Standalone asset
     // previews use the same verified reader, without requiring a model tool call.
     const skill = input.draftToken ? undefined : input.boundSkill

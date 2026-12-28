@@ -9,6 +9,9 @@ await withProductionFixture('tests/ux/canvas-node-interactions.fixture.tsx', 'ca
     const sample = canvas.getState().nodes[0]
     const nodes = Array.from({ length: 1000 }, (_, i) => ({
       ...sample, id: 'node-' + i, title: '场记 ' + i, position: { x: 120 + i * 400, y: 120 },
+      // The fixture serves a 1x1 PNG. Don't count asynchronous image measurements as title commits.
+      meta: { ...sample.meta, imageWidth: 1, imageHeight: 1, imageAspectRatio: 1 },
+      result: { ...sample.result, width: 1, height: 1 },
     }))
     canvas.getState().restoreSnapshot({ nodes, edges: [], groups: [], selectedNodeIds: [] })
     await setCanvasPerformanceMode(true)

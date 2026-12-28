@@ -14,6 +14,8 @@ import {
   nodeSelectedModelAddress,
   removePreviousControlParams,
   videoAspectDefaultPatch,
+  VIDEO_DURATION_KEYS,
+  VIDEO_RESOLUTION_KEYS,
   type DynamicModelControl,
 } from './controls/parameterControlModel'
 import { applyArchetypeModeSwitch, defaultArchetypeModeId, initialImageInputMode } from './controls/archetypeMeta'
@@ -24,6 +26,7 @@ import { crewVideoPromptDuration } from '../../../../electron/kanban/swsPromptLa
 import { markdownDurationSetting, videoSecondsValue } from './markdownVideoSettings'
 import { parameterGroup } from './groupedParameterModel'
 import { applyVideoDurationFromTitle } from './videoDurationFromTitle'
+import { transferVideoSettings, type VideoAdjustment } from './videoSettingTransfer'
 
 export type BuildNodeModelChangePatchInput = {
   node: GenerationCanvasNode
@@ -51,15 +54,22 @@ function userAspectRatio(meta: Record<string, unknown>, controls: readonly Dynam
   return null
 }
 
+// Callers that only need a node patch must never persist UI notifications.
+export function buildNodeModelChangePatch(input: BuildNodeModelChangePatchInput) {
+  return { meta: buildNodeModelChange(input).meta }
+}
+
+export type ModelChange = { meta: Record<string, unknown>; adjustments: VideoAdjustment[] }
+
 /** Single source of truth for both the per-node picker and bulk model changes. */
-export function buildNodeModelChangePatch({
+export function buildNodeModelChange({
   node,
   nodes,
   edges,
   modelOptions,
   value,
   vendor,
-}: BuildNodeModelChangePatchInput): { meta: Record<string, unknown> } {
+}: BuildNodeModelChangePatchInput): ModelChange {
   const currentMeta = node.meta || {}
   const currentAddress = nodeSelectedModelAddress(currentMeta)
   const currentOption = findModelOptionByIdentifier(
@@ -74,6 +84,11 @@ export function buildNodeModelChangePatch({
   const preferred = (isImageLike || isVideoLike) && !currentMeta.pendingCharacterTurnaroundDefaults
     ? userAspectRatio(currentMeta, previousControls) : null
   const carried = removePreviousControlParams(currentMeta, previousControls)
+  if (isVideoLike && currentAddress.modelKey) {
+    // A disconnected vendor may no longer supply the old controls or all of their aliases.
+    for (const key of [...VIDEO_DURATION_KEYS, ...VIDEO_RESOLUTION_KEYS]) delete carried[key]
+    if (!previousControls.length && typeof carried.quality === 'string' && /^\d+\s*[pk]$/i.test(carried.quality)) delete carried.quality
+  }
   // A manual selection also supersedes a pending choice from a cold catalog.
   delete carried.pendingGenerationChoice
   if (currentMeta.modelVendor === 'elevenlabs' && (currentMeta.modelKey !== nextOption?.modelKey || nextOption?.vendor !== 'elevenlabs')) {
@@ -92,8 +107,8 @@ export function buildNodeModelChangePatch({
   // With a saved choice, only the final active mode should supply ratio values.
   // Clearing aliases afterwards can also erase a separate size=2K resolution.
   const initialControls = preferred ? controls.filter(control => !isAspectControl(control)) : controls
-  // The first assignment fills gaps in a draft. Only switching an existing
-  // model should discard the previous model's parameter values.
+  // Fill gaps in a draft. When switching, start from the target defaults and
+  // transfer compatible video parameters after the final mode is known.
   const defaultPatch = !currentAddress.modelKey
     ? initialPatchForControls(initialControls, carried)
     : defaultPatchForControls(initialControls)
@@ -147,6 +162,13 @@ export function buildNodeModelChangePatch({
     if (promotedModeId) nextMeta = applyArchetypeModeSwitch(nextMeta, nextArchetype, promotedModeId)
   }
 
+  const scripted = isVideoLike ? crewVideoPromptDuration(currentMeta, node.prompt ?? '') : undefined
+  if (isVideoLike && currentAddress.modelKey && nextOption && videoDefault) {
+    return transferVideoSettings({
+      node, previousControls, nextMeta, option: nextOption, preferred, orientation: videoDefault, scriptedSeconds: scripted,
+    })
+  }
+
   // The actual ratio control can change with references, mode or vendor. Resolve it last.
   if (preferred) {
     const rendered = resolveRenderedControls(nextOption, nextMeta, isImageLike, isVideoLike)
@@ -162,7 +184,6 @@ export function buildNodeModelChangePatch({
     }
   }
 
-  const scripted = isVideoLike ? crewVideoPromptDuration(currentMeta, node.prompt ?? '') : undefined
   if (scripted !== undefined) {
     const previousDuration = previousControls.find(control => parameterGroup(control) === 'duration')
     const previousValue = previousDuration ? currentMeta[previousDuration.key] : undefined
@@ -171,5 +192,16 @@ export function buildNodeModelChangePatch({
     const duration = markdownDurationSetting(rendered, requested)
     if (duration?.seconds === requested) Object.assign(nextMeta, duration.patch)
   }
-  return { meta: applyCharacterTurnaroundDefaults(applyVideoDurationFromTitle(node, nextMeta, nextOption), nextOption) }
+  return { meta: applyCharacterTurnaroundDefaults(applyVideoDurationFromTitle(node, nextMeta, nextOption), nextOption), adjustments: [] }
+}
+
+/** Variants share a model row. Compare their effective controls without resetting the current input mode. */
+export function videoVariantChange(
+  node: GenerationCanvasNode, nextMeta: Record<string, unknown>, option: ModelOption | null,
+  orientation: '16:9' | '9:16',
+): ModelChange {
+  if (!option || !isVideoLikeGenerationNodeKind(node.kind)) return { meta: nextMeta, adjustments: [] }
+  const previousControls = resolveRenderedControls(option, node.meta || {}, false, true)
+  const preferred = userAspectRatio(node.meta || {}, previousControls)
+  return transferVideoSettings({ node, previousControls, nextMeta, option, preferred, orientation })
 }

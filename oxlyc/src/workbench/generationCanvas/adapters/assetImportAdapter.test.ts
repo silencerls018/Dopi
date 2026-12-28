@@ -70,7 +70,7 @@ describe('importLocalMediaFilesToGenerationCanvas', () => {
     const node = useGenerationCanvasStore.getState().nodes[0]
     expect(node.title).toBe('海边.png')
     for (const editable of [true, false]) {
-      const html = renderToStaticMarkup(createElement(CanvasNodeTitle, { nodeId: node.id, value: node.title, editable }))
+      const html = renderToStaticMarkup(createElement(CanvasNodeTitle, { node, editable }))
       expect(html).toContain('>海边.png</span>')
     }
     expect(useGenerationCanvasStore.getState().nodes[0].title).toBe('海边.png')

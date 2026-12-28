@@ -14,7 +14,7 @@ const refreshedByAssetEvent = () => {}
 export default function NodeAudioToolbar({ node, visible, downloading, onDownload, onOpenProvenance }: {
   node: GenerationCanvasNode; visible: boolean; downloading: boolean
   onDownload: (event: React.MouseEvent) => void; onOpenProvenance: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const projectId = useProjectCanvasStore(state => state.projectId)
   const trim = useAudioTrimDialog(projectId, refreshedByAssetEvent)

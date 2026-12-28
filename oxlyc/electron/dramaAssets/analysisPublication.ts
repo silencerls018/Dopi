@@ -3,6 +3,8 @@ import { updateVisualAnalysis } from '../shared/drama/visualAnalysis'
 import { assetNeedsWriting, importDramaMasterTable, type DramaAsset, type DramaLibrary } from '../shared/drama/model'
 import { splitBreakdownUnits, type BreakdownUnit } from '../shared/drama/originalBreakdownUnits'
 import { linkKnownCanvases } from '../shared/drama/sceneCanvasLinks'
+import { readPublicationMode, type AnalysisPublicationMode, type AnalysisPublicationReceipt } from '../shared/drama/publicationMode'
+import { priorReplacement, replacementDocument } from './analysisReplacement'
 import { reconcileAnalysisIdentities } from './analysisIdentity'
 import { notifyAnalysisCardsPublished } from './analysisEvents'
 import { readBoundAnalysisSource } from './analysisSource'
@@ -82,9 +84,11 @@ export function appendAnalysisCards(incoming: DramaLibrary, previous?: DramaLibr
   return { library, added: cards.size - existing.size, reviewCount: review.size }
 }
 
-export function publishAnalysisCards(root: string, projectId: string, id: unknown, revision: unknown, assertActive?: () => void) {
+export function publishAnalysisCards(root: string, projectId: string, id: unknown, revision: unknown, assertActive?: () => void,
+  requested: AnalysisPublicationMode = 'append', expectedLibraryRevision?: number): Promise<AnalysisPublicationReceipt & { task: AnalysisTask }> {
   return withAnalysisLock(root, async () => {
     assertActive?.()
+    const mode = readPublicationMode(requested)
     const task = requireAnalysis(root, projectId, id)
     const current = readDramaDocument(root, projectId)
     const doc = current.document
@@ -94,16 +98,34 @@ export function publishAnalysisCards(root: string, projectId: string, id: unknow
         !Array.isArray(previous.assets) || !Array.isArray(previous.scenes) || !doc.layout || !doc.generation)))
       throw new Error('资产库文件格式无法识别，请从项目备份恢复。')
     if (task.revision !== revision) throw new Error('分析草稿已变化，请先读取最新状态。')
-    if (applied.includes(task.taskId))
-      return { task, added: 0, reviewCount: 0, total: previous?.assets.filter(a => !a.archived).length ?? 0, alreadyPublished: true }
-    if (task.status === 'ready') throw new Error('完整工作稿请在全剧资产库预览并确认入库。')
-    if (task.status !== 'analysis' || task.mode !== 'analysis' || !task.raw || !task.total ||
+    const prior = priorReplacement(current, task, mode)
+    const empty = { preservedCards: 0, preservedImages: 0, unmatchedCards: 0 }
+    if (applied.includes(task.taskId) && (mode === 'append' || (prior && applied.length === 1))) {
+      return { task, ...(prior ?? empty), mode, libraryRevision: current.revision, added: 0, reviewCount: 0,
+        total: previous?.assets.filter(a => !a.archived).length ?? 0, alreadyPublished: true }
+    }
+    if (expectedLibraryRevision !== undefined && expectedLibraryRevision !== current.revision)
+      throw new Error('资产库已更新，请重新核对最新的卡片和图片再入库。')
+    if (mode !== 'append' && !task.isWhole) throw new Error('整剧替换需要全剧范围的拆解结果。分场分析可选择追加。')
+    if (task.status === 'ready' && mode === 'append') throw new Error('完整工作稿请在全剧资产库预览并确认入库。')
+    const complete = task.status === 'ready' ? !!task.html : task.status === 'analysis' && task.mode === 'analysis'
+    if (!complete || !task.raw || !task.total ||
         task.completed !== task.total || task.failedFinal || task.failedUnit || task.error)
       throw new Error('请先完成全部剧本分段的拆解和校验。')
     const { script, canvases } = verifyTaskScript(root, task)
-    const incoming = importDramaMasterTable(task.raw, undefined, true)
+    const incoming = importDramaMasterTable(task.raw, undefined, task.status === 'analysis')
     if (!incoming.assets.length || !incoming.scenes.length) throw new Error('分析草稿中没有可入库的资产。')
-    if (!incoming.assets.some(assetNeedsWriting)) throw new Error('提示词已齐，请先校核工作稿并预览入库。')
+    if (task.status === 'analysis' && !incoming.assets.some(assetNeedsWriting)) throw new Error('提示词已齐，请先校核工作稿并预览入库。')
+    if (mode !== 'append') {
+      const { library, added, reviewCount } = appendAnalysisCards(incoming)
+      const next = replacementDocument(root, current, task, library, script, canvases, mode)
+      assertActive?.()
+      const saved = writeDramaDocument(root, projectId, current.revision, next)
+      if (!saved.ok) throw new Error('资产库刚刚更新，请刷新后重试。')
+      notifyAnalysisCardsPublished(projectId)
+      return { task, mode, ...next.replacement.stats, added, reviewCount, libraryRevision: saved.revision,
+        total: library.assets.filter(a => !a.archived).length, alreadyPublished: false }
+    }
     const { library, added, reviewCount } = appendAnalysisCards(incoming, previous)
     const links = doc?.sceneCanvases as Record<string, string> | undefined
     // Keep the checked HTML source separate. A promptless list uses the editable library report.
@@ -115,6 +137,7 @@ export function publishAnalysisCards(root: string, projectId: string, id: unknow
     })
     if (!saved.ok) throw new Error('资产库刚刚更新，请刷新后重试。')
     notifyAnalysisCardsPublished(projectId)
-    return { task, added, reviewCount, total: library.assets.filter(a => !a.archived).length, alreadyPublished: false }
+    return { task, mode, ...empty, added, reviewCount, libraryRevision: saved.revision,
+      total: library.assets.filter(a => !a.archived).length, alreadyPublished: false }
   })
 }

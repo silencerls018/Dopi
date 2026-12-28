@@ -1,17 +1,16 @@
 import type { GenerationCanvasEdge, GenerationCanvasNode } from '../model/generationCanvasTypes'
+import { canvasNodesById } from '../model/canvasNodesById'
 import { resolveReferencePanel } from './referenceNumbering'
 
 type Thumbnail = { url: string | null; mentionUrl?: string; kind: 'image' | 'video' | 'audio'; label: string }
 const EMPTY_EDGES: GenerationCanvasEdge[] = []
-const nodeIndexes = new WeakMap<GenerationCanvasNode[], Map<string, GenerationCanvasNode>>()
 const edgeIndexes = new WeakMap<GenerationCanvasEdge[], Map<string, GenerationCanvasEdge[]>>()
 const presentations = new WeakMap<GenerationCanvasNode, { incoming: GenerationCanvasEdge[]; sources: (GenerationCanvasNode | undefined)[]; shotNodes?: GenerationCanvasNode[]; thumbnails: Thumbnail[] }>()
 
 /** Share graph indexes, then resolve only this node's inputs. Unrelated progress
  * updates reuse the same thumbnail array and do not repaint inactive editors. */
 export function inlineReferencePresentation(node: GenerationCanvasNode, nodes: GenerationCanvasNode[], edges: GenerationCanvasEdge[]): Thumbnail[] {
-  let byId = nodeIndexes.get(nodes)
-  if (!byId) { byId = new Map(nodes.map(item => [item.id, item])); nodeIndexes.set(nodes, byId) }
+  const byId = canvasNodesById(nodes)
   let byTarget = edgeIndexes.get(edges)
   if (!byTarget) {
     byTarget = new Map()

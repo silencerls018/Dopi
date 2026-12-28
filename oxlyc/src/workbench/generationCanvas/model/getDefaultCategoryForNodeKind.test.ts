@@ -5,8 +5,8 @@ describe('getDefaultCategoryForNodeKind', () => {
   it('character → cast（角色）', () => {
     expect(getDefaultCategoryForNodeKind('character')).toBe('cast')
   })
-  it('场景资产类 kind 归 scene（scene/panorama/scene3d）', () => {
-    for (const kind of ['scene', 'panorama', 'scene3d'] as const) {
+  it('旧项目中的场景资产默认归入 scene 分组', () => {
+    for (const kind of ['scene', 'panorama', 'scene3d', 'model3d'] as const) {
       expect(getDefaultCategoryForNodeKind(kind)).toBe('scene')
     }
   })

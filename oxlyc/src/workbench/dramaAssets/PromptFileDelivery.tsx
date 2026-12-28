@@ -1,3 +1,4 @@
+import { assetText } from './assetText'
 import { useState } from 'react'
 import { getDesktopBridge } from '../../desktop/bridge'
 import type { DramaPromptFile } from '../../../electron/shared/drama/promptMarkdown'
@@ -14,7 +15,7 @@ export function PromptFileDelivery({ projectId, library, file }: {
     setError('')
     try {
       const workspace = getDesktopBridge()?.workspace
-      if (!workspace || !(await workspace.revealFile({ projectId, relativePath: saved })).ok) throw new Error('找不到已保存的文件。')
+      if (!workspace || !(await workspace.revealFile({ projectId, relativePath: saved })).ok) throw new Error(assetText('找不到已保存的文件。'))
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
   }
   async function download() {
@@ -22,9 +23,9 @@ export function PromptFileDelivery({ projectId, library, file }: {
     catch (e) { setError(e instanceof Error ? e.message : String(e)) }
   }
   return <div>
-    {saved && <button type="button" title={saved} onClick={() => void reveal()}>定位资产提示词.md</button>}
-    {(!saved || error) && <button type="button" onClick={() => void download()}>另存资产提示词 MD</button>}
-    {issue && <p role="alert">分析结果已保留，提示词文件尚未保存。{issue}</p>}
+    {saved && <button type="button" title={saved} onClick={() => void reveal()}>{assetText('定位资产提示词.md')}</button>}
+    {(!saved || error) && <button type="button" onClick={() => void download()}>{assetText('另存资产提示词 MD')}</button>}
+    {issue && <p role="alert">{assetText('分析结果已保留，提示词文件尚未保存。')}{issue}</p>}
     {error && <p role="alert">{error}</p>}
   </div>
 }

@@ -232,6 +232,7 @@ const Aurora = ({
   layers = 1,
   direction = 'top',
   mouseInteraction = true,
+  interactionStrength = 1,
   intro = true,
   opacity = 1,
   lightMode = false,
@@ -257,6 +258,7 @@ const Aurora = ({
     layers: clamp(Math.round(layers), 1, MAX_LAYERS),
     flip: direction === 'bottom' ? 1 : 0,
     mouseInteraction,
+    interactionStrength: clamp(interactionStrength, 0, 1),
     intro,
     opacity: clamp(opacity, 0, 1),
     lightMode,
@@ -341,7 +343,7 @@ const Aurora = ({
       gl.uniform1f(u.uBrightness, s.brightness);
       gl.uniform1i(u.uLayers, s.layers);
       gl.uniform1f(u.uFlip, s.flip);
-      gl.uniform3f(u.uPointer, state.px, state.py, state.reach);
+      gl.uniform3f(u.uPointer, state.px, state.py, state.reach * s.interactionStrength);
       gl.uniform1f(u.uReveal, 1 - Math.pow(1 - reveal, 3));
       gl.uniform1f(u.uOpacity, s.opacity);
       gl.uniform1f(u.uLightMode, s.lightMode ? 1 : 0);
@@ -400,7 +402,7 @@ const Aurora = ({
       pointer.y = event.clientY - rect.top;
       const wasInside = pointer.inside;
       pointer.inside = pointer.x >= 0 && pointer.y >= 0 && pointer.x <= rect.width && pointer.y <= rect.height;
-      if (pointer.inside && !wasInside) {
+      if (pointer.inside && !wasInside && state.reach < 0.02) {
         const s = settingsRef.current;
         state.px = (pointer.x - rect.width / 2) / Math.max(1, rect.height);
         state.py = s.flip ? 1 - pointer.y / Math.max(1, rect.height) : pointer.y / Math.max(1, rect.height);

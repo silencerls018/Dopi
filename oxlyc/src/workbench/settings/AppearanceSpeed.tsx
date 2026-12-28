@@ -10,7 +10,7 @@ export function AppearanceSpeed({ label, min, max, step, value, display, disable
   display: string
   disabled?: boolean
   onChange: (value: number) => void
-}): JSX.Element {
+}): React.JSX.Element {
   return (
     <label className="appearance-speed flex min-w-0 items-center gap-3 text-caption text-oxlyc-ink-60">
       <span className="shrink-0">{label}</span>

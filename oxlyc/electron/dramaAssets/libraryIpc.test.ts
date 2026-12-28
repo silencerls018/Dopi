@@ -142,7 +142,8 @@ it('chooses a local collection, resolves each same-named package independently a
   expect(inventory.entries.map(row => row.sourceType).sort()).toEqual(['folder', 'skill', 'zip'])
   expect(new Set(inventory.entries.map(row => row.id)).size).toBe(3)
   const local = inventory.entries.find(row => row.sourceType === 'folder')!.id
-  expect(inventory.projectDefault).toBe(local)
+  expect(inventory.projectDefault).toBe('')
+  expect(inventory.hasWritingSelection).toBe(false)
   const read = async () => await invoke('prompt-skill', local) as import('../shared/dramaSkill').DramaPromptSkill
   const first = await read()
   fs.appendFileSync(path.join(folder, 'SKILL.md'), '\n加入反光板')

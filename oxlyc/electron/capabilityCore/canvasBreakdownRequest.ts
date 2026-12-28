@@ -1,6 +1,7 @@
 import { isScriptHeading } from '../shared/drama/originalBreakdownUnits'
 import { canvasBreakdownShortcut, canvasMaterialGuidance } from '../shared/dramaAnalysisTool'
 import { isScriptFileOnly } from '../shared/scriptFileRequest'
+import { assetRefresh } from './canvasAssetRefresh'
 
 export type BreakdownSource = { title: string; attachmentId?: string; sourceCanvasId?: string; sourceNodeId?: string }
 export type BreakdownRequest = { command: string; script?: string; sources?: BreakdownSource[]; sourceNodeId?: string; scopeCommand?: string }
@@ -86,6 +87,9 @@ export function canvasBreakdownRequest(message: string): BreakdownRequest | unde
     script = body.slice(body.indexOf(lines[heading])).replace(/\s*\x60{3}\s*$/u, '')
   }
   const command = first.normalize('NFKC').trim()
+  const refresh = assetRefresh(command)
+  if (refresh?.rescan && (refresh.mode !== 'append' || !requestsBreakdownDraft(command)) &&
+    !isScriptFileOnly(command)) return { command, script }
   const text = command.replace(/\s+/gu, '')
     .replace(/(?:不(?:要|需要|用|必)?|无需|别|暂缓|稍后|之后再|晚点|以后再)(?:再|给我|先)?(?:生成图片|生成视频|出图|生图|写提示词|写词)|提示词(?:留空|先不写|不用写|以后再写)/gu, '')
   if ([outsideAction, hold, negative, limited, otherWork].some(test => test.test(text))) return

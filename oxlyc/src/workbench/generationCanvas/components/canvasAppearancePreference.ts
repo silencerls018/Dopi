@@ -6,15 +6,9 @@ export const CANVAS_BACKGROUND_STYLES = ['dots', 'grid', 'solid'] as const
 export type CanvasBackgroundStyle = (typeof CANVAS_BACKGROUND_STYLES)[number]
 
 export const CANVAS_BACKGROUND_COLORS = [
-  'default',
-  'warmGray',
-  'coolGray',
-  'paperWhite',
-  'mistGreen',
-  'mistBlue',
-  'lightPurple',
-  'lightPink',
-  'sand',
+  'default', 'graphite', 'coolGray', 'warmGray', 'paperWhite', 'sand',
+  'sage', 'mistGreen', 'jade', 'lagoon', 'mistBlue', 'inkBlue',
+  'indigo', 'lightPurple', 'plum', 'lightPink', 'wine', 'terracotta',
 ] as const
 export type CanvasBackgroundColor = (typeof CANVAS_BACKGROUND_COLORS)[number]
 // Settings and the random-background action share every available effect.
@@ -49,9 +43,20 @@ export const CANVAS_BACKGROUND_COLOR_VALUES: Record<CanvasBackgroundColor, strin
   lightPurple: 'var(--generation-canvas-color-light-purple)',
   lightPink: 'var(--generation-canvas-color-light-pink)',
   sand: 'var(--generation-canvas-color-sand)',
+  graphite: 'var(--generation-canvas-color-graphite)',
+  sage: 'var(--generation-canvas-color-sage)',
+  jade: 'var(--generation-canvas-color-jade)',
+  lagoon: 'var(--generation-canvas-color-lagoon)',
+  inkBlue: 'var(--generation-canvas-color-ink-blue)',
+  indigo: 'var(--generation-canvas-color-indigo)',
+  plum: 'var(--generation-canvas-color-plum)',
+  wine: 'var(--generation-canvas-color-wine)',
+  terracotta: 'var(--generation-canvas-color-terracotta)',
 }
 
 const STORAGE_KEY = 'oxlyc.canvas-appearance.v1'
+
+export const vesperFlight = preference<boolean>('oxlyc.canvas-light.v1.vesperCloud.flight', false, raw => raw === 'true')
 
 export const vesperCloudBrightness = preference<number>('oxlyc.canvas-light.v1.vesperCloud.brightness', 60, raw => {
   const value = Number(raw)

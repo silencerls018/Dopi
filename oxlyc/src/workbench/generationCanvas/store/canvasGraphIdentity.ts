@@ -29,12 +29,18 @@ export function sameCanvasValue(left: unknown, right: unknown, depth = 0): boole
 
 /** IPC clones the whole graph. Reuse records only after normalization, which can change
  * other nodes' references and edges in response to a single edit. */
-export function reuseCanvasRecords<T extends { id: string }>(previous: T[], normalized: T[]): T[] {
-  if (!previous.length) return normalized.length ? normalized : previous
+export function reuseCanvasRecords<T extends { id: string }>(
+  previous: T[], normalized: T[], onInserted?: (record: T) => void,
+): T[] {
+  if (!previous.length) {
+    if (onInserted) normalized.forEach(onInserted)
+    return normalized.length ? normalized : previous
+  }
   const byId = new Map(previous.map(record => [record.id, record]))
   let unchanged = previous.length === normalized.length
   const records = normalized.map((record, index) => {
     const old = byId.get(record.id)
+    if (!old) onInserted?.(record)
     byId.delete(record.id)
     const value = old && sameCanvasValue(old, record) ? old : record
     if (value !== previous[index]) unchanged = false

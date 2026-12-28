@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import type { ModelOption } from '../../config/models'
 import { useMemo } from 'react'
 import { fixedGenerationOutputCount } from '../generationCanvas/nodes/generationVariantCount'
@@ -8,6 +9,7 @@ import { buildBlockingModelInputs } from './blockingModelInputs'
 const modelId = (option: ModelOption) => JSON.stringify([option.vendor, option.value])
 
 export function useBlockingImageModel(slots: readonly ('A' | 'B')[]) {
+  const { t } = useTranslation()
   const { barProps, model, unsupportedReferences } = useDramaImageParameters(slots.map(slot => slot === 'A' ? 0 : 1))
   const selected = barProps.selectedModelOption
   const wire = useMemo(() => {
@@ -17,15 +19,15 @@ export function useBlockingImageModel(slots: readonly ('A' | 'B')[]) {
   }, [selected])
   const multipleOutputs = (fixedGenerationOutputCount(selected?.meta) ?? 1) > 1
   const acceptsPrompt = comfyWorkflowTakesPrompt(selected?.meta) !== false
-  const problem = wire.error || (selected && (unsupportedReferences || slots.some(slot => !wire.inputs?.[slot])) ? slots.includes('B') ? '请选择支持本场绘图和参考图的模型，走位后会沿用开场图。' : '请选择支持文字直接生图的模型。'
-    : multipleOutputs ? '请选择支持每次生成一张图片的模型。' : !acceptsPrompt ? '请选择支持绘图提示词的模型。' : '')
+  const problem = wire.error || (selected && (unsupportedReferences || slots.some(slot => !wire.inputs?.[slot])) ? slots.includes('B') ? t('runtime.sceneBlocking.referenceModel') : t('runtime.sceneBlocking.textToImageModel')
+    : multipleOutputs ? t('runtime.sceneBlocking.singleImageModel') : !acceptsPrompt ? t('runtime.sceneBlocking.promptModel') : '')
   const picker = <div className="blocking-model-picker">
-    <label>图片模型
+    <label>{t('runtime.sceneBlocking.imageModel')}
       <select value={selected ? modelId(selected) : ''} onChange={event => {
         const option = barProps.modelOptions.find(item => modelId(item) === event.target.value)
         if (option) barProps.onModelChange(option.value, option.vendor)
       }} disabled={!barProps.modelOptions.length}>
-        {!selected && <option value="">{barProps.modelOptions.length ? '选择图片模型' : '暂无可用模型'}</option>}
+        {!selected && <option value="">{barProps.modelOptions.length ? t('runtime.sceneBlocking.chooseImageModel') : t('runtime.sceneBlocking.noModel')}</option>}
         {barProps.modelOptions.map(option => <option key={modelId(option)} value={modelId(option)}>{option.label}{option.vendorName ? ' · ' + option.vendorName : ''}</option>)}
       </select>
     </label>

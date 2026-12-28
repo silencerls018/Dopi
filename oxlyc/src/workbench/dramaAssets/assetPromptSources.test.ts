@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { afterPromptAdoption, assetPromptSources, existing, initialPromptSource, templateSource } from './assetPromptSources'
+import { afterPromptAdoption, assetPromptSources, existing, initialPromptSource, overviewWritingMode, templateSource } from './assetPromptSources'
 import { readSavedGenerationPrompt, updateSavedGenerationPromptDraft } from './savedGenerationPromptDraft'
 import { poolNames } from './promptRewrite'
 import { storeDramaSkillPrompt } from './generationWriting'
@@ -16,6 +16,19 @@ const builtin = { mode: 'builtin' as const, source: '总表', fingerprint: 'tabl
 const template = { mode: 'external' as const, source: '用户自定义模板', fingerprint: 'rules' }
 const camera = { promptSkillId: photo.promptSkillId, profile: photo, prompt: 'A ticket in the rain.' }
 const table = { promptSkillId: '', profile: builtin, prompt: '泛黄的车票' }
+it('补图预览在未选 Skill 时只给缺词项写词，保留已有正文和显式选择', () => {
+  const empty = { ...card, id: 'second', prompt: '', sourcePrompt: '' }
+  const cards = [card, empty]
+  const ids = cards.map(c => c.id)
+  expect(overviewWritingMode({}, cards, ids, false)).toBe('missing')
+  expect(overviewWritingMode({}, cards, [card.id], false)).toBe('existing')
+  expect(overviewWritingMode({ hasWritingSelection: true, inheritedFromImport: true }, cards, ids, false)).toBe('missing')
+  expect(overviewWritingMode({ hasWritingSelection: true }, cards, ids, false)).toBe('project')
+  expect(overviewWritingMode({}, cards, ids, true)).toBe('project')
+  expect(overviewWritingMode({}, cards, ids, false, true)).toBe('missing')
+  expect(overviewWritingMode({}, cards, ids, false, false)).toBe('existing')
+})
+
 const choose = (document: LibraryDocument, asset: DramaAsset = card, draft: Parameters<typeof initialPromptSource>[2] = {}) =>
   initialPromptSource(document, asset, draft, 'project')
 

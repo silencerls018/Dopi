@@ -135,7 +135,7 @@ export function registerDesktopBotIpc(): void {
     // Startup and runtime downloads do not use this project's folder. A refresh
     // waiting here can use its new path if the user renames the project meanwhile.
     if (!LOCAL_REQUEST_KINDS.has(kind)) {
-      await waitForDesktopStartup();
+      await waitForDesktopStartup('bot');
       await waitForPortableRuntimeReady();
     }
     return withProjectOperation(projectId, async () => {

@@ -52,8 +52,8 @@ it('caps preview reads while downloads preserve every source byte', async () => 
   const destination = path.join(root, '下载副本.md');
   saveDialog.mockResolvedValue({ canceled: false, filePath: destination });
   expect(await handleDesktopBotFile(root, { action: 'save', path: file })).toEqual({ saved: true, path: destination });
-  expect(fs.readFileSync(destination)).toEqual(contents);
-  expect(fs.readFileSync(file)).toEqual(contents);
+  expect(fs.readFileSync(destination).equals(contents)).toBe(true);
+  expect(fs.readFileSync(file).equals(contents)).toBe(true);
 });
 it('keeps source intact on cancellation, selecting itself and save failures', async () => {
   saveDialog.mockResolvedValueOnce({ canceled: true });

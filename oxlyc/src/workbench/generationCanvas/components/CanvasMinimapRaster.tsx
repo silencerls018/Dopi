@@ -18,10 +18,10 @@ type Props = {
  * stays in the parent; panning within the same bounds doesn't redraw this layer. */
 export const CanvasMinimapRaster = React.memo(function CanvasMinimapRaster({
   rectangles, selectedIds, width, height, minX, minY, scale, padX, padY, onUnavailable,
-}: Props): JSX.Element {
+}: Props): React.JSX.Element {
   const canvasRef = React.useRef<HTMLCanvasElement>(null)
   const paletteRef = React.useRef<HTMLSpanElement>(null)
-  const colors = React.useRef<string[]>()
+  const colors = React.useRef<string[]>(undefined)
   React.useLayoutEffect(() => {
     const canvas = canvasRef.current
     const palette = paletteRef.current

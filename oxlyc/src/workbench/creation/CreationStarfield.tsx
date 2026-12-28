@@ -18,7 +18,7 @@ export const CreationStarfield = React.memo(function CreationStarfield({
   fullscreen = false,
 }: {
   fullscreen?: boolean
-}): JSX.Element {
+}): React.JSX.Element {
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null)
   const theme = React.useContext(OxlycColorSchemeContext)
   const light = theme?.colorScheme === 'light'

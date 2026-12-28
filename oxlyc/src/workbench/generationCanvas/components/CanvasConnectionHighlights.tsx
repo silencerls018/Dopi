@@ -49,7 +49,7 @@ export const CanvasConnectionHighlights = React.memo(function CanvasConnectionHi
   highlightedNodeIds: Set<string>
   zoom: number
   linkFocus?: boolean
-}): JSX.Element | null {
+}): React.JSX.Element | null {
   const color = useConnectionHighlightColor()
   const speed = useConnectionHighlightSpeed()
   const art = useConnectionStyle()

@@ -45,6 +45,7 @@ function isScopedOperation(name: string, args: unknown, mode: NativeCanvasTurnIn
 export async function runZCodeCanvasTurn(input: NativeCanvasTurnInput, deps: Dependencies = {}): Promise<NativeCanvasResult> {
   input.signal.throwIfAborted()
   if (!input.message.trim()) throw new Error('请输入消息')
+  if (input.contextWindow !== undefined) throw new Error('ZCode 未提供可调的上下文档位，本轮未发送')
   const entry = await (deps.locate ?? resolveZCodeRuntime)()
   input.signal.throwIfAborted()
   if (!entry) throw new Error('未找到 ZCode 桌面客户端，请安装后重新检测。')

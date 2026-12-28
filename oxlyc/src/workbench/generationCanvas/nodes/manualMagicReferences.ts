@@ -11,6 +11,7 @@ import { shotDiagramSources } from './shotDiagramSources'
 import { explicitShotDiagramReferenceUrls, shotBlockingMentionRows } from '../../../../electron/shared/shotBlockingMentions'
 import { parseDramaCardReference } from '../../../../electron/shared/drama/cardReference'
 import { preferCategory } from '../../assets/categorySource'
+import { isolatedImageUpload, videoImageRelinker } from './videoImageRelink'
 
 /** Only the explicit picker may broaden a bare role to approved looks from other scenes. */
 function withRoleChoices(intent: MagicReferenceIntent, looks: SceneCharacterLooks, images: ProjectReferenceCandidate[],
@@ -60,7 +61,8 @@ export function manualReferenceIntents(target: GenerationCanvasNode, nodes: Gene
   }
   const inputs = new Set(edges.filter(edge => edge.target === target.id).map(edge => edge.source))
   const connected = new Map<string, ProjectReferenceCandidate>()
-  for (const { url } of currentMentionReferences(target, nodes, edges)) {
+  const references = currentMentionReferences(target, nodes, edges)
+  for (const { url } of references) {
     const sameFile = candidates.filter(row => row.url === url)
     const binding = bindings.find(item => item.url === url)
     const source = sameFile.find(row => row.currentCanvas && inputs.has(row.nodeId))
@@ -76,10 +78,13 @@ export function manualReferenceIntents(target: GenerationCanvasNode, nodes: Gene
       [{ url: row.imageUrl, name: row.tag, canvasId: row.canvasId ?? '', nodeId: row.nodeId ?? '' }] : []) : []
   const names = [...bindings, ...savedNames, ...sources.map(row => ({ canvasId: row.canvasId, nodeId: row.nodeId, url: row.url, name: row.title }))]
   const pendingNames = pendingCanvasReferenceNames(nodes)
-  const intents = findMagicReferenceIntents(target.prompt || '', candidates, names, videoBindings, sceneLooks, projectId, target.kind,
+  const parsed = findMagicReferenceIntents(target.prompt || '', candidates, names, videoBindings, sceneLooks, projectId, target.kind,
     { names: pendingNames, targetId: target.id, inputs })
-  const chips = new Set(intents.flatMap(intent => intent.url ? [intent.url] : []))
   const imageSources = candidates.filter(row => !diagramUrls?.has(row.url))
+  const relink = mode === 'manual' && target.kind === 'video' && videoImageRelinker(target, imageSources, sceneLooks,
+    activeCanvasId, canvases.find(canvas => canvas.id === activeCanvasId)?.name)
+  const intents = relink ? parsed.flatMap(relink.restoreCaptions) : parsed
+  const chips = new Set(intents.flatMap(intent => intent.url ? [intent.url] : []))
   const competing = new Set<string>()
   // Physical chips are user-visible choices. Old smart links could import a project
   // file under the role's name. Offer the real final without silently rewiring them.
@@ -130,6 +135,7 @@ export function manualReferenceIntents(target: GenerationCanvasNode, nodes: Gene
     return true
   }
   for (const intent of intents) {
+    if (relink && !diagramUrls?.has(intent.url ?? '') && relink.offerReplacement(intent)) { competing.add(intent.key); continue }
     if (offerApprovedReplacement(intent)) continue
     if (offerLibraryAndCanvas(intent)) continue
     const card = intent.legacyCard && parseDramaCardReference(intent.url || '')
@@ -168,9 +174,20 @@ export function manualReferenceIntents(target: GenerationCanvasNode, nodes: Gene
   }
   for (const [url, row] of connected) {
     if (represented.has(url)) continue
-    const intent = { ...choicesForReferenceUrl(url, candidates, names), key: 'edge:' + url, url, structured: true,
+    const intent: MagicReferenceIntent = { ...choicesForReferenceUrl(url, candidates, names), key: 'edge:' + url, url, structured: true,
       occurrences: [], connectedKey: row.key }
-    offerLibraryAndCanvas(intent)
+    const version = row.sourceAssetId
+    const ref = references.find(item => item.kind === 'image' && item.url === url)
+    // A pre-fix project may no longer have a binding for the extra upload. Offer removal only on a click.
+    if (mode === 'manual' && version && ref && !bindings.some(item => item.url === url) &&
+      intents.some(item => item.structured && item.occurrences.length && item.url && connected.has(item.url) &&
+        item.candidates.some(file => file.url === item.url && file.approvedBaseCardId === version)) &&
+      isolatedImageUpload(target, url, nodes, edges)) {
+      intent.extraVersion = { cardId: version, index: ref.index }
+      intent.candidates = [row]
+      competing.add(intent.key)
+    } else if (relink && relink.offerReplacement(intent)) competing.add(intent.key)
+    else offerLibraryAndCanvas(intent)
     intents.push(intent)
   }
   // Existing chips stay pinned. On a manual smart-link click, offer the current scene's working image.

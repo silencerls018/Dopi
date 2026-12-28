@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { attachWebappPermissions } from './botWebappPermissions'
+import { setUiTextLocale } from '../i18n/uiText'
 
 const ask = vi.hoisted(() => vi.fn<() => Promise<{ response: number }>>())
 vi.mock('electron', () => ({ dialog: { showMessageBox: ask }, systemPreferences: {} }))
@@ -16,8 +17,8 @@ function fixture() {
   })
   const detach = attachWebappPermissions(session as unknown as Electron.Session, contents as unknown as Electron.WebContents,
     { owner: owner as unknown as Electron.BrowserWindow, origin, visible })
-  const request = (details = {}, source = contents) => new Promise<boolean>(resolve => {
-    session.setPermissionRequestHandler.mock.calls[0][0](source, 'clipboard-read', resolve,
+  const request = (details = {}, source = contents, permission = 'clipboard-read') => new Promise<boolean>(resolve => {
+    session.setPermissionRequestHandler.mock.calls[0][0](source, permission, resolve,
       { requestingUrl: origin + '/', isMainFrame: true, ...details })
   })
   const check = () => session.setPermissionCheckHandler.mock.calls[0][0](contents, 'clipboard-read', origin, { isMainFrame: true })
@@ -28,7 +29,29 @@ function fixture() {
 
 describe('project Hermes Webapp clipboard reads', () => {
   beforeEach(() => { ask.mockReset().mockResolvedValue({ response: 0 }) })
-  afterEach(() => { vi.useRealTimers() })
+  afterEach(() => { vi.useRealTimers(); setUiTextLocale('zh-CN') })
+
+  it.each([
+    ['clipboard-read', 'clipboard once', '读取一次剪贴板内容', 'Allow once'],
+    ['media', 'microphone', '麦克风', 'Allow'],
+    ['notifications', 'system notifications', '系统通知', 'Allow'],
+  ])('uses the current language without changing the default deny choice for %s', async (permission, en, zh, allow) => {
+    const { click, request, owner } = fixture()
+    ask.mockResolvedValue({ response: 1 })
+    setUiTextLocale('en')
+    click()
+    expect(await request({ mediaTypes: ['audio'] }, undefined, permission)).toBe(false)
+    expect(ask).toHaveBeenLastCalledWith(owner, expect.objectContaining({
+      message: expect.stringContaining(en), buttons: [allow, 'Not now'], defaultId: 1, cancelId: 1,
+    }))
+    setUiTextLocale('zh-CN')
+    click()
+    expect(await request({ mediaTypes: ['audio'] }, undefined, permission)).toBe(false)
+    expect(ask).toHaveBeenLastCalledWith(owner, expect.objectContaining({
+      message: expect.stringContaining(zh), buttons: [permission === 'clipboard-read' ? '仅允许这一次' : '允许', '暂不允许'],
+      defaultId: 1, cancelId: 1,
+    }))
+  })
 
   it('requires consent for each click or paste shortcut, without a standing permission', async () => {
     const { click, key, request, check, owner } = fixture()

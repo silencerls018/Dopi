@@ -130,6 +130,9 @@ try {
         // The supported 1100 × 720 window at 150% puts the AI panel below the editor.
         await device.send('Emulation.setDeviceMetricsOverride', { width: 733, height: 480, deviceScaleFactor: 1.5, mobile: false })
         const workspace = page.locator('.workbench-creation')
+        // The assistant starts collapsed and opens on Dopi. The role picker lives in Crew BOT.
+        await workspace.getByRole('button', { name: '展开创作助手', exact: true }).click()
+        await workspace.getByRole('button', { name: '剧组 BOT', exact: true }).click()
         const rolePicker = workspace.getByRole('button', { name: '切换创作角色', exact: true })
         await workspace.evaluate(el => { el.scrollTop = el.scrollHeight })
         await rolePicker.click({ trial: true, timeout: 3000 })

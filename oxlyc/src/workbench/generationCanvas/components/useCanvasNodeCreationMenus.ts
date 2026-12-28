@@ -7,7 +7,7 @@ import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { completeNodeConnection } from '../nodes/completeNodeConnection'
 import { requestWhiteboardAutoOpen } from '../nodes/whiteboard/whiteboardOpenRequest'
 import { canDeriveDepthVideo, createDepthVideoNode } from '../nodes/depthVideoNode'
-import { queueCanvasNodeForChat } from './canvasChatConnectionTarget'
+import { connectCanvasNodeToChat } from './canvasChatConnectionTarget'
 import { availableConnectionCreateKinds, connectedMediaInput } from './connectionCreateMenuKinds'
 import { useCanvasConnectionCancellation } from './useCanvasConnectionCancellation'
 import type { CanvasConnectionCreateMenu } from './CanvasNodeCreationMenus'
@@ -16,7 +16,7 @@ import type { CanvasConnectionEmptyDrop } from './useDragToConnect'
 
 type Options = {
   activeCategoryId: string
-  stageRef: React.RefObject<HTMLDivElement>
+  stageRef: React.RefObject<HTMLDivElement | null>
   nodes: readonly GenerationCanvasNode[]
   allEdges: readonly GenerationCanvasEdge[]
   contextNodeMenu: CanvasContextNodeMenu | null
@@ -171,7 +171,8 @@ export function useCanvasNodeCreationMenus({
 
   const handleOpenConnectedChatAi = React.useCallback(() => {
     if (!connectionCreateMenu) return
-    if (!queueCanvasNodeForChat(connectionCreateMenu.sourceNodeId)) toast(t('generationCommon.scriptDocument.chatUnavailable'), 'info')
+    if (!connectCanvasNodeToChat(connectionCreateMenu.sourceNodeId, connectionCreateMenu.sourceSide))
+      toast(t('generationCommon.scriptDocument.chatUnavailable'), 'info')
     cancelConnection()
     setConnectionCreateMenu(null)
   }, [cancelConnection, connectionCreateMenu, t])

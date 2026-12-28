@@ -2,7 +2,7 @@ import React from 'react'
 import { PetNodePreview } from './PetNodePreview'
 import { PrintWings } from './PetCatchFlight'
 import type { CatchOrigin } from './petHandoff'
-import { FLIGHT_MS, windows } from './usePetExpression'
+import { FLIGHT_MS, MENU_THROW_MS, windows } from './usePetExpression'
 import type { PetPose } from './PetSprite'
 import type { PetWorkPhase } from './petWork'
 import type { CatchPractice } from './petPractice'
@@ -61,7 +61,8 @@ function flightStyle(from: CatchOrigin): React.CSSProperties {
   const dx = from.x * 308 - x - w / 2
   const dy = from.y * 308 - y - h / 2
   return {
-    '--catch-ms': FLIGHT_MS + 'ms',
+    '--catch-ms': (from.toss ? MENU_THROW_MS : FLIGHT_MS) + 'ms',
+    '--toss-height': from.toss ? from.toss.lift * 308 / h * 100 + '%' : undefined,
     '--catch-x': dx / w * 100 + '%', '--catch-y': dy / h * 100 + '%',
     '--catch-arc': (dx * .45 + from.side * 59) / w * 100 + '%',
     '--catch-lift': Math.max(-107, Math.min(-25, dy * .48 - 28)) / h * 100 + '%',
@@ -76,7 +77,7 @@ export function HeldPicture({ pose, id, work, children, practice, flight }: {
   if (!flight && !Object.hasOwn(windows, pose)) return null
   const [x, y, width, height] = flight ? windows.caught : windows[pose as keyof typeof windows]
   return <>
-    <span data-pet-held={id} data-pet-practice={practice} data-pet-flight={flight ? 'print' : undefined}
+    <span data-pet-held={id} data-pet-practice={practice} data-pet-flight={flight?.toss ? 'toss' : flight ? 'print' : undefined}
       data-pet-note={id ? undefined : children ? 'print' : work} aria-hidden="true" style={{
       left: x / 3.08 + '%', top: y / 3.08 + '%', width: width / 3.08 + '%', height: height / 3.08 + '%',
       ...flight && flightStyle(flight),

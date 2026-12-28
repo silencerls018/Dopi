@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { canSubmitDramaGenerationReview, getDramaGenerationPreviews, previewForTarget, type DramaGenerationPreviewContext, type DramaGenerationReview } from './generationPreviewSession'
 import { pendingImageWritings, removePendingImageWriting } from './generationPreviewStore'
-import { describePreviewTarget } from './generationPreviewTarget'
+import { describePreviewTarget, generationSelectionOnly, withinPreviewSelection } from './generationPreviewTarget'
 import type { DramaAsset } from './model'
 import type { LibraryDocument, LibrarySession } from './librarySession'
 
@@ -31,6 +31,47 @@ function storedPreview(key: string, target = context) {
 }
 
 describe('project-owned generation previews', () => {
+  it('从全剧清单取消上游底图后按勾选范围限制，恢复全选或单项操作保持原规则', () => {
+    const project = { ...context, projectMissing: true, force: false }
+    expect(generationSelectionOnly(project)).toBe(true)
+    expect(withinPreviewSelection(project, ['lead', 'coat'])).toBe(false)
+    expect(describePreviewTarget(project, [], {})).toContain('仅补所选缺图')
+    const full = { ...project, ids: [...project.initialIds].reverse() }
+    expect(generationSelectionOnly(full)).toBe(false)
+    expect(describePreviewTarget(full, [], {})).toBe('全剧缺失素材')
+    expect(generationSelectionOnly({ ...context, initialIds: ['coat'] })).toBe(false)
+    expect(generationSelectionOnly(context)).toBe(false)
+  })
+
+  it('总览勾选范围与旧的自动扩展预览分开保存，重开时只恢复核对过的子集', async () => {
+    const selected = { ...context, force: false, selectionOnly: true }
+    const legacy = { ...context, force: false }
+    const { session, project, read, library } = storedPreview('strict-selection', selected)
+    expect(session.start({ ...selected, ids: ['other'] }, async () => review)).toBe(false)
+    expect(session.start(selected, async () => review)).toBe(true)
+    await vi.waitFor(() => expect(session.snapshot().status).toBe('ready'))
+    expect(previewForTarget(session.snapshot(), legacy).status).toBe('idle')
+    const old = project.forTarget(legacy)
+    expect(old.start(legacy, async () => review)).toBe(true)
+    await vi.waitFor(() => expect(old.snapshot().status).toBe('ready'))
+    expect(pendingImageWritings(read())).toHaveLength(2)
+    const reopened = getDramaGenerationPreviews('strict-selection-reopened')
+    reopened.attach(library)
+    await vi.waitFor(() => expect(reopened.forTarget(selected).snapshot().status).toBe('ready'))
+    expect(reopened.forTarget(selected)).not.toBe(reopened.forTarget(legacy))
+    expect(reopened.forTarget(selected).snapshot().context?.ids).toEqual(['coat'])
+    expect(reopened.forTarget(selected).snapshot().context?.selectionOnly).toBe(true)
+  })
+
+  it('写词结果超出最终勾选范围时不能成为可确认的图片预览', async () => {
+    const selected = { ...context, selectionOnly: true, ids: ['lead'] }
+    const { session, read } = storedPreview('strict-write-overflow', selected)
+    session.start(selected, async () => review)
+    await vi.waitFor(() => expect(session.snapshot().status).toBe('failed'))
+    expect(session.snapshot().error).toContain('资产范围')
+    expect(read().pendingImageWriting?.ready).toBeUndefined()
+  })
+
   it('labels same-asset reviews using gallery names without revealing internal file keys', () => {
     const assets = [{ id: 'coat', name: '林岚' }, { id: 'other', name: '林岚-1' }] as DramaAsset[]
     const images = ['final', 'second', 'first'].map(mediaKey => ({ mediaKey, projectId: 'p', name: '', url: 'app://image/' + mediaKey }))

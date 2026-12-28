@@ -14,7 +14,7 @@ import type { TextApiRef } from '../catalog/textApiSelectionContract';
 import { runHermesAgentTurn } from "../ai/hermes/agentRuntime";
 import { ProfileSyncError } from '../ai/hermes/profileSyncError';
 import { hermesRuntimeManager } from "../ai/hermes/runtimeManager";
-import { ensureRoleProfile, deleteRoleProfile, configureA2aForRoleProfiles } from "../ai/hermes/roleProfileSync";
+import { ensureRoleProfile, deleteRoleProfile, configureA2aForRoleProfiles, roleProfileHome, syncApiRuntimeToProfile } from "../ai/hermes/roleProfileSync";
 import { provisionFilmCrewProfiles } from "./filmCrewProvision";
 import { hasBundledRoleDefaults, restoreBundledRoleDefaults } from './roleDefaults';
 import { listHermesBundledSkills, countHermesBundledSkills } from "../ai/hermes/hermesBundledSkills";
@@ -22,15 +22,20 @@ import { isUpstreamConnectionError, runDirectTextFallback } from "../ai/hermes/d
 import {
   deleteCustomRole,
   deleteProjectStyleProfile,
+  hasRoleApiPatch,
   migrateLegacyRoleTextApi,
   listProjectRoleProfiles,
+  readProjectRoleProfiles,
   readProjectStyleSelection,
+  readRestoredRoleSettings,
   readRoleApiSettings,
+  readRoleMaintenanceState,
   resolveRoleApiRuntime,
+  resolveRoleSettingsRuntime,
   readRoleWorkspaceSettings,
   saveCustomRole,
   saveProjectStyleSelection,
-  saveRoleWorkspaceSettings,
+  saveRoleSettingsPatch,
   type GeneratedStyleProfile,
   type ProjectRoleWorkspaceSettings,
   type ProjectStyleSelection,
@@ -120,7 +125,7 @@ export function registerRoleProfileIpc(): void {
     const projectId = typeof payload?.projectId === 'string' ? payload.projectId : '';
     if (projectId && payload?.roles && typeof payload.roles === 'object') {
       const roles = payload.roles as Record<string, unknown>;
-      for (const role of listProjectRoleProfiles(projectId)) {
+      for (const role of readProjectRoleProfiles(projectId)) {
         const choice = ref(roles[role.id]);
         if (choice) migrateLegacyRoleTextApi(projectId, role.id, choice);
       }
@@ -128,7 +133,8 @@ export function registerRoleProfileIpc(): void {
     return { ok: true };
   });
   ipcMain.handle('oxlyc:role-profiles:text-apis', () => globalTextApiSelection());
-  ipcMain.handle('oxlyc:role-profiles:canvas-text-api', (_event, preferred: unknown) => canvasTextApiSelection(preferred));
+  ipcMain.handle('oxlyc:role-profiles:canvas-text-api', (_event, preferred: unknown, direct?: unknown) =>
+    canvasTextApiSelection(preferred, direct === true ? 'direct' : 'connected-only'));
   ipcMain.handle('oxlyc:role-profiles:set-default-text-api', (_event, payload: { vendorKey?: unknown; modelKey?: unknown; reasoningEffort?: unknown }) => {
     const vendorKey = typeof payload?.vendorKey === 'string' ? payload.vendorKey : '';
     const modelKey = typeof payload?.modelKey === 'string' ? payload.modelKey : '';
@@ -192,6 +198,23 @@ export function registerRoleProfileIpc(): void {
     }
     return { ok: true, roles: listProjectRoleProfiles(projectId) };
   });
+  ipcMain.handle("oxlyc:role-profiles:maintenance", (_event, payload: { projectId?: unknown; scope?: unknown }) => {
+    const projectId = String(payload?.projectId || "").trim();
+    if (!projectId) throw new Error("Project is required");
+    const connectionsOnly = payload.scope === 'connections';
+    const roles = readProjectRoleProfiles(projectId).map(({ id, name }) => ({
+      id, name, ...readRoleMaintenanceState(projectId, id, connectionsOnly),
+      ...(connectionsOnly ? {} : { defaultsAvailable: hasBundledRoleDefaults(id) }),
+    }));
+    return { ok: true, roles };
+  });
+  ipcMain.handle("oxlyc:role-profiles:get-api-settings", async (_event, payload: { projectId?: unknown; roleId?: unknown }) => {
+    const projectId = String(payload?.projectId || "").trim();
+    const roleId = String(payload?.roleId || "").trim();
+    if (!projectId || !roleId || !readProjectRoleProfiles(projectId).some(role => role.id === roleId)) throw new Error("Project and role are required");
+    const { wikiReadEnabled: _wiki, ...settings } = await readRoleApiSettings(projectId, roleId, true, { strict: true });
+    return { ok: true, settings };
+  });
   ipcMain.handle("oxlyc:role-profiles:get-settings", async (_event, payload: { projectId?: unknown; roleId?: unknown }) => {
     const projectId = String(payload?.projectId || "").trim();
     const roleId = String(payload?.roleId || "").trim();
@@ -201,7 +224,7 @@ export function registerRoleProfileIpc(): void {
   ipcMain.handle('oxlyc:role-profiles:restore-defaults', async (_event, payload: { projectId?: unknown; roleId?: unknown }) => {
     const projectId = String(payload?.projectId || '').trim();
     const roleId = String(payload?.roleId || '').trim();
-    if (!projectId || !roleId || !listProjectRoleProfiles(projectId).some(role => role.id === roleId)) throw new Error('Project and role are required');
+    if (!projectId || !roleId || !readProjectRoleProfiles(projectId).some(role => role.id === roleId)) throw new Error('Project and role are required');
     const restored = restoreBundledRoleDefaults(roleId);
     const directory = projectDirById(projectId);
     const profileHome = directory ? projectBotProfileHome({ dir: directory }, restored.profile) : '';
@@ -210,7 +233,7 @@ export function registerRoleProfileIpc(): void {
       try { projectBackupPath = restoreBundledRoleDefaults(roleId, { profileHome }).backupPath; }
       catch (error) { throw new Error(`公共岗位默认已恢复，备份位于 ${restored.backupPath}；当前项目 BOT 岗位恢复未完成：${error instanceof Error ? error.message : String(error)}`, { cause: error }); }
     }
-    return { ok: true, ...restored, ...(projectBackupPath ? { projectBackupPath } : {}), settings: await readRoleWorkspaceSettings(projectId, roleId) };
+    return { ok: true, ...restored, ...(projectBackupPath ? { projectBackupPath } : {}), settings: readRestoredRoleSettings(projectId, roleId) };
   });
   ipcMain.handle("oxlyc:role-profiles:save-settings", async (_event, payload: {
     projectId?: unknown;
@@ -234,8 +257,8 @@ export function registerRoleProfileIpc(): void {
       ...(typeof raw.customApiModel === "string" ? { customApiModel: raw.customApiModel } : {}),
       ...(['anthropic', 'openai-compatible', 'openai-responses', 'codex-login'].includes(String(raw.customApiType)) ? { customApiType: raw.customApiType as RoleApiType } : {}),
     };
-    if ((!patch.apiMode || patch.apiMode === 'custom') && (!patch.customApiType || patch.customApiType === 'codex-login')) {
-      const previous = await readRoleApiSettings(projectId, roleId, true);
+    if (hasRoleApiPatch(patch) && (!patch.apiMode || patch.apiMode === 'custom') && (!patch.customApiType || patch.customApiType === 'codex-login')) {
+      const previous = await readRoleApiSettings(projectId, roleId, true, { strict: true });
       const requested = { ...previous, ...patch };
       // Persona edits must preserve a dormant historical account choice. Only an
       // explicit API change requires the compatibility mode to be enabled.
@@ -246,13 +269,17 @@ export function registerRoleProfileIpc(): void {
         if (isNativeTextBridgeEnabled()) await connectCodexLogin();
       }
     }
-    const saved = await saveRoleWorkspaceSettings(projectId, roleId, patch);
-    // 方案 A：编辑保存后立即把角色 skill / SOUL 同步进 Hermes Profile（幂等），
-    // 让 profile 持有最新的 skill 本体，前端保存即生效（无需等下次列表刷新）。
+    const { saved, apiChanged } = await saveRoleSettingsPatch(projectId, roleId, patch);
+    // API 变更仅更新已存在的公共岗位模型。新岗位在首次初始化时读取项目设置。
     let syncWarning: string | undefined;
     try {
-      const role = listProjectRoleProfiles(projectId).find((item) => item.id === saved.roleId);
-      if (role) await ensureRoleProfile(projectId, role, { throwOnError: true });
+      if (patch.soul !== undefined || patch.skills !== undefined) {
+        const role = readProjectRoleProfiles(projectId).find((item) => item.id === saved.roleId);
+        if (role) await ensureRoleProfile(projectId, role, { throwOnError: true });
+      } else if (apiChanged && readProjectRoleProfiles(projectId).some(role => role.id === saved.roleId)) {
+        const home = roleProfileHome(saved.roleId);
+        if (fs.existsSync(home)) syncApiRuntimeToProfile(resolveRoleSettingsRuntime(saved), home, { honorBotSelection: false });
+      }
     } catch (error) {
       syncWarning = error instanceof ProfileSyncError ? error.message : new ProfileSyncError(saved.roleId, '角色配置同步', error).message;
     }

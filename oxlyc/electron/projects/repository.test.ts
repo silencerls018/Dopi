@@ -16,7 +16,7 @@ import {
   sanitizeName,
 } from "./repository";
 import { findMovedWorkspace } from "../workspace/workspaceDiscovery";
-import { findRecentWorkspace } from "../workspace/workspaceRegistry";
+import { findRecentWorkspace, recentWorkspacesPath } from "../workspace/workspaceRegistry";
 
 describe("sanitizeName", () => {
   it("replaces filesystem-unsafe characters with underscore", () => {
@@ -113,6 +113,21 @@ describe("listProjects 启动一次 GC（空白草稿回收）", () => {
   it("非草稿项目不被回收", () => {
     const keep = createProject({ name: "正常项目" });
     expect(listProjects().some((p) => p.id === keep.id)).toBe(true);
+  });
+
+  it("发现原有项目保留打开时间，移动后的目录仍会重新关联", async () => {
+    const stable = createProject({ name: "原位置" });
+    const moved = createProject({ name: "已移动" });
+    const registry = recentWorkspacesPath(settingsRoot);
+    const entries = JSON.parse(fs.readFileSync(registry, "utf8"));
+    for (const entry of entries) entry.lastOpenedAt = 123;
+    fs.writeFileSync(registry, JSON.stringify(entries));
+    const destination = path.join(projectsRoot, "新的位置");
+    fs.renameSync(findRecentWorkspace(settingsRoot, moved.id)!.rootPath, destination);
+    const items = await listProjectsAsync();
+    expect(items.map(item => item.id).sort()).toEqual([stable.id, moved.id].sort());
+    expect(findRecentWorkspace(settingsRoot, stable.id)?.lastOpenedAt).toBe(123);
+    expect(findRecentWorkspace(settingsRoot, moved.id)?.rootPath).toBe(destination);
   });
 
   it("异步列举期间重新出现的项目仍保留在项目库", async () => {

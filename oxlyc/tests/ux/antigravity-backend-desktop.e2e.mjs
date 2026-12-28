@@ -82,7 +82,7 @@ try {
   await select.selectOption(chosen.id)
   await page.waitForFunction(() => !document.getElementById('antigravity-model-select').disabled)
   const effort = card.locator('#antigravity-reasoning-select')
-  assert.equal(await effort.isDisabled(), true, 'agy has no reliable standalone effort, so the control stays disabled')
+  assert.equal(await effort.count(), 0, 'The agy account bridge has no independent effort setting')
   assert.equal(JSON.parse(fs.readFileSync(path.join(userData, 'antigravity-agent.json'), 'utf8')).model, chosen.id)
   await card.locator('.mantine-Switch-track').click()
   await card.getByText('已开启并监听', { exact: true }).waitFor()

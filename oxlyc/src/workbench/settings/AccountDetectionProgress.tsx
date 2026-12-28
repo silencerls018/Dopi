@@ -2,7 +2,7 @@ import { motion, useReducedMotion } from 'framer-motion'
 import { useTranslation } from 'react-i18next'
 
 /** Native probes have no percentage. Show activity without inventing completion progress. */
-export function AccountDetectionProgress({ label }: { label?: string } = {}): JSX.Element {
+export function AccountDetectionProgress({ label }: { label?: string } = {}): React.JSX.Element {
   const { t } = useTranslation()
   const reducedMotion = useReducedMotion()
   return <div className="mt-2 h-1 overflow-hidden rounded-pill bg-oxlyc-ink-10" role="progressbar" aria-label={label || t('settings.textApi.accounts.detectionProgress')}>

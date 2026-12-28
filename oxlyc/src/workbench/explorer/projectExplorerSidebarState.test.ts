@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { collapsedAfterRailSelection, shouldDeferSidebarAutoHide } from './projectExplorerSidebarState'
+import { collapsedAfterRailSelection, shouldDeferSidebarAutoHide, shouldMountAssetBrowser } from './projectExplorerSidebarState'
 
 describe('project explorer sidebar rail selection', () => {
   it('keeps auto-hide enabled when switching to the project library', () => {
@@ -12,6 +12,29 @@ describe('project explorer sidebar rail selection', () => {
 
   it('returns a pinned sidebar to auto-hide when its active item is clicked again', () => {
     expect(collapsedAfterRailSelection(false, true)).toBe(true)
+  })
+})
+
+describe('project explorer asset browser lifetime', () => {
+  const initial = { projectId: 'a', openedProjectId: null, panelVisible: false, assetTabActive: true }
+
+  it('skips the collapsed default asset tab and other visible tabs before first use', () => {
+    expect(shouldMountAssetBrowser(initial)).toBe(false)
+    expect(shouldMountAssetBrowser({ ...initial, panelVisible: true, assetTabActive: false })).toBe(false)
+    expect(shouldMountAssetBrowser({ ...initial, projectId: null })).toBe(false)
+  })
+
+  it('mounts on the first visible frame including a drag preview and stays mounted after closing', () => {
+    expect(shouldMountAssetBrowser({ ...initial, panelVisible: true })).toBe(true)
+    const opened = { ...initial, openedProjectId: 'a' }
+    expect(shouldMountAssetBrowser(opened)).toBe(true)
+    expect(shouldMountAssetBrowser({ ...opened, panelVisible: true, assetTabActive: false })).toBe(true)
+  })
+
+  it('only opens the next project immediately when its asset tab is visible', () => {
+    const switched = { ...initial, projectId: 'b', openedProjectId: 'a' }
+    expect(shouldMountAssetBrowser(switched)).toBe(false)
+    expect(shouldMountAssetBrowser({ ...switched, panelVisible: true })).toBe(true)
   })
 })
 

@@ -38,7 +38,7 @@ type Props = {
 /** 一次展示多少条（几百条全渲染会卡；用户靠分类+搜索收窄，不需要无限滚动）。 */
 const PAGE_SIZE = 12
 
-export function ComfyuiTemplateLibrary({ vendorKey, modelLabels, onImported }: Props): JSX.Element | null {
+export function ComfyuiTemplateLibrary({ vendorKey, modelLabels, onImported }: Props): React.JSX.Element | null {
   const { t } = useTranslation()
   const catalog = getDesktopBridge()?.modelCatalog
   const [list, setList] = React.useState<TemplateEntry[] | null | 'loading'>('loading')
@@ -190,7 +190,7 @@ export function ComfyuiTemplateLibrary({ vendorKey, modelLabels, onImported }: P
   )
 }
 
-function CatChip({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }): JSX.Element {
+function CatChip({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }): React.JSX.Element {
   return (
     <button
       type="button" onClick={onClick}
@@ -210,7 +210,7 @@ function TemplateDetailBlock({
   detail: Detail | 'loading' | { error: string } | null
   busy: boolean
   onEnable: (entry: TemplateEntry, d: Detail) => void
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   if (detail === 'loading' || detail === null) {
     return <div className="px-4 py-1.5 text-micro text-oxlyc-ink-40">{t('onboardingProviders.comfyTemplates.preparing')}</div>

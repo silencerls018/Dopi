@@ -26,7 +26,7 @@ export function DesignSearchInput({
   autoFocus,
   size = 'sm',
   className,
-}: DesignSearchInputProps): JSX.Element {
+}: DesignSearchInputProps): React.JSX.Element {
   return (
     <label
       className={cn(

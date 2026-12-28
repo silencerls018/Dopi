@@ -23,7 +23,7 @@ const groups = [
     {"id":"zcode","name":"ZCode","zh":"连接桌面版与可用模型","en":"Desktop and API models","icon":"../../../src/assets/account-login/zcode.png"}
   ],
   [
-    {"id":"runninghub","name":"RunningHub","zh":"图片、视频与 3D 模型","en":"Images, video and 3D","icon":"runninghub.ico"},
+    {"id":"runninghub","name":"RunningHub","zh":"图片与视频","en":"Images and video","icon":"runninghub.ico"},
     {"id":"tapnow","name":"TapNow","zh":"图片、视频与音频","en":"Images, video and audio","icon":"../../../src/assets/account-login/tapnow.png"},
     {"id":"oiioii","name":"OiiOii","zh":"生图、视频与配乐","en":"Images, video and music","icon":"../../../src/assets/account-login/oiioii.ico"},
     {"id":"libtv","name":"LibTV","zh":"用参考素材生成图片和视频","en":"Image and video generation","icon":"../../../src/assets/account-login/libtv.png"}

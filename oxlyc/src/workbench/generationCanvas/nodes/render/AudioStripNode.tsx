@@ -62,7 +62,7 @@ function buildSrt(node: GenerationCanvasNode): string {
   return `1\n${srtTime(0)} --> ${srtTime(raw.duration || 5)}\n${text}\n`
 }
 
-function AudioStripNodeImpl({ node }: Props): JSX.Element {
+function AudioStripNodeImpl({ node }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const meta = readAudioMeta(node)
   const usageCount = useNodeUsageCount(node.id, node.title)

@@ -6,7 +6,7 @@ import { getActiveWorkbenchProjectId } from '../project/workbenchProjectSession'
 import { setCanvasPerformanceMode, useCanvasPerformanceStore } from '../../media/canvasPerformanceStore'
 import type { PreviewCacheInfo } from '../../../electron/media/previewCacheContract'
 
-export function PreviewCacheSection(): JSX.Element {
+export function PreviewCacheSection(): React.JSX.Element {
   const { t } = useTranslation()
   const [info, setInfo] = React.useState<PreviewCacheInfo | null>(null)
   const [busy, setBusy] = React.useState(false)

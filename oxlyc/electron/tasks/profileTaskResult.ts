@@ -78,6 +78,7 @@ export async function buildProfileTaskResult(input: {
 }): Promise<{ result: TaskResult; providerMeta: JsonRecord }> {
   // 命名响应变换（P4，如 ComfyUI /history 归一）：response_mapping 前对 raw response 应用一次；未声明→原样。
   const response = applyResponseTransform(input.operation.response_transform, input.response, {
+    wantedKind: input.wantedKind,
     baseUrl: String(input.vendor?.baseUrlHint || ""),
   });
   const { response_mapping: rawResponseMapping, provider_meta_mapping: rawMetaMapping } = input.operation;

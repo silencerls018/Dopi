@@ -58,6 +58,7 @@ const plain: Record<string, Anchor | [number, number]> = {
   ask: [177,44,158,180], study: [191,69,157,188], examine: [207,69,175,191], proud: [196,56,164,191],
   carry: [185,51,169,161], flail: [179,58,148,165], pinch: [205,52,179,180], squish: [202,60,174,178],
   pucker: [211,47,178,173], surprise: [206,54,180,177],
+  shoeStart: [207,62], shoeCry: [194,62], shoePlea: [202,62], shoeHuff: [195,62],
   blink: [186,61], wave: [185,60,92,160], wink: [181,61,149,164],
   cheer: [185,51], sleep: [166,93], flower: [181,81], tease: [181,49],
   reachOut: [198,54,156,164], brace: [193,61,155,183], caught: [197,61,154,184], wobble: [196,52,165,174],

@@ -8,7 +8,7 @@ export function CanvasDepthStarfield({ mode, zoom, offset, liveViewport }: {
   zoom: number
   offset: { x: number; y: number }
   liveViewport?: CanvasViewportSource
-}): JSX.Element {
+}): React.JSX.Element {
   const canvasRef = React.useRef<HTMLCanvasElement>(null)
   const twinkleRef = React.useRef<HTMLCanvasElement>(null)
   const viewport = React.useRef({ zoom, offset })

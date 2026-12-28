@@ -26,6 +26,7 @@
 .project-save-indicator__detail { opacity: .8; overflow-wrap: anywhere; max-height: 100px; overflow: auto; }
 @keyframes save-indicator-pulse { 50% { opacity: .4; } }
 @media (max-width: 1100px) {
+  .project-save-indicator[data-project-save-state="error"] { width: max-content; }
   .project-save-indicator:not([data-project-save-state="error"]) { width: 28px; padding-inline: 4px; }
   .project-save-indicator:not([data-project-save-state="error"]) .project-save-indicator__label { display: none; }
 }

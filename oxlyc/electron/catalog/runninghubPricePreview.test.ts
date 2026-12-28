@@ -4,7 +4,7 @@ import { hardenedFetch } from "../hardenedFetch";
 import type { TaskRequest } from "../runtime";
 import { runningHubPricePreview } from "./runninghubPricePreview";
 import { runningHubCredentialIdentity } from "./runninghubAccess";
-import { RUNNINGHUB_3D_CURATED_MAPPINGS, RUNNINGHUB_3D_CURATED_MODELS, RUNNINGHUB_VENDOR_SEED } from "./runninghub3d";
+import { RUNNINGHUB_VENDOR_SEED } from "./runninghubShared";
 import { RUNNINGHUB_IMAGE_CURATED_MAPPINGS, RUNNINGHUB_IMAGE_CURATED_MODELS } from "./runninghubImages";
 import { RUNNINGHUB_VIDEO_CURATED_MAPPINGS, RUNNINGHUB_VIDEO_CURATED_MODELS } from "./runninghubVideos";
 import { compileRunningHubEndpoint } from "./runninghubSchema";
@@ -18,7 +18,6 @@ const common = { vendorKey: "runninghub", enabled: true, createdAt: "", updatedA
 const mappings = [
   ...RUNNINGHUB_IMAGE_CURATED_MAPPINGS,
   ...RUNNINGHUB_VIDEO_CURATED_MAPPINGS,
-  ...RUNNINGHUB_3D_CURATED_MAPPINGS,
 ];
 const image: TaskRequest = {
   kind: "text_to_image",
@@ -49,7 +48,6 @@ beforeEach(() => {
   const models = [
     ...RUNNINGHUB_IMAGE_CURATED_MODELS,
     ...RUNNINGHUB_VIDEO_CURATED_MODELS,
-    ...RUNNINGHUB_3D_CURATED_MODELS,
   ];
   state = {
     version: CURRENT_CATALOG_VERSION,
@@ -63,6 +61,37 @@ beforeEach(() => {
 });
 
 describe("RunningHub preflight prices, never generation", () => {
+  it.each([
+    ["1:2", "2k", 1456, 2912],
+    ["9:21", "2K", 1344, 3136],
+    ["1:2", "4K", 2896, 5792],
+    ["9:21", "4k", 2640, 6160],
+  ])("quotes Seedream %s at %s using only computed pixels", async (aspect_ratio, resolution, width, height) => {
+    const extras = { ...image.extras, aspect_ratio, resolution, width: "private", height: -1 };
+    expect(await runningHubPricePreview({ ...image, extras })).toEqual({ amount: 0.08, unit: "CNY" });
+    expect(vi.mocked(hardenedFetch).mock.calls[0][1]?.body).toEqual({ prompt: "A blue sky", width, height });
+  });
+
+  it("uses the same computed dimensions on synced Seedream endpoints without exposing arbitrary fields", async () => {
+    const endpoint = compileRunningHubEndpoint({
+      endpoint: "seedream-v4.5/text-to-image",
+      output_type: "image",
+      params: [
+        { fieldKey: "prompt", type: "STRING", required: true },
+        { fieldKey: "resolution", type: "LIST", options: [{ value: "2k" }, { value: "4k" }], defaultValue: "2k" },
+        { fieldKey: "watermark", type: "BOOLEAN", defaultValue: false },
+      ],
+    })!;
+    const modelKey = "synced";
+    const runninghubSchema = { version: 1, modelKey, endpoints: [endpoint] };
+    state.models = [{ ...common, modelKey, kind: "image", labelZh: "Seedream", meta: { runninghubSchema } }];
+    state.mappings = [{ ...common, modelKey, id: "saved", name: "demo", taskKind: "text_to_image", create: endpoint.create }];
+    expect(await runningHubPricePreview({ ...image, extras: { modelKey, aspect_ratio: "9:21" } })).toEqual({ amount: 0.08, unit: "CNY" });
+    expect(vi.mocked(hardenedFetch).mock.calls[0][1]?.body).toEqual({
+      prompt: "A blue sky", width: 1344, height: 3136, watermark: false,
+    });
+  });
+
   it("uses only the official read-only endpoint with anonymous prompt and actual defaults", async () => {
     const request = {
       ...image,

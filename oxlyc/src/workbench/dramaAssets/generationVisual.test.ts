@@ -13,8 +13,9 @@ const asset: DramaAsset = { id: 'A', category: 'character', name: '夏南', cano
   prompt: '身穿黄色雨衣。', sourcePrompt: '身穿黄色雨衣。', dependencies: [], usages: [], states: [] }
 const doc: LibraryDocument = { version: 1, layout: {}, generation: {}, library: { version: 1, scenes: [], title: '车站', assets: [asset],
   visualProfile: { fields: { era: { value: '当代都市', source: 'manual' }, wardrobe: { value: '防水面料', source: 'manual' } } } } }
-const profile = { mode: 'external' as const, source: 'cinematic-director', fingerprint: 'a'.repeat(64) }
-const saved: DramaImageWriting = { prompt: '身穿黄色雨衣。 --ar 9:16', profile, promptSkillId: 'director' }
+const profile = { mode: 'builtin' as const, source: 'prompt-skill', fingerprint: '', promptSkillId: '' }
+const director = { mode: 'external' as const, source: 'cinematic-director', fingerprint: 'a'.repeat(64), promptSkillId: 'director' }
+const saved: DramaImageWriting = { prompt: '身穿黄色雨衣。 --ar 9:16', profile, promptSkillId: '' }
 const options: Parameters<typeof generationPromptRows>[0] = {
   doc, byId: new Map([[asset.id, asset]]), language: 'zh', activeDrafts: {}, notes: {}, outfitNotes: {}, batchOutfits: {}, batchReferences: {},
   editingAssetText: true, directDrafts: {}, savedSkillPrompts: new Map(), savedEdits: new Map(), selectedIds: [asset.id],
@@ -34,18 +35,20 @@ it('导出当前 Skill 已保存的正文，切换到空项时保留原卡，重
   const selected = (skill: string) => renderDramaPromptMarkdown({ ...library, assets: [{ ...card, studio: chooseStudioText(saved, '', skill) }] })
   expect(selected('director')).toContain('导演版正文。\n\n当代都市。 防水面料。\n\nNegative prompt: 避免炫光')
   expect(selected('empty')).toContain('身穿黄色雨衣。\n\n当代都市。 防水面料。')
-  const accepted = applyPromptChangesToLibrary(library, [{ asset: card, prompt: '已采纳正文。' }], { ...profile, promptSkillId: 'director' })
+  const accepted = applyPromptChangesToLibrary(library, [{ asset: card, prompt: '已采纳正文。' }], director)
   expect(accepted.assets[0].studio).toEqual({
     choices: { [JSON.stringify('')]: 'director' }, texts: { [studioKey('', 'custom')]: custom },
   })
-  expect(renderDramaPromptMarkdown(accepted)).toContain('已采纳正文。\n\n当代都市。 防水面料。')
+  expect(renderDramaPromptMarkdown(accepted)).toContain('已采纳正文。')
+  expect(renderDramaPromptMarkdown(accepted)).not.toContain('当代都市')
   expect(saved.texts[studioKey('', 'director')]).toEqual(primary)
 })
 
-it('内置导演按结构化方式补人物底图背景，自带写词 Skill 保留原文', () => {
+it('总表按结构化方式补人物底图背景，同名导演和自定义写词 Skill 均保留原文', () => {
   const change = () => assetReviewPrompt(asset, { prompt: asset.prompt })
-  expect(prepareAssetPrompt(change(), profile, false).prompt).toMatch(/单人定妆照.*纯灰色背景.*黄色雨衣/)
-  expect(prepareAssetPrompt(change(), { ...profile, source: '自带' }, false).prompt).toBe(asset.prompt)
+  expect(prepareAssetPrompt(change(), profile, false).prompt).toMatch(/电影剧照.*"[^"]*黄色雨衣[^"]*".*单人定妆照.*纯灰色背景.*Color palette:.*--ar 9:16 --v 9/s)
+  expect(prepareAssetPrompt(change(), director, false).prompt).toBe(asset.prompt)
+  expect(prepareAssetPrompt(change(), { ...director, source: '自带' }, false).prompt).toBe(asset.prompt)
 })
 
 it('批量预览与提交采用同一份视觉设定，已审阅内容、自定义写词和本次手动编辑保留原文', () => {
@@ -58,7 +61,7 @@ it('批量预览与提交采用同一份视觉设定，已审阅内容、自定�
   expect(review.prompt).toBe('身穿黄色雨衣。\n\n当代都市。 防水面料。 --ar 9:16')
   expect(withGenerationDesign(doc, asset, review).prompt).toBe(review.prompt)
   expect(saved.prompt).toBe('身穿黄色雨衣。 --ar 9:16')
-  const authored = { ...saved, profile: { ...profile, source: '其他' } }
+  const authored = { ...saved, profile: director, promptSkillId: director.promptSkillId }
   expect(withGenerationDesign(doc, asset, authored)).toBe(authored)
   const manual = generationPromptRows({ ...options, activeDrafts: { [asset.id]: '手动输入的成品' } })
   expect(manual.directText(asset, true).prompt).toBe('手动输入的成品')

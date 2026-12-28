@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { LibrarySession } from './librarySession'
+import { studioSubject } from '../../../electron/shared/drama/studioPrompt'
 import { requestSkillWorkDraft } from './skillAssistant'
 import { getSkillBreakdownTask, SkillBreakdownTask, type SavedRun, type SkillBreakdownInput } from './skillBreakdownTask'
 
@@ -89,7 +90,8 @@ describe('project background script breakdown', () => {
     stop()
     expect([...phases]).toEqual(['preparing', 'waiting', 'receiving', 'checking', 'saving', 'validating'])
     expect(task.snapshot()).toMatchObject({ status: 'preview', preview: { promptFile: { relativePath: 'exports/test/资产提示词.md' } }, saved: { execution: { id: 'team' } } })
-    expect(desktop.savePromptFile).toHaveBeenCalledWith('two-connections', '末班车', expect.stringContaining('```text\n纸上的水彩圆钟\n```'), 'two-connections-lease')
+    expect(desktop.savePromptFile).toHaveBeenCalledWith('two-connections', '末班车',
+      expect.stringMatching(/电影剧照。.*"纸上的水彩圆钟".*纯灰色空间.*--ar 16:9 --v 9/), 'two-connections-lease')
     expect(catalog).toHaveBeenCalledWith(expect.objectContaining({ meta: expect.objectContaining({
       modelVendor: 'team', modelKey: 'same-model',
     }) }), expect.anything())
@@ -149,13 +151,14 @@ describe('project background script breakdown', () => {
     } } })
     expect(desktop.saveDraft.mock.calls.map(([, , run]) => run.draft.assetWriting?.completed)).toContain(1)
     const table = (run: SavedRun) => (run.draft.raw!.assets as typeof first.assets).道具资产.map((row: string[]) => row[2])
-    expect(table(saved!)).toEqual(['保留本段已返回的圆钟成品', '发黄的旧车票', '', ''])
+    expect(table(saved!).map(studioSubject)).toEqual(['保留本段已返回的圆钟成品', '发黄的旧车票', '', ''])
     const thirdThread = send.mock.calls.at(-1)![0].threadId
     send.mockClear().mockResolvedValueOnce('磨损的黄铜钥匙').mockResolvedValueOnce('褪色的收据')
     const reopened = new SkillBreakdownTask(request.session.projectId)
     await reopened.start({ ...request, revision, saved: structuredClone(saved) })
     expect(reopened.snapshot()).toMatchObject({ status: 'preview', saved: { draft: { assetWriting: { total: 4, completed: 4 } } } })
-    expect(table(reopened.snapshot().saved!)).toEqual(['保留本段已返回的圆钟成品', '发黄的旧车票', '磨损的黄铜钥匙', '褪色的收据'])
+    expect(table(reopened.snapshot().saved!).slice(0, 2)).toEqual(table(saved!).slice(0, 2))
+    expect(table(reopened.snapshot().saved!).map(studioSubject)).toEqual(['保留本段已返回的圆钟成品', '发黄的旧车票', '磨损的黄铜钥匙', '褪色的收据'])
     expect(send).toHaveBeenCalledTimes(2)
     const [third, fourth] = send.mock.calls.map(([call]) => call)
     expect(third).toMatchObject({ threadId: thirdThread, prompt: expect.stringContaining('"name":"钥匙"'), writingSkillName: expect.any(String) })

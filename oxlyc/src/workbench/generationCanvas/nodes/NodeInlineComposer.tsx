@@ -39,7 +39,7 @@ type Props = { node: GenerationCanvasNode; selected: boolean; pinned: boolean; v
 
 /** Static presentation for inactive nodes; at most the single selected node owns
  * the rich prompt editor, model menus, project browser and their subscriptions. */
-export default function NodeInlineComposer({ node, selected, pinned, visualSize }: Props): JSX.Element | null {
+export default function NodeInlineComposer({ node, selected, pinned, visualSize }: Props): React.JSX.Element | null {
   const { t } = useTranslation()
   const isImage = getGenerationNodeExecutionKind(node.kind) === 'image'
   const modelOptions = useCachedModelOptions(getGenerationNodeCatalogKind(node.kind))
@@ -118,6 +118,26 @@ export default function NodeInlineComposer({ node, selected, pinned, visualSize 
   if (compact) return <div className="node-inline-composer" data-inline-composer="true" data-composer-pinned="true"
     data-composer-detail="compact" aria-hidden="true" style={{ height: inlineComposerHeight(node, visualSize), pointerEvents: 'none' }} />
   const { billingWarning, actualModel, aspectMismatch, referenceMismatch } = doubaoMediaNotices(node)
+  const notices = <>
+    {billingWarning || actualModel || aspectMismatch || referenceMismatch ? <div className="node-inline-composer__doubao-notices" role="status">
+      {referenceMismatch ? <span className="flex items-start gap-1">
+        <IconAlertCircle aria-hidden size={16} className="shrink-0 text-oxlyc-warning" />
+        {t('generationCommon.parameters.doubaoReferenceMismatch')}
+      </span> : null}
+      {billingWarning ? <span className="flex items-start gap-1">
+        <IconAlertCircle aria-hidden size={16} className="shrink-0 text-oxlyc-warning" />
+        {t('generationCommon.parameters.doubaoEditBilling')}
+      </span> : null}
+      {actualModel ? <span className="font-medium">{node.result?.provenance?.provider === 'doubao-native-video'
+        ? t('generationCommon.parameters.doubaoVideoReport', { requested: node.result.provenance.params?.requestedModelName, model: actualModel })
+        : t('generationCommon.parameters.doubaoActualModel', { model: actualModel })}</span> : null}
+      {aspectMismatch ? <span className="flex items-start gap-1">
+        <IconAlertCircle aria-hidden size={16} className="shrink-0 text-oxlyc-warning" />
+        {t('generationCommon.parameters.doubaoAspectMismatch', aspectMismatch)}
+      </span> : null}
+    </div> : null}
+    {['flova', 'seko'].includes(String(node.meta?.modelVendor || '')) ? <p className="px-3 py-1 text-micro text-oxlyc-ink-60" data-creative-workflow-hint>{t(`settings.creativeMedia.${node.meta?.modelVendor === 'seko' ? 'canvasSeko' : 'canvasFlova'}`)}</p> : null}
+  </>
   const staticBody = (() => {
     const label = modelOption ? dedupeModelOptions([modelOption])[0]?.label || modelOption.label : t('generationCommon.parameters.selectModel')
     const modelLabel = translateDoubaoPickerLabel(label)
@@ -186,25 +206,8 @@ export default function NodeInlineComposer({ node, selected, pinned, visualSize 
     } as React.CSSProperties}
     onPointerDown={(event) => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
     {selected ? <React.Suspense fallback={staticBody}><DeferredInteractionPanel fallback={staticBody}>
-      <Editor node={node} visualSize={visualSize} inline intent={intent} onIntentHandled={() => setIntent(null)} inlineQuantity={quantity} onInlineQuantityChange={setQuantity} />
+      <Editor node={node} visualSize={visualSize} inline notices={notices} intent={intent} onIntentHandled={() => setIntent(null)} inlineQuantity={quantity} onInlineQuantityChange={setQuantity} />
     </DeferredInteractionPanel></React.Suspense> : staticBody}
-    {billingWarning || actualModel || aspectMismatch || referenceMismatch ? <div className="node-inline-composer__doubao-notices" role="status">
-      {referenceMismatch ? <span className="flex items-start gap-1">
-        <IconAlertCircle aria-hidden size={16} className="shrink-0 text-oxlyc-warning" />
-        {t('generationCommon.parameters.doubaoReferenceMismatch')}
-      </span> : null}
-      {billingWarning ? <span className="flex items-start gap-1">
-        <IconAlertCircle aria-hidden size={16} className="shrink-0 text-oxlyc-warning" />
-        {t('generationCommon.parameters.doubaoEditBilling')}
-      </span> : null}
-      {actualModel ? <span className="font-medium">{node.result?.provenance?.provider === 'doubao-native-video'
-        ? t('generationCommon.parameters.doubaoVideoReport', { requested: node.result.provenance.params?.requestedModelName, model: actualModel })
-        : t('generationCommon.parameters.doubaoActualModel', { model: actualModel })}</span> : null}
-      {aspectMismatch ? <span className="flex items-start gap-1">
-        <IconAlertCircle aria-hidden size={16} className="shrink-0 text-oxlyc-warning" />
-        {t('generationCommon.parameters.doubaoAspectMismatch', aspectMismatch)}
-      </span> : null}
-    </div> : null}
-    {['flova', 'seko'].includes(String(node.meta?.modelVendor || '')) ? <p className="px-3 py-1 text-micro text-oxlyc-ink-60" data-creative-workflow-hint>{t(`settings.creativeMedia.${node.meta?.modelVendor === 'seko' ? 'canvasSeko' : 'canvasFlova'}`)}</p> : null}
+    {notices}
   </div>
 }

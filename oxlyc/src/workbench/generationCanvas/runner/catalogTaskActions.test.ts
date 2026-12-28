@@ -522,6 +522,48 @@ describe('direct video submission with a saved logical card', () => {
 })
 
 describe('@ 提及标签按档案投影（6home 用 @图N，其余档案沿用 @imageN）', () => {
+  it.each(['【资产引用】','[图片参考]','### Image References',''])('sends the real drawing at the end of %s without leaking into the script', label => {
+    const actor='https://fixtures.example/actor.png'
+    const url='https://fixtures.example/drawing.png'
+    const script='[剧本原文]\n布琳回到工具台。'
+    const prompt=label ? [label,encodeMention(actor)+' 布琳','',script].join('\n') : script
+    const video={...sixhomeVideoNode(),prompt}
+    video.meta={...video.meta,shotBlockingReferenceMentions:true}
+    const image={...imageNode(),result:{id:'f',type:'image' as const,url},
+      meta:{sceneDraftKey:'shot-blocking:'+video.id,blockingForVideoNodeId:video.id}}
+    const nodes=[video,image]
+    const references=resolveGenerationReferences(video,{nodes,edges:[{id:'e',source:image.id,target:video.id,mode:'character_ref',viaPromptReference:true}]})
+    const {request}=buildCatalogTaskRequest(video,{blockingCanvasNodes:nodes,references})
+    const intro='【人物站位参考图｜严禁入镜】\n'
+    expect(request.prompt.split(intro)).toHaveLength(2)
+    expect(request.prompt).toContain(label?label+'\n@图1 布琳\n\n'+intro+'@图2 这是人物站位参考图':script+'\n\n'+intro+'@图1 这是人物站位参考图')
+    expect(request.extras?.archetypeInput).toMatchObject({reference_image_urls:label?[actor,url]:[url]})
+    if (label) expect(request.prompt.endsWith('\n\n'+script)).toBe(true)
+    expect(video.prompt).toBe(prompt)
+  })
+
+  it('keeps the diagram in the media slots and the actual blocking inside scene continuity', () => {
+    const cue = { actors: [{ name: '赫尔姆', color: '浅红', position: '库门旁', endPosition: '工具台短边' }] }
+    const line = formatShotBlockingCue(cue)
+    const prompt = ['[素材引用]', line, '[场景与动作连续性]', '开场状态｜门口还空着。', '空间与朝向｜篮子靠工具台。',
+      '动作连续性｜赫尔姆过门扶瓶。', '结束状态｜奶嘴含稳。', '[剧本原文]', '正片原文。'].join('\n')
+    const video = { ...sixhomeVideoNode(), prompt }
+    video.meta = { ...video.meta, shotBlockingReferenceMentions: true, shotBlockingCueLine: line }
+    const result = { id: 'diagram', type: 'image' as const, url: 'https://fixtures.example/single.png', shotBlockingCue: cue }
+    const image = { ...imageNode(), result, meta: { sceneDraftKey: 'shot-blocking:' + video.id, blockingForVideoNodeId: video.id, shotBlockingCue: cue } }
+    const edges = [{ id: 'edge', source: image.id, target: video.id, mode: 'character_ref' as const, viaPromptReference: true }]
+    const nodes = [video,image]
+    const references = resolveGenerationReferences(video,{nodes,edges})
+    const request = buildCatalogTaskRequest(video,{blockingCanvasNodes:nodes,references}).request
+    expect(request.extras?.archetypeInput).toMatchObject({reference_image_urls:[result.url]})
+    expect(request.prompt).toContain('@图1 这是人物站位参考图（开场与结尾）。仅参考人物的相对位置、朝向和走位。严禁在视频的任何一帧中展示本图或其局部，包括首帧、尾帧和转场。浅红＝赫尔姆。')
+    expect(request.prompt).toContain('开场状态｜门口还空着。\n空间与朝向｜篮子靠工具台。按各自出场时点，赫尔姆在库门旁。')
+    expect(request.prompt).toContain('结束状态｜奶嘴含稳。赫尔姆在工具台短边。\n[剧本原文]\n正片原文。')
+    expect(request.prompt.match(/最终视频中不得出现/g)).toHaveLength(1)
+    expect(request.prompt).not.toMatch(/本镜站位|起止站位（同图）|线色：/)
+    expect(video.prompt).toBe(prompt)
+  })
+
   it('sends opted-in endpoint files for a legacy text-only prompt, preserving a superseded start version', () => {
     const picture=(name:string)=>({id:name,type:'image' as const,url:'https://fixtures.example/'+name+'.png'})
     const video0={...sixhomeVideoNode(),id:'previous'},video={...sixhomeVideoNode(),prompt:'原有镜头正文。'}
@@ -538,8 +580,9 @@ describe('@ 提及标签按档案投影（6home 用 @图N，其余档案沿用 @
     expect(canRunGenerationNode(video,{nodes:[video0,video,start,end],edges})).toBe(true)
     const req=requestFor(video)
     expect(req.extras?.archetypeInput).toMatchObject({reference_image_urls:[picture('old').url,end.result.url]})
-    expect(req.prompt).toMatch(/起始站位图：@图1[^\n]*最终视频中不得出现。/u)
-    expect(req.prompt).toMatch(/结束站位图：@图2[^\n]*阿蓝（蓝色线）在长桌右侧/u)
+    expect(req.prompt).toMatch(/@图1 这是人物站位参考图（开场）[^\n]*最终视频中不得出现。/u)
+    expect(req.prompt).toMatch(/@图2 这是人物站位参考图（结尾）[^\n]*阿蓝（蓝色线）在长桌右侧/u)
+    expect(req.prompt.match(/严禁在视频的任何一帧中展示本图或其局部/gu)).toHaveLength(2)
     expect(req.prompt.match(/长桌右侧/gu)).toHaveLength(1)
     expect(req.extras?.firstFrameUrl).toBeUndefined()
     expect(video.prompt).toBe('原有镜头正文。')
@@ -574,7 +617,8 @@ describe('@ 提及标签按档案投影（6home 用 @图N，其余档案沿用 @
     expect(references.firstFrameUrl).toBeUndefined()
     const {request}=buildCatalogTaskRequest(target,{references,blockingCanvasNodes:nodes})
     expect(request.extras?.archetypeInput).toMatchObject({reference_image_urls:[hand.result.url,office,file('start'),actor.result.url,file('end')]})
-    expect(request.prompt).toContain('@图2\n@图3\n@图4\n@图5\n@图3')
+    expect(request.prompt).toContain('[素材引用]\n@图2\n@图4\n\n【人物站位参考图｜严禁入镜】\n')
+    expect(request.prompt.match(/@图\d 这是人物站位参考图/gu)?.sort()).toEqual(['@图1 这是人物站位参考图','@图3 这是人物站位参考图','@图5 这是人物站位参考图'])
     expect(JSON.stringify(request.extras)).not.toContain(source.result.url)
     expect(request.extras?.firstFrameUrl).toBeUndefined()
     expect(request.extras?.lastFrameUrl).toBeUndefined()
@@ -592,7 +636,8 @@ describe('@ 提及标签按档案投影（6home 用 @图N，其余档案沿用 @
     const target = {...sixhomeVideoNode(),prompt}
     const {request} = buildCatalogTaskRequest(target,{blockingCanvasNodes:[target,...images],references:{}})
     expect(request.extras?.archetypeInput).toMatchObject({reference_image_urls:urls,reference_audio_urls:[voice]})
-    expect(request.prompt).toContain('@图1\n@图2\n@图3\n@图4\n@图5\n@图6\n@音频1\n@图5')
+    expect(request.prompt).toMatch(/@图1\n@图2\n@图3\n@音频1\n\n【人物站位参考图｜严禁入镜】\n@图4 这是人物站位参考图[^\n]*\n@图5 这是人物站位参考图[^\n]*\n@图6 这是人物站位参考图/u)
+    expect(request.prompt.match(/严禁在视频的任何一帧中展示本图或其局部/gu)).toHaveLength(3)
     expect(request.prompt).not.toContain(stray)
     expect(target.prompt).toBe(prompt)
   })
@@ -609,6 +654,7 @@ describe('@ 提及标签按档案投影（6home 用 @图N，其余档案沿用 @
     expect(request.extras?.referenceImageUrls).toEqual(expected)
     expect(request.extras?.archetypeInput).toMatchObject({reference_image_urls:expected})
     expect(request.prompt).toContain('人物 @图1，场景 @图2；起始 @图3，结束 @图4，再次对位 @图3。')
+    expect(request.prompt.match(/@图\d 这是人物站位参考图/g)).toEqual(['@图3 这是人物站位参考图','@图4 这是人物站位参考图'])
     expect(request.prompt).toContain('音色 @音频1')
     expect(request.prompt).toContain('手绘线条和箭头均为辅助标记，不属于真实场景，最终视频中不得出现。')
     expect(request.extras?.firstFrameUrl).toBeUndefined()

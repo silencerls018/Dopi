@@ -18,6 +18,11 @@ function beat(pose: PetPose, ms: number, extras?: Omit<Beat, 'pose' | 'ms'>): Be
 }
 
 const turning = (pose: PetPose, ms: number) => beat(pose, ms, { accent: 'music' })
+const followCircle = (right: boolean) => [
+  turning('twirl', 310), turning(right ? 'spinRight' : 'spinLeft', 195), turning('spinBack', 190),
+  turning(right ? 'spinLeft' : 'spinRight', 195), turning('twirl', 375),
+  beat(right ? 'clap' : 'hug', 720, { effect: right ? 'stars' : 'hearts' }), beat('wink', 1450, { line: 'spin' }),
+]
 const flight = (pose: PetPose, ms: number) => beat(pose, ms, { accent: 'butterfly' })
 
 // Short, self-contained scenes that fit between rounds of any activity.
@@ -56,6 +61,8 @@ export const diversions = {
 // beats sharing an accent retain the same animated object across poses.
 export const stories = {
   ...diversions,
+  clockwise: followCircle(true),
+  counterclockwise: followCircle(false),
   tickle: [
     beat('nose', 375), beat('inhale', 310), beat('sneeze', 410),
     beat('blink', 180), beat('giggle', 1050, { effect: 'stars' }),

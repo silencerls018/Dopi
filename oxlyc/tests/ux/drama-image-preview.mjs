@@ -6,7 +6,7 @@ export async function verifyDramaImagePreview({ page, lib, trigger, hoverPositio
   const state = () => page.evaluate(async id => {
     const { revision } = await window.oxlycDesktop.dramaAssets.read(id)
     const main = document.querySelector('.generation-canvas-v2__canvas')
-    const list = document.querySelector('.drama-asset-list')
+    const list = document.querySelector('.drama-asset-list, .scene-production-assets')
     return { revision, main: getComputedStyle(main).transform,
       scrollX: list.scrollLeft, scrollY: list.scrollTop }
   }, projectId)

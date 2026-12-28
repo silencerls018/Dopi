@@ -2,7 +2,8 @@ import type { DynamicModelControl } from './controls/parameterControlModel'
 import { catalogControlInitialValue, controlInitialValue, isParameterControl } from './controls/parameterControlModel'
 
 export type ParameterGroup = 'ratio' | 'background' | 'resolution' | 'duration' | 'audio' | 'count' | 'advanced'
-export function parameterGroup(control: Pick<DynamicModelControl, 'key'>): ParameterGroup {
+export function parameterGroup(control: Pick<DynamicModelControl, 'key' | 'imageRatio'>): ParameterGroup {
+  if (control.imageRatio) return 'ratio'
   const key = control.key.replace(/^(?:native_|codex_prompt_)/, '').replace(/[-_]/g, '').toLowerCase()
   if (control.key === 'native_size') return 'resolution'
   if (control.key === 'native_background') return 'background'

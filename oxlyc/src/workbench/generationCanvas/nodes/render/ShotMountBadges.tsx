@@ -8,7 +8,7 @@ import type { MountedCard } from '../../hooks/useNodeRelationships'
  * 免点开数连线（出片前可审计）。最多 2 个 + 「+N」，名字过长截断。角色=IconUser/场景=IconPhoto。
  * 空挂载返回 null（调用方无需再判，保持节点面干净）。
  */
-export default function ShotMountBadges({ cards }: { cards: readonly MountedCard[] }): JSX.Element | null {
+export default function ShotMountBadges({ cards }: { cards: readonly MountedCard[] }): React.JSX.Element | null {
   const { t } = useTranslation()
   if (cards.length === 0) return null
   const rest = cards.slice(2)

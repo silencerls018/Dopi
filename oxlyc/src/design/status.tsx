@@ -21,7 +21,7 @@ export function StatusBadge({
   className,
   variant = 'light',
   ...props
-}: StatusBadgeProps): JSX.Element {
+}: StatusBadgeProps): React.JSX.Element {
   const rootClassName = cn('tc-status-badge', 'tracking-[0.03em]', className)
 
   return (
@@ -38,7 +38,7 @@ export function StatusBadge({
 
 export type DesignBadgeProps = BadgeProps
 
-export function DesignBadge({ className, radius = 'sm', variant = 'light', ...props }: DesignBadgeProps): JSX.Element {
+export function DesignBadge({ className, radius = 'sm', variant = 'light', ...props }: DesignBadgeProps): React.JSX.Element {
   const rootClassName = cn('tc-design-badge', className)
 
   return <Badge {...props} className={rootClassName} radius={radius} variant={variant} />
@@ -46,7 +46,7 @@ export function DesignBadge({ className, radius = 'sm', variant = 'light', ...pr
 
 export type DesignAlertProps = AlertProps
 
-export function DesignAlert({ className, radius = 'sm', variant = 'light', ...props }: DesignAlertProps): JSX.Element {
+export function DesignAlert({ className, radius = 'sm', variant = 'light', ...props }: DesignAlertProps): React.JSX.Element {
   const rootClassName = cn('tc-design-alert', className)
 
   return <Alert {...props} className={rootClassName} radius={radius} variant={variant} />
@@ -54,7 +54,7 @@ export function DesignAlert({ className, radius = 'sm', variant = 'light', ...pr
 
 export type DesignProgressProps = ProgressProps
 
-export function DesignProgress({ className, radius = 'sm', ...props }: DesignProgressProps): JSX.Element {
+export function DesignProgress({ className, radius = 'sm', ...props }: DesignProgressProps): React.JSX.Element {
   const rootClassName = cn('tc-design-progress', className)
 
   return <Progress {...props} className={rootClassName} radius={radius} />
@@ -71,7 +71,7 @@ export type OxlycSkeletonProps = {
  * 内容骨架屏(pending 规范 #3):列表/面板数据 async 加载期的占位,替代「空白色块 /
  * return null / 空态文字」。token-only pulse 块;motion-reduce 不闪。
  */
-export function OxlycSkeleton({ lines = 1, className }: OxlycSkeletonProps): JSX.Element {
+export function OxlycSkeleton({ lines = 1, className }: OxlycSkeletonProps): React.JSX.Element {
   const { t } = useTranslation()
   return (
     <div className={cn('flex flex-col gap-2')} role="status" aria-label={t('common.loading')} aria-busy="true">

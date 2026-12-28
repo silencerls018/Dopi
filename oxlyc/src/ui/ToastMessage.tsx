@@ -7,7 +7,7 @@ export function ToastMessage({
   message,
   actionLabel,
   onAction,
-}: Pick<Toast, 'id' | 'message' | 'actionLabel' | 'onAction'>): JSX.Element {
+}: Pick<Toast, 'id' | 'message' | 'actionLabel' | 'onAction'>): React.JSX.Element {
   const handleAction = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation()
     notifications.hide(id)

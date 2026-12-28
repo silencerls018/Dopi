@@ -9,7 +9,7 @@ import { PromptSyncAccess } from './PromptSyncAccess'
 type SyncCounts = { added: number; updated: number; preserved: number; pushed: number; conflicts: number; branch: string }
 type Props = { onSync: (remote: string) => Promise<SyncCounts>; disabled?: boolean }
 
-export function PromptSyncButton({ onSync, disabled }: Props): JSX.Element {
+export function PromptSyncButton({ onSync, disabled }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const [busy, setBusy] = React.useState(false)
   const [result, setResult] = React.useState<SyncCounts>()

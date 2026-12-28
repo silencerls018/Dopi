@@ -43,6 +43,7 @@ export function deliverMusicToCanvas(delivery: MusicDelivery): void {
       status: 'success' as const,
     }
     useProjectCanvasStore.setState({
+      transientSceneCreations: [{ canvasId: canvas.id, nodeIds: [node.id] }],
       canvases: project.canvases.map((entry) =>
         entry.id === canvas.id
           ? { ...entry, updatedAt: Date.now(), snapshot: { ...entry.snapshot, nodes: [...entry.snapshot.nodes, node] } }

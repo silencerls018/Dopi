@@ -20,8 +20,8 @@ beforeEach(() => vi.stubEnv('OXLYC_SETTINGS_DIR', temporary()));
 afterEach(() => { vi.unstubAllEnvs(); for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
 const tools = [{ name: 'oxlyc_read_canvas', inputSchema: { type: 'object' } }, { name: 'oxlyc_edit_canvas', inputSchema: { type: 'object' } }];
 type Send = (frame: GeminiFrame) => void;
-function fixture(prompt: (frame: GeminiFrame, send: Send) => void, options: { rejectEffort?: boolean; rejectModel?: string; emptyConfig?: string; driftAfterMode?: boolean;
-  deferDiscovery?: boolean; systemAppend?: boolean; history?: Map<string, string>; loadedSessionId?: string;
+function fixture(prompt: (frame: GeminiFrame, send: Send) => void, options: { rejectEffort?: boolean; rejectModel?: string; modelAuthError?: boolean; emptyConfig?: string; driftAfterMode?: boolean;
+  deferDiscovery?: boolean; systemAppend?: boolean; history?: Map<string, string>; loadedSessionId?: string; agy?: boolean; disabledSteering?: boolean;
   reply?: (frame: GeminiFrame, send: Send) => void } = {}) {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
     exitCode: null, signalCode: null, kill: vi.fn(() => { child.emit('close', 0); return true; }) }) as unknown as RpcChild;
@@ -37,10 +37,12 @@ function fixture(prompt: (frame: GeminiFrame, send: Send) => void, options: { re
     while ((end = buffer.indexOf('\n')) >= 0) {
       const frame = JSON.parse(buffer.slice(0, end)) as GeminiFrame; buffer = buffer.slice(end + 1); requests.push(frame);
       queueMicrotask(() => { void (async () => {
-        if (frame.method === 'initialize') send({ id: frame.id, result: { protocolVersion: 1, agentCapabilities: {
+        if (frame.method === 'initialize') send({ id: frame.id, result: { protocolVersion: 1,
+          ...(options.agy && { agentInfo: { name: 'Antigravity ACP Server', version: '1.6.4' } }), agentCapabilities: {
           loadSession: true, promptCapabilities: { embeddedContext: true }, mcpCapabilities: { http: true },
           ...(options.history && { sessionCapabilities: { list: {}, resume: {}, close: {} } }),
-          ...(options.systemAppend && { _meta: { antigravity: { systemPrompt: { append: true } } } }) } } });
+          ...((options.systemAppend || options.agy) && { _meta: { antigravity: { systemPrompt: { append: true },
+            ...(options.disabledSteering && { steering: { supported: false } }) } } }) } } });
         else if (frame.method === 'session/list') send({ id: frame.id, result: {
           sessions: [...options.history!].map(([sessionId, cwd]) => ({ sessionId, cwd })),
         } });
@@ -56,6 +58,7 @@ function fixture(prompt: (frame: GeminiFrame, send: Send) => void, options: { re
           if (options.history && frame.method === 'session/new') options.history.set(sessionId, String(frame.params?.cwd));
           send({ id: frame.id, result: { sessionId, configOptions: configs() } });
         } else if (frame.method === 'session/set_config_option') {
+          if (options.modelAuthError) { send({ id: frame.id, error: { message: 'Authentication required' } }); return; }
           if (options.emptyConfig === frame.params?.configId) { send({ id: frame.id, result: {} }); return; }
           if (frame.params?.configId === 'model' && options.rejectModel === frame.params.value) { send({ id: frame.id, error: { message: 'Current account cannot select this model' } }); return; }
           if (frame.params?.configId === 'model') model = String(frame.params.value);
@@ -83,6 +86,11 @@ const deps = (fake: ReturnType<typeof fixture>, overrides = {}) => ({ resolveEnt
   timeoutMs: 2000, createMcpClient: () => ({ listTools: async () => tools, callTool: vi.fn(async () => ({ content: [{ type: 'text', text: 'actual receipt' }] })) }), ...overrides });
 
 describe('Gemini via official Antigravity ACP canvas', () => {
+  it('rejects old context overrides before launching a client without context selection', async () => {
+    const fake = fixture(done);
+    await expect(runGeminiCanvasTurn({ ...input(), contextWindow: 128000 }, deps(fake))).rejects.toThrow('上下文窗口');
+    expect(fake.launch).not.toHaveBeenCalled();
+  });
   it('rejects a mismatched load before sending a prompt or replacing the original mapping', async () => {
     const data = input(), store = nativeCanvasSessionStore(data);
     store.write('gemini:native', 'before');
@@ -115,25 +123,51 @@ describe('Gemini via official Antigravity ACP canvas', () => {
     await expect(pending).resolves.toMatchObject({ text: '完成' });
   });
   it('keeps ACP alive after the first prompt ends and acknowledges a follow-up only on native receipt', async () => {
-    const prompts: GeminiFrame[] = [], ready = vi.fn();
+    const prompts: GeminiFrame[] = [], ready = vi.fn(), submitted = vi.fn();
     const fake = fixture((frame, send) => {
       prompts.push(frame);
       if (prompts.length === 2) send({ id: prompts[0].id, result: { stopReason: 'end_turn' } });
-    });
+    }, { agy: true });
     let finished = false;
-    const run = runGeminiCanvasTurn({ ...input(), onSteerReady: ready }, deps(fake)).then(result => { finished = true; return result; });
+    const run = runGeminiCanvasTurn({ ...input(), onSteerReady: ready, onPromptSubmitted: submitted }, deps(fake)).then(result => { finished = true; return result; });
     await vi.waitFor(() => expect(prompts).toHaveLength(1));
+    expect(ready).not.toHaveBeenCalled();
+    fake.send({ method: 'session/update', params: { sessionId: 'gemini:native', update: { sessionUpdate: 'agent_thought_chunk' } } });
+    expect(ready.mock.invocationCallOrder[0]).toBeLessThan(submitted.mock.invocationCallOrder[0]);
     const steer = ready.mock.calls.find(([handler]) => typeof handler === 'function')![0];
     let accepted = false;
     const followup = steer('follow-1', '补充原文').then(() => { accepted = true; });
     await vi.waitFor(() => expect(prompts).toHaveLength(2));
     expect(finished).toBe(false); expect(accepted).toBe(false);
+    await vi.waitFor(() => expect(ready).toHaveBeenLastCalledWith(null));
+    await expect(steer('late', '过期')).rejects.toThrow('本轮已结束');
     fake.send({ method: 'session/update', params: { sessionId: 'gemini:native', update: {
       sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '补充原文' } } } });
     await followup; expect(accepted).toBe(true); expect(finished).toBe(false);
     done(prompts[1], fake.send);
     expect((await run).text).toBe('完成');
     expect(fake.requests.filter(frame => frame.method === 'session/new')).toHaveLength(1);
+    expect(fake.requests.some(frame => frame.method === 'session/cancel')).toBe(false);
+  });
+  it.each([{}, { agy: true, disabledSteering: true }])('never assumes a generic or disabled ACP server supports concurrent prompts (%j)', async options => {
+    const fake = fixture(done, options), submitted = vi.fn(), ready = vi.fn();
+    await runGeminiCanvasTurn({ ...input(), onSteerReady: ready, onPromptSubmitted: submitted }, deps(fake));
+    expect(ready).not.toHaveBeenCalledWith(expect.any(Function));
+    expect(submitted).toHaveBeenCalledOnce();
+  });
+  it('does not mistake the first prompt echo for a repeated supplement or cancel the original after rejection', async () => {
+    const prompts: GeminiFrame[] = [], ready = vi.fn(), data = input();
+    const fake = fixture((frame, send) => {
+      prompts.push(frame);
+      send({ method: 'session/update', params: { sessionId: 'gemini:native', update: {
+        sessionUpdate: 'user_message_chunk', content: { type: 'text', text: data.message } } } });
+      if (prompts.length === 2) send({ id: frame.id, error: { code: -32602, message: 'Prompt rejected' } });
+    }, { agy: true });
+    const run = runGeminiCanvasTurn({ ...data, onSteerReady: ready }, deps(fake));
+    await vi.waitFor(() => expect(ready).toHaveBeenCalledWith(expect.any(Function)));
+    await expect(ready.mock.calls[0][0]('second', data.message)).rejects.toThrow();
+    done(prompts[0], fake.send);
+    await expect(run).resolves.toMatchObject({ text: '完成' });
     expect(fake.requests.some(frame => frame.method === 'session/cancel')).toBe(false);
   });
   it('filters the scoped model catalog locally while retaining the original host call arguments', async () => {
@@ -321,6 +355,14 @@ it('keeps a rejected model visible without removing working models or borrowing 
   expect(result.models[1]).toMatchObject({ id: 'gemini-second', unavailableReason: expect.stringContaining('cannot select') });
   expect(result.models[1]).not.toHaveProperty('reasoningEfforts');
   expect(result.models[2]).toEqual({ id: 'claude-fixture', name: 'claude-fixture', isDefault: false });
+});
+
+it('does not cache a catalog as signed in if every Antigravity model requires authentication', async () => {
+  const first = fixture(done, { modelAuthError: true }), next = fixture(done);
+  const launch = vi.fn().mockImplementationOnce(first.launch).mockImplementationOnce(next.launch) as unknown as RpcLaunch;
+  const models = createGeminiCanvasModelInventory({ resolveEntry: () => ({ hostExe: 'fixture', installDir: '' }), launch, timeoutMs: 2000 });
+  expect(await models(false)).toMatchObject({ loggedIn: false, models: [], message: expect.stringMatching(/agy/) });
+  expect((await models(false)).models).toHaveLength(3);
 });
 
 it('shows the sign-in action when the Antigravity catalog requires authentication, then recovers', async () => {

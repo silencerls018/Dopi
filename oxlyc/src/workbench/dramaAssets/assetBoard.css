@@ -6,7 +6,7 @@
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  padding: 14px var(--drama-gutter) 28px;
+  padding: 14px var(--drama-gutter) 16px;
   background: var(--drama-dot-grid) 0 0 / 16px 16px, var(--oxlyc-bg);
 }
 
@@ -72,9 +72,44 @@
   border-color: var(--oxlyc-accent);
   box-shadow: 0 0 0 1px var(--oxlyc-accent);
 }
+.drama-card[data-open-detail] { cursor: pointer; }
+.drama-overview-selection, .drama-overview-selection > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.drama-overview-selection {
+  flex: none;
+  justify-content: space-between;
+  padding: 8px var(--drama-gutter);
+  border-bottom: 1px solid var(--drama-keyline);
+  background: var(--drama-panel);
+  font-variant-numeric: tabular-nums;
+}
+.drama-overview-selection strong { color: var(--oxlyc-accent); }
+.drama-workspace .drama-overview-selection button {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+.drama-workspace .drama-overview-selection > div:first-child button,
+.drama-workspace .drama-overview-selection > div:last-child button:last-child {
+  background: transparent;
+  color: var(--oxlyc-ink-80);
+  border-color: transparent;
+}
+.drama-workspace .drama-overview-selection > div button:enabled:hover {
+  background: var(--oxlyc-accent-soft);
+  color: var(--oxlyc-accent);
+}
 .drama-card-summary {
   display: grid;
-  grid-template-columns: min(32%, 66px) minmax(0, 1fr);
+  /* Reserve the final thumbnail slot while images are loading or still being made. */
+  grid-template-columns: min(40%, 96px) minmax(0, 1fr);
   align-items: center;
   gap: 12px;
 }
@@ -91,9 +126,6 @@
   color: var(--drama-type);
   overflow: hidden;
 }
-.drama-card-summary:has(.drama-art[data-has-image='true']) {
-  grid-template-columns: min(42%, 112px) minmax(0, 1fr);
-}
 .drama-workspace .drama-card .drama-art[data-has-image='true'] {
   background: var(--oxlyc-media-ground);
 }
@@ -106,12 +138,14 @@
 }
 .drama-card-title {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   align-self: center;
   min-width: 0;
 }
 .drama-workspace .drama-card .drama-name {
   justify-self: start;
+  max-width: 100%;
   padding: 0;
   border: 0;
   background: transparent;
@@ -124,6 +158,25 @@
   line-height: 1.45;
 }
 .drama-workspace .drama-card .drama-name:hover { color: var(--drama-type); }
+.drama-card-title :is(.drama-name, .drama-writing-scenes) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.drama-card-title .drama-name:has(.drama-variant),
+.drama-card-title .drama-variant,
+.drama-card-title .drama-scene-family > span,
+.drama-writing-target .drama-scene-family,
+.drama-card .drama-tags button:not(.drama-card-read),
+.drama-report-card .drama-report-info strong {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.drama-card-title .drama-name:has(.drama-variant),
+.drama-writing-target .drama-scene-family { display: block; }
 .drama-variant {
   display: block;
   color: var(--oxlyc-ink-60);
@@ -211,7 +264,12 @@
   background: transparent;
 }
 .drama-card-prompt[open] { display: flex; flex-direction: column; width: min(900px, 94dvw); overscroll-behavior: contain; }
-.drama-card-prompt .drama-version-fields { grid-template-columns: minmax(0, 1fr); overscroll-behavior: contain; }
+.drama-card-prompt .drama-version-fields {
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
 .drama-card-prompt .drama-version-fields select { max-width: 100%; }
 .drama-workspace .drama-card-prompt header { display: flex; gap: 12px; align-items: center; justify-content: flex-start; }
 .drama-card-prompt img { width: 76px; height: 56px; object-fit: contain; border-radius: 6px; background: var(--oxlyc-media-ground); }
@@ -229,11 +287,19 @@
   background: var(--oxlyc-accent-soft);
   border-color: var(--oxlyc-accent);
 }
-.drama-card-prompt header h2 { overflow-wrap: anywhere; }
+.drama-card-prompt header > div { min-width: 0; }
+.drama-card-prompt header :is(h2, span) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .drama-workspace .drama-card-prompt .drama-version-fields .drama-writing-field > textarea {
   field-sizing: content;
   min-height: min(32dvh, 16em);
-  max-height: min(58dvh, 36em);
+  max-height: none;
+  resize: none;
+  overscroll-behavior: auto;
   font-size: 15px;
   line-height: 1.75;
   padding: 12px 16px;

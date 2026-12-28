@@ -69,7 +69,8 @@ type Session = {
   draftLease?: AbortSignal
   steer?: NativeCanvasSteer
   steerMode?: 'interrupt'
-  steering: Map<string, { text: string; promise: Promise<void> }>
+  steering: Map<string, { text: string; mode?: 'interrupt'; promise: Promise<void> }>
+  confirming?: string
 }
 function textField(input: Record<string, unknown>, key: string, limit: number, optional = false): string {
   const value = input[key]
@@ -98,7 +99,7 @@ export function parseNativeCanvasRequest(raw: unknown): NativeCanvasRequest {
     throw new Error('豆包画布会话的账号标识无效')
   }
   if (value.contextWindow !== undefined && !isContextTokens(value.contextWindow)) throw new Error('无效的上下文档位')
-  if (value.contextWindow !== undefined && value.agent !== 'workbuddy' && value.agent !== 'qoder') throw new Error('当前连接尚未开放上下文档位设置')
+  if (value.contextWindow !== undefined && !['workbuddy', 'qoder', 'minimax'].includes(parseAgent(value.agent))) throw new Error('当前连接尚未开放上下文档位设置')
   if (reasoningEffort !== undefined && !/^[a-z][a-z0-9_-]{0,31}$/.test(reasoningEffort)) throw new Error('无效的推理强度')
   const projectId = textField(value, 'projectId', 200), canvasId = textField(value, 'canvasId', 200)
   const attachments = sanitizeCanvasAttachments(value.attachments)
@@ -191,12 +192,19 @@ async function nativePreflight(agent: NativeCanvasAgent, input: NativeCanvasRequ
   const selectedModel = status.models.find(option => option.id === model)
   if (!selectedModel) throw new Error(`所选 ${name} 模型不可用，请刷新模型列表`)
   if (selectedModel.unavailableReason) throw new Error(selectedModel.unavailableReason)
-  if (input.reasoningEffort !== undefined) assertNativeReasoning(selectedModel, input.reasoningEffort)
-  assertCanvasContextWindow(selectedModel, input.contextWindow)
+  const reasoningEffort = input.reasoningEffort ?? selectedModel.defaultReasoningEffort
+  if (reasoningEffort !== undefined) assertNativeReasoning(selectedModel, reasoningEffort)
+  // Resumed ACP sessions can retain the last override. Restore a declared multi-tier
+  // default explicitly, without sending a size to clients with only a fixed limit.
+  const window = selectedModel.contextWindow
+  const restoreSize = (agent === 'minimax' || agent === 'workbuddy') && window && window.options.length > 1
+  const contextWindow = input.contextWindow ?? (restoreSize ? window.defaultTokens : undefined)
+  assertCanvasContextWindow(selectedModel, contextWindow)
   send(session, { type: 'runtime-status', label: `正在连接本机 ${name}` })
   return { model,
     ...(agent === 'codex' && { codexExecutable: codexClientForCatalog(status) }),
-    ...(agent === 'zcode' && { reasoningEffort: input.reasoningEffort ?? selectedModel.defaultReasoningEffort }) }
+    ...(reasoningEffort !== undefined && { reasoningEffort }),
+    ...(contextWindow !== undefined && { contextWindow }) }
 }
 export function registerNativeCanvasIpc(deps: NativeCanvasIpcDeps = {}): void {
   const sessions = new Map<string, Session>()
@@ -424,15 +432,26 @@ export function registerNativeCanvasIpc(deps: NativeCanvasIpcDeps = {}): void {
     const previous = session.steering.get(messageId)
     if (previous) {
       if (previous.text !== text) throw new Error('同一补充消息的内容不能变化')
+      if (previous.mode !== payload.mode) throw new Error('补充方式已变化，请重新查看队列按钮')
       return previous.promise
     }
+    if (session.confirming) throw new Error('上一条补充仍在等待确认')
     if (!session.steer) throw new Error('当前智能体尚未开放本轮追加；消息将继续排队')
     if (payload.mode !== session.steerMode) throw new Error('补充方式已变化，请重新查看队列按钮')
     if (session.steering.size >= 100) throw new Error('本轮补充消息过多，请等本轮结束')
     const steer = session.steer
     const accepted = acceptCanvasIntentSteer(session.canvasScope)
-    const promise = Promise.resolve().then(() => steer(messageId, text)).then(() => accepted(text))
-    session.steering.set(messageId, { text, promise })
+    session.confirming = messageId
+    const promise = Promise.resolve().then(() => {
+      if (session.controller.signal.aborted || session.steer !== steer || session.steerMode !== payload.mode)
+        throw new Error('本轮状态已变化，消息仍保留在队列中')
+      return steer(messageId, text)
+    }).then(() => accepted(text), error => {
+      // A rejected attempt is retryable by the user. Keep successful IDs deduplicated.
+      session.steering.delete(messageId)
+      throw error
+    }).finally(() => { session.confirming = undefined })
+    session.steering.set(messageId, { text, mode: session.steerMode, promise })
     return promise
   })
   ipcMain.handle('oxlyc:native-canvas:approve', (event, raw: unknown) => {

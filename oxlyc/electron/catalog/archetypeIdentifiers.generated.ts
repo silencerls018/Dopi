@@ -216,21 +216,6 @@ export const ARCHETYPE_IDENTIFIER_PATTERNS: Record<string, string[]> = {
   "codex-imagegen": [
     "codex-imagegen"
   ],
-  "hunyuan3d": [
-    "hunyuan3d-v3.1",
-    "hunyuan3d",
-    "hunyuan-3d"
-  ],
-  "hitem3d": [
-    "hitem3d-v21",
-    "hitem3d",
-    "hitem-3d"
-  ],
-  "meshy6": [
-    "meshy6",
-    "meshy-6",
-    "meshy"
-  ],
   "runninghub-seedance": [
     "bytedance/seedance-2.0-global",
     "seedance-2.0-global"

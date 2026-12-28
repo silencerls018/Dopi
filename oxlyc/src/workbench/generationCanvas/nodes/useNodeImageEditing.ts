@@ -176,7 +176,7 @@ export function useNodeImageEditing(
   node: GenerationCanvasNode,
   visualSize: { width: number; height: number },
 ): NodeImageEditing {
-  const updateNode = useGenerationCanvasStore((state) => state.updateNode)
+  const { updateNode } = useGenerationCanvasStore.getState()
   const [editGrid, setEditGrid] = React.useState<CropGridSize | null>(null)
   const [imageOpBusy, setImageOpBusy] = React.useState(false)
   const openEdit = React.useCallback((gridSize: CropGridSize) => setEditGrid(gridSize), [])

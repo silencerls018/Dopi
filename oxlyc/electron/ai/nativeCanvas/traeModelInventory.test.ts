@@ -34,6 +34,13 @@ describe('TRAE native model inventory', () => {
     await inventory(true); expect(readMetadata).toHaveBeenCalledTimes(2);
     network = 'second'; await inventory(false); expect(readMetadata).toHaveBeenCalledTimes(3);
   });
+  it('keeps account verification separate from an empty catalog and retries the catalog immediately', async () => {
+    const readMetadata = vi.fn().mockResolvedValueOnce({ models: [], configArgs: [] })
+      .mockResolvedValueOnce({ models: [{ id: 'native' }], configArgs: [] });
+    const inventory = createTraeCanvasModelInventory({ resolveEntry: () => ({ hostExe: 'fixture' }), readMetadata, networkKey: () => '' });
+    expect(await inventory(false)).toMatchObject({ installed: true, loggedIn: true, models: [], message: expect.stringContaining('已登录') });
+    expect(await inventory(false)).toMatchObject({ loggedIn: true, models: [{ id: 'native' }] });
+  });
   it('does not cache authentication or permission failures as ready', async () => {
     const readMetadata = vi.fn(async () => { throw new Error('Authentication required'); });
     const inventory = createTraeCanvasModelInventory({ resolveEntry: () => ({ hostExe: 'fixture' }), readMetadata, networkKey: () => '' });

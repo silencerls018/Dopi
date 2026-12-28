@@ -1,0 +1,112 @@
+/* Keep the card, selection ring, connector handles and hover corners intact. */
+.canvas-new-node-highlight {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+  user-select: none;
+  visibility: hidden;
+}
+
+.canvas-new-node-highlight[data-state='running'] {
+  visibility: visible;
+}
+.canvas-new-node-highlight::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border-radius: calc(var(--oxlyc-radius) + 5px);
+  border: 2px solid color-mix(in srgb, var(--oxlyc-accent) 80%, white);
+  box-shadow:
+    0 0 0 1px var(--oxlyc-accent),
+    0 0 16px color-mix(in srgb, var(--oxlyc-accent) 55%, transparent);
+}
+
+.canvas-new-node-highlight > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  transform: translate(-50%, 50%);
+  padding: 2px 8px;
+  border-radius: var(--oxlyc-radius-lg);
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--oxlyc-ink);
+  background: color-mix(in srgb, var(--oxlyc-accent) 20%, var(--oxlyc-paper));
+  border: 1px solid var(--oxlyc-accent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .generation-canvas-v2__stage:not([data-performance-mode], [data-dense-overview])
+    .canvas-new-node-highlight[data-state='running']::before {
+    animation: canvas-new-node-shine var(--notice-duration) ease-in-out var(--notice-elapsed) both;
+  }
+}
+
+@keyframes canvas-new-node-shine {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  13%,
+  53%,
+  84% {
+    opacity: 1;
+  }
+  32%,
+  69% {
+    opacity: 0.34;
+  }
+}
+
+.generation-canvas-v2__stage[data-dense-overview] .canvas-new-node-highlight::before {
+  box-shadow: none;
+}
+.generation-canvas-v2__stage[data-dense-overview] .canvas-new-node-highlight > span,
+.generation-canvas-v2-node:is(:hover, :focus-within) .canvas-new-node-highlight > span {
+  display: none;
+}
+
+.canvas-new-node-locator {
+  position: absolute;
+  z-index: 7;
+  top: 76px;
+  right: 20px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  border-radius: 24px;
+  border: 1px solid color-mix(in srgb, var(--oxlyc-accent) 55%, transparent);
+  color: var(--oxlyc-ink);
+  background: var(--oxlyc-accent-soft);
+  box-shadow: var(--oxlyc-shadow-md);
+}
+
+.generation-canvas-v2__main:has(.completion-locate:not([hidden])) .canvas-new-node-locator {
+  top: 120px;
+}
+.canvas-new-node-locator button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  height: 32px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.canvas-new-node-locator button:first-child {
+  padding-left: 12px;
+}
+.canvas-new-node-locator button:first-child svg {
+  color: var(--oxlyc-accent);
+}
+.canvas-new-node-locator button:hover {
+  background: var(--oxlyc-focus-soft);
+}
+.canvas-new-node-locator button:focus-visible {
+  outline: 2px solid var(--oxlyc-accent);
+  outline-offset: -4px;
+}

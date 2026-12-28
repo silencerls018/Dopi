@@ -42,7 +42,7 @@ type DetectState =
 
 type Props = { node: GenerationCanvasNode; onClose: () => void }
 
-export default function NodeShotCutPanel({ node, onClose }: Props): JSX.Element {
+export default function NodeShotCutPanel({ node, onClose }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const [state, setState] = React.useState<DetectState>({ phase: 'detecting' })
   const [threshold, setThreshold] = React.useState(SHOT_SENSITIVITY_DEFAULT)

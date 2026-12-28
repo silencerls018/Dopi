@@ -19,6 +19,13 @@ function resetCanvas() {
 describe('applyCanvasToolCall clientId 翻译', () => {
   beforeEach(resetCanvas)
 
+  it.each(['panorama', 'model3d'])('rejects a stale %s creation plan without partially inserting it', async kind => {
+    await expect(applyCanvasToolCall('create_canvas_nodes', {
+      nodes: [{ kind: 'text', title: '剧本' }, { kind, title: '旧素材' }],
+    })).rejects.toThrow('该节点类型已停用')
+    expect(useGenerationCanvasStore.getState().nodes).toHaveLength(0)
+  })
+
   it('整批创建忽略模型重复坐标，按连线方向排布并给多个分镜换行', async () => {
     const shots = Array.from({ length: 10 }, (_, i) => ({ clientId: 'frame' + i, kind: 'image',
       title: '镜头 ' + i, position: { x: 40, y: 40 } }))

@@ -59,8 +59,7 @@ function verifyReleaseArchive(archive, projectRoot) {
     || /(?:^|\/)node_modules\/node-pty\/third_party\/conpty\/.*\/(?:conpty\.dll|OpenConsole\.exe)$/.test(file)
     || file.startsWith('dist/prompt-media/expressions/')
     || /^dist-electron\/.*(?:\/fixtures\/|\/testSupport\/|Fixtures\.js$|\.(?:test|spec)\.js$)/.test(file)
-    || file.startsWith('dist-electron/testSupport/') || file.startsWith('dist-electron/fixtures/')
-    || /(?:^|\/)(?:@tencent-ai\/(?:agent-sdk\/cli|codebuddy-code)|@minimax-ai\/code|@openai\/codex(?:-(?:win32|linux|darwin)-(?:x64|arm64))?)(?:\/|$)/.test(file));
+    || file.startsWith('dist-electron/testSupport/') || file.startsWith('dist-electron/fixtures/'));
   const stale = files.filter(file => file.startsWith('dist-electron/') && file.endsWith('.js')
     && !fs.existsSync(path.join(sourceRoot, 'electron', file.slice('dist-electron/'.length).replace(/\.js$/, '.ts'))));
   if (invalid.length || stale.length) {
@@ -76,6 +75,7 @@ function verifyReleaseArchive(archive, projectRoot) {
     !asar.extractFile(archive, entry).equals(fs.readFileSync(path.resolve(__dirname, '../..', retirementEntry)))) {
     throw new Error('Missing or changed retirement entry: ' + retirementEntry);
   }
+  require('./agent-runtime.cjs').verifyAgentRuntime(archive, files);
   return { archiveFiles: files.length, staleFiles: 0, excludedFiles: 0 };
 }
 

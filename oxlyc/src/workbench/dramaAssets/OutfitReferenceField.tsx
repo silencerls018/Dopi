@@ -1,3 +1,4 @@
+import { assetText } from './assetText'
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { IconHanger, IconUpload } from '@tabler/icons-react'
 import { filterAssets } from '../assets/assetTypes'
@@ -39,8 +40,8 @@ type Picker = { mode: 'button'; query: string } | { mode: 'mention'; start: numb
 type Choice = { url: string; name: string; thumbnail?: string; location: string; image?: DramaImageRef }
 
 export function OutfitPhoto({ url, name }: { url: string; name: string }) {
-  return <DramaPreviewImage src={url} label={name + ' · 服装参考图'} sourceName={name}>
-    <img src={url} alt={'当前服装参考图 · ' + name} />
+  return <DramaPreviewImage src={url} label={name + assetText(' · 服装参考图')} sourceName={name}>
+    <img src={url} alt={assetText('当前服装参考图 · ') + name} />
   </DramaPreviewImage>
 }
 
@@ -70,20 +71,20 @@ export function OutfitReferenceField({ projectId, doc, asset, advisor, value, on
     const byUrl = new Map<string, Choice>()
     for (const asset of filterAssets(assets, { accept: ['image'], query })) {
       byUrl.set(asset.renderUrl, { url: asset.renderUrl, thumbnail: asset.thumbUrl, name: asset.name, location:
-        asset.source === 'canvas' ? (asset.otherCanvas ? '其他场次画布' : '当前画布') : '项目素材' })
+        asset.source === 'canvas' ? (asset.otherCanvas ? assetText('其他场次画布') : assetText('当前画布')) : assetText('项目素材') })
     }
     for (const asset of doc.library.assets) {
       const image = doc.generation[asset.id]?.selected
       if (!asset.archived && image?.url && image.projectId === projectId &&
         asset.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) && !byUrl.has(image.url)) {
-        byUrl.set(image.url, { name: asset.name, url: image.url, location: '项目定稿', image })
+        byUrl.set(image.url, { name: asset.name, url: image.url, location: assetText('项目定稿'), image })
       }
     }
     return [...byUrl.values()]
   }, [picker, query, assets, projectId, doc])
   const active = Math.min(index, choices.length - 1)
-  const fieldName = editingPrompt ? '本次生图提示词' : lookKind === 'appearance' ? '本次造型要求' : '本次服装要求'
-  const source = onRestore ? '草稿自动保存' : lookKind ? '来自剧本拆解 · 可编辑' : editingPrompt ? '可直接编辑' : '选填'
+  const fieldName = editingPrompt ? assetText('本次生图提示词') : lookKind === 'appearance' ? assetText('本次造型要求') : assetText('本次服装要求')
+  const source = onRestore ? assetText('草稿自动保存') : lookKind ? assetText('来自剧本拆解 · 可编辑') : editingPrompt ? assetText('可直接编辑') : assetText('选填')
   const displayNote = picker?.mode === 'mention'
     ? note.slice(0, picker.start) + '@' + picker.query + note.slice(picker.start) : note
   const returnFocus = () => {
@@ -105,7 +106,7 @@ export function OutfitReferenceField({ projectId, doc, asset, advisor, value, on
         setPicker(undefined)
         returnFocus()
       }
-    } catch (e) { if (mounted.current) setError(e instanceof Error ? e.message : '无法读取服装参考图，请重新选图。') }
+    } catch (e) { if (mounted.current) setError(e instanceof Error ? e.message : assetText('无法读取服装参考图，请重新选图。')) }
     finally {
       pending.current = false
       if (mounted.current) onBusy.current(false)
@@ -115,7 +116,7 @@ export function OutfitReferenceField({ projectId, doc, asset, advisor, value, on
     if (choice.image) return choice.image
     if (choice.url.startsWith('blob:') || /^\/(?!\/)/u.test(choice.url)) {
       const response = await fetch(choice.url)
-      if (!response.ok) throw new Error('画布中的图片已不可用，请重新选择。')
+      if (!response.ok) throw new Error(assetText('画布中的图片已不可用，请重新选择。'))
       const blob = await response.blob()
       return importDramaImage(projectId, new File([blob], choice.name, { type: blob.type }))
     }
@@ -143,44 +144,44 @@ export function OutfitReferenceField({ projectId, doc, asset, advisor, value, on
       {value && <OutfitPhoto url={value.image.url} name={value.sourceName} />}
       <div>
         {value && <strong title={value.sourceName}>{value.sourceName}</strong>}
-        {!studio && <small>{value ? '提取这张图中的服装款式、颜色和面料。' : '可直接引用画布图片，或拖入一张服装照。'}</small>}
+        {!studio && <small>{value ? assetText('提取这张图中的服装款式、颜色和面料。') : assetText('可直接引用画布图片，或拖入一张服装照。')}</small>}
         <div className="batch-reference-actions">
           <button type="button" disabled={disabled} aria-expanded={!!picker} aria-controls={id} onClick={() => {
             if (picker) setPicker(undefined)
             else { setPicker({ mode: 'button', query: '' }); setIndex(0); requestAnimationFrame(() => search.current?.focus()) }
-          }}>{studio ? <><IconHanger size={16} aria-hidden="true" />{value ? '更换服装图' : '添加服装参考图'}</> : '@ 选图片'}</button>
-          <button type="button" disabled={disabled} aria-label="上传服装图" title="上传服装图"
-            onClick={() => fileInput.current?.click()}><IconUpload size={15} aria-hidden="true" />{!studio && '上传服装图'}</button>
+          }}>{studio ? <><IconHanger size={16} aria-hidden="true" />{value ? assetText('更换服装图') : assetText('添加服装参考图')}</> : assetText('@ 选图片')}</button>
+          <button type="button" disabled={disabled} aria-label={assetText('上传服装图')} title={assetText('上传服装图')}
+            onClick={() => fileInput.current?.click()}><IconUpload size={15} aria-hidden="true" />{!studio && assetText('上传服装图')}</button>
           {value && <button type="button" className="batch-reference-reset" disabled={disabled}
-            onClick={() => { onChange(undefined); setError(''); setPicker(undefined) }}>移除服装图</button>}
+            onClick={() => { onChange(undefined); setError(''); setPicker(undefined) }}>{assetText('移除服装图')}</button>}
         </div>
         <input ref={fileInput} type="file" hidden accept="image/*" disabled={disabled}
-          aria-label={'上传服装参考图 · ' + characterName} onChange={e => { upload(e.currentTarget.files?.[0]); e.currentTarget.value = '' }} />
+          aria-label={assetText('上传服装参考图 · ') + characterName} onChange={e => { upload(e.currentTarget.files?.[0]); e.currentTarget.value = '' }} />
       </div>
     </div>
-  const heading = studio ? <h3><label htmlFor={id + '-text'}>{dressing ? '补充要求' : editingPrompt ? '生图提示词' : '造型要求'}</label> <small>{dressing ? '选填' : directionHint || source}</small></h3>
+  const heading = studio ? <h3><label htmlFor={id + '-text'}>{dressing ? assetText('补充要求') : editingPrompt ? assetText('生图提示词') : assetText('造型要求')}</label> <small>{dressing ? assetText('选填') : directionHint || source}</small></h3>
     : <label htmlFor={id + '-text'}>{fieldName} <small>{source}</small></label>
-  return <div className="outfit-reference-field" data-dressing={dressing || undefined} role="group" aria-label={'服装参考图 · ' + characterName}
+  return <div className="outfit-reference-field" data-dressing={dressing || undefined} role="group" aria-label={assetText('服装参考图 · ') + characterName}
     onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = disabled ? 'none' : 'copy' } }}
     onDrop={e => { if (e.dataTransfer.files.length) { e.preventDefault(); e.stopPropagation(); upload(e.dataTransfer.files[0]) } }}>
-    {dressing ? <><h3>服装参考</h3>{attachments}</> : studio ? !noteVisible && <h3>服装参考图 <small>选填</small></h3>
-      : <><div className="batch-reference-label"><IconHanger size={17} aria-hidden="true" />服装参考图 <small>选填</small></div>{attachments}</>}
+    {dressing ? <><h3>{assetText('服装参考')}</h3>{attachments}</> : studio ? !noteVisible && <h3>{assetText('服装参考图')} <small>{assetText('选填')}</small></h3>
+      : <><div className="batch-reference-label"><IconHanger size={17} aria-hidden="true" />{assetText('服装参考图')} <small>{assetText('选填')}</small></div>{attachments}</>}
     {noteVisible && <div className="batch-reference-outfit">
       <div className="batch-reference-field-heading">
         {heading}
-        {editingPrompt && <PromptTextActions label="生图提示词" text={displayNote} field={notes}
+        {editingPrompt && <PromptTextActions label={assetText('生图提示词')} text={displayNote} field={notes}
           onChange={disabled ? undefined : onNoteChange} />}
         {onRestore && <button type="button" className="batch-reference-reset" disabled={disabled}
-          onClick={() => { setPicker(undefined); onRestore(); notes.current?.focus() }}>{dressing ? '重置' : '恢复原文'}</button>}
+          onClick={() => { setPicker(undefined); onRestore(); notes.current?.focus() }}>{dressing ? assetText('重置') : assetText('恢复原文')}</button>}
       </div>
       <textarea ref={notes} id={id + '-text'} rows={editingPrompt ? 5 : lookKind ? 4 : 2} disabled={disabled} aria-label={fieldName + ' · ' + characterName}
         aria-invalid={!!wardrobeIssue || editingPrompt && !note.trim()} aria-describedby={wardrobeIssue ? id + '-wardrobe' : undefined}
         aria-controls={picker ? id : undefined} aria-activedescendant={picker?.mode === 'mention' && active >= 0 ? id + '-' + active : undefined}
-        placeholder={dressing ? '留空即可按图换装，也可以说“保留原来的鞋子”' : wardrobeIssue && !value ? '直接输入服装或想改的地方'
-          : editingPrompt ? '输入本次要使用的生图提示词'
-          : directionHint ? hasPrototype ? '直接说想改什么，例如“把这个人物的帽子摘了”' : '用一句话描述人物。要修改已有图片，请先选用底图。'
-          : lookKind === 'appearance' ? '描述造型或状态变化' : value ? '可留空，或补充要保留的服装细节'
-          : studio ? '描述服装、材质或想保留的细节…' : '输入 @ 选择服装图，或描述想换的衣服'}
+        placeholder={dressing ? assetText('留空即可按图换装，也可以说“保留原来的鞋子”') : wardrobeIssue && !value ? assetText('直接输入服装或想改的地方')
+          : editingPrompt ? assetText('输入本次要使用的生图提示词')
+          : directionHint ? hasPrototype ? assetText('直接说想改什么，例如“把这个人物的帽子摘了”') : assetText('用一句话描述人物。要修改已有图片，请先选用底图。')
+          : lookKind === 'appearance' ? assetText('描述造型或状态变化') : value ? assetText('可留空，或补充要保留的服装细节')
+          : studio ? assetText('描述服装、材质或想保留的细节…') : assetText('输入 @ 选择服装图，或描述想换的衣服')}
         value={displayNote} onKeyDown={onKey}
         onFocus={event => { if (event.currentTarget.value === outfitSlot) event.currentTarget.select() }}
         onClick={event => {
@@ -215,18 +216,18 @@ export function OutfitReferenceField({ projectId, doc, asset, advisor, value, on
       onChoose={text => { setPicker(undefined); onNoteChange(text) }} />}
     {noteVisible && value && wardrobeIssue && <small id={id + '-wardrobe'} role="status">{wardrobeIssue}</small>}
     {error && <p role="alert">{error}</p>}
-    {value && !hasPrototype && !studio && <small>请再选择角色原型图，以保留角色形象。</small>}
+    {value && !hasPrototype && !studio && <small>{assetText('请再选择角色原型图，以保留角色形象。')}</small>}
     {picker && <div className="batch-reference-picker outfit-image-picker">
-      {picker.mode === 'button' && <input ref={search} type="search" aria-label="搜索服装参考图" placeholder="搜索节点或项目图片"
+      {picker.mode === 'button' && <input ref={search} type="search" aria-label={assetText('搜索服装参考图')} placeholder={assetText('搜索节点或项目图片')}
         value={query} disabled={disabled} onKeyDown={onKey} onChange={e => { setPicker({ mode: 'button', query: e.target.value }); setIndex(0) }} />}
-      <div className="batch-reference-grid" role="listbox" aria-label="选择服装参考图" id={id}>
+      <div className="batch-reference-grid" role="listbox" aria-label={assetText('选择服装参考图')} id={id}>
         {choices.map((item, i) => <button id={id + '-' + i} key={item.url} type="button" role="option" aria-selected={i === active}
           data-drama-preview-src={item.url} data-drama-preview-label={item.name}
           aria-label={item.name} disabled={disabled} onClick={() => choose(item)} onMouseDown={e => e.preventDefault()}>
           <img src={item.thumbnail || item.url} alt="" loading="lazy" /><span>{item.name}</span><small>{item.location}</small>
         </button>)}
       </div>
-      {!choices.length && <small role="status">{loading ? '正在读取项目图片…' : '没有匹配的图片，可上传服装图。'}</small>}
+      {!choices.length && <small role="status">{loading ? assetText('正在读取项目图片…') : assetText('没有匹配的图片，可上传服装图。')}</small>}
     </div>}
   </div>
 }

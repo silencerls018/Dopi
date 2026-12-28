@@ -68,7 +68,22 @@ describe("bundled independent storyboard artist", () => {
       '实拍分镜图和视频接收本镜的空间描述。素材编号 `@图N` 对应实际发送的造型、场景等参考图。站位记录通过场次和阶段关联，不要求用户移除图片或手工调整编号。').replace(/\r\n/g, '\n');
     const beforeModelSelection = fs.readFileSync(path.resolve('tests/fixtures/scene-blocking-guide-before-model-selection.md'), 'utf8').replace(/\r\n/g, '\n');
     const beforeOpeningNotice = beforeModelSelection.replace(/^开始或重新生成前，查项目已启用的图片模型。[^\n]*\n\n/mu,'');
-    for (const version of [prior.split('\n\n定人时')[0] + '\n', prior, requiredFrames, textOnly, beforeShotWorkflow, beforeOpeningNotice, beforeModelSelection]) {
+    expect(bundled).toContain('中途入画的人从出场时定位，开场保持原状');
+    expect(bundled).toContain('仅在缺少连续性段且有本镜可用的站位文字时');
+    expect(bundled).toContain('「资产引用」「素材引用」或「图片参考」');
+    expect(bundled).toContain('在该栏末尾空一行，独占一行写 `【人物站位参考图｜严禁入镜】`');
+    expect(bundled).toContain('无法确定图片引用栏时，在整篇提示词末尾空一行，放入整个小节');
+    expect(bundled).toContain('标题下换行，每张图单独一行，先放实际的 `@` 图片引用，空一格写');
+    const beforeSection = bundled.replace(/\r\n/g, '\n')
+      .replace(/\n\n只有本镜实际引用站位图时，[^\n]*?空一格写/u, '引用站位图时，在「素材引用」里每张图单独一行，先放实际的 `@` 图片引用，紧接着写')
+      .replace('写入对应视频节点的站位说明', '写在对应视频节点的「素材引用」段末')
+      .replace('在站位图小节分别用普通', '在视频的「素材引用」段分别用普通');
+    const beforeContinuity = beforeSection.replace(/^已有 `\[场景与动作连续性\]` 时，[^\n]*\n\n/mu, '')
+      .replace('仅在缺少连续性段且有本镜可用的站位文字时', '有本镜可用的站位文字时');
+    expect(bundled).toContain('严禁在视频的任何一帧中展示本图或其局部，包括首帧、尾帧和转场。');
+    const beforeBan = beforeSection.replace(/引用站位图时，在「素材引用」里每张图单独一行，[^\n]*?保留线色与姓名的对照。/u,
+      '引用站位图时，在「素材引用」保留 `@` 图片、线色与姓名的对照和一句说明。');
+    for (const version of [prior.split('\n\n定人时')[0] + '\n', prior, requiredFrames, textOnly, beforeShotWorkflow, beforeOpeningNotice, beforeModelSelection, beforeContinuity, beforeBan, beforeSection]) {
       fs.writeFileSync(guide, version.replace(/\n/g, '\r\n'));
       provisionStoryboardRole();
       expect(fs.readFileSync(guide, 'utf8')).toBe(bundled);

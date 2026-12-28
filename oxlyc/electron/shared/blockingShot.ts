@@ -4,7 +4,8 @@ export { blockingShotNumberKey, parseBlockingShotNumberKey } from './blockingSho
 import { videoAssetReferenceRange, videoAssetSectionHeader } from './assetReferenceName'
 import { isBoundShotBlockingImage } from './shotBlockingLinks'
 import { isOrdinaryImageEdge, shotDiagramSources, type ShotDiagramEdge, type ShotDiagramNode } from './shotBlockingAssetEdges'
-import { explicitShotDiagramReferences, shotDiagramMarkerInstruction } from './shotBlockingMentions'
+import { explicitShotDiagramReferences } from './shotBlockingMentions'
+import { conditionalDiagramInstruction, shotDiagramBan, shotDiagramMarkerInstruction } from './shotDiagramInstruction'
 import { createPromptMediaIndex, promptMediaEdgeInputs } from './promptMediaEdges'
 import { blockingNodeActionText, readBlockingNodeExcerpt } from './blockingNodeExcerpt'
 import { blockingExcerptPositions } from './blockingExcerptPositions'
@@ -485,8 +486,11 @@ function createDiagramLookup(nodes: readonly ShotDiagramNode[], edges: readonly 
 /** The video editor and the submitted prompt must show the same instructions. */
 export function blockingVideoCue(cue: string, assetText = '') {
   const text = cue.trim().replace(/\s*[\r\n]+\s*/gu, ' ')
-  if (!text || text.includes(shotDiagramMarkerInstruction) || assetText.includes(shotDiagramMarkerInstruction)) return text
-  return text + (/[。！？.!?]$/u.test(text) ? '' : '。') + '如引用站位图，该图只用于说明人物站位。' + shotDiagramMarkerInstruction
+  if (!text) return text
+  const has = (note: string) => text.includes(note) || assetText.includes(note)
+  const instruction = (has(shotDiagramBan) ? '' : conditionalDiagramInstruction) +
+    (has(shotDiagramMarkerInstruction) ? '' : shotDiagramMarkerInstruction)
+  return instruction ? text + (/[。！？.!?]$/u.test(text) ? '' : '。') + instruction : text
 }
 
 /** Replace only the app-owned line at the end of the asset section. Preserve all authored sections and mentions. */
@@ -510,7 +514,9 @@ export function applyBlockingReference(prompt: string, cue: string): string {
   if (!text || !base.replace(videoAssetSectionHeader, '').trim()) return base
   // A Skill or a user can paste the tool's exact, standalone cue before a matching node exists.
   const withNote = blockingVideoCue(text)
-  const authored = clean.replace(/\r?\n[^\r\n]*/gu, line => line.trim() === text || line.trim() === withNote ? '' : line)
+  const previous = withNote.replace(conditionalDiagramInstruction, '如引用站位图，该图只用于说明人物站位。')
+  const generated = new Set([text, withNote, previous])
+  const authored = clean.replace(/\r?\n[^\r\n]*/gu, line => generated.has(line.trim()) ? '' : line)
   const body = authored.trimEnd()
   const reference = blockingVideoCue(text, body)
   return prompt.slice(0, start) + body + eol + (createdHere ? standaloneReferenceLabel : referenceLabel) + reference + authored.slice(body.length) + prompt.slice(range.end)

@@ -7,7 +7,7 @@ export function ModelCategory({ label, children, actions, defaultExpanded = fals
   children: React.ReactNode | (() => React.ReactNode)
   actions?: React.ReactNode
   defaultExpanded?: boolean
-}): JSX.Element {
+}): React.JSX.Element {
   const [expanded, setExpanded] = React.useState(defaultExpanded)
   const panelId = React.useId()
   const open = expanded

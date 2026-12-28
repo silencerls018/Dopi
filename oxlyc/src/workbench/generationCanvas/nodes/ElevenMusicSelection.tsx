@@ -15,7 +15,7 @@ type SelectionProps = {
 
 export function ElevenMusicSelection({ value, duration, min, max, tr, disabled, onPreview, onCommit }: SelectionProps) {
   const rail = React.useRef<HTMLDivElement>(null)
-  const drag = React.useRef<{ id: number; edge: RangeHandle; x: number; initial: MusicRange; width: number }>()
+  const drag = React.useRef<{ id: number; edge: RangeHandle; x: number; initial: MusicRange; width: number }>(undefined)
   const left = Math.min(1, Math.max(0, value[0] / duration))
   const right = Math.min(1, Math.max(left, value[1] / duration))
   const distance = (event: React.PointerEvent) => {

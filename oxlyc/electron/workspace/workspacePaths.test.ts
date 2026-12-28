@@ -68,6 +68,19 @@ describe("resolveWorkspaceRelativePath", () => {
 });
 
 describe("assertInsideWorkspace", () => {
+  it.runIf(process.platform === "win32")("rechecks junction targets when a directory is relinked", () => {
+    const root = makeTempDir();
+    const inside = path.join(root, "inside");
+    const linked = path.join(root, "linked");
+    const file = path.join(linked, "future.json");
+    fs.mkdirSync(inside);
+    fs.symlinkSync(inside, linked, "junction");
+    expect(assertInsideWorkspace(root, file)).toBe(file);
+    fs.unlinkSync(linked);
+    fs.symlinkSync(makeTempDir(), linked, "junction");
+    expect(() => assertInsideWorkspace(root, file)).toThrow(/workspace/i);
+  });
+
   it("accepts paths under the workspace root", () => {
     const root = makeTempDir();
     const file = path.join(root, "assets", "generated", "image.png");

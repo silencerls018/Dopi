@@ -1,3 +1,4 @@
+import { chatText } from '../../../../electron/shared/canvasChatCopy'
 import type { CanvasTaskAnchor } from '../../../../electron/shared/canvasAssistantQueue'
 import { canvasImageRequest, imagePublicationQuery, publicationText, type CanvasImageRequest } from '../../../../electron/shared/canvasImageRequest'
 import type { CanvasChatActivity } from '../../../../electron/shared/canvasChat'
@@ -18,27 +19,27 @@ export type TaskHandlers = {
 export type LocalTask = (handlers: TaskHandlers) => Promise<string>
 const toolName = 'canvas.publishImage'
 const pickStage = (stage?: string) => stage === 'chooseFinal' || stage === 'chooseCandidate'
-const stale = '原来的图片或选择已变化。请重新选中一张成图，再说明要保存到的资产卡。'
-const invalid: LocalTask = async () => stale
+const stale = () => chatText('原来的图片或选择已变化。请重新选中一张成图，再说明要保存到的资产卡。', 'The image or selection changed. Select one final image and specify its target card.')
+const invalid: LocalTask = async () => stale()
 
 function verifiedLibraryStatus(input: TaskInput, mention?: ReturnType<typeof canvasResultMention>): LocalTask | undefined {
   if (input.choice || input.fresh || !mention?.query && !imagePublicationQuery(input.text)) return
   const anchor = taskImage(input, mention?.anchor ?? recentImage(input))?.remembered
   if (anchor && pickStage(anchor.stage)) return async handlers => {
     handlers.remember(anchor)
-    return '这次还没有入库，仍需要确认目标资产卡。请回复“我选”加完整卡名。'
+    return chatText('这次还没有入库，仍需要确认目标资产卡。请回复“我选”加完整卡名。', 'Not saved yet. Reply with the full asset card name to confirm.')
   }
   if (!anchor?.mediaKey || !anchor.cardId) return
   return async handlers => {
     const { document } = await loadDramaLibrary<LibraryDocument>(input.projectId)
     const card = document?.library.assets.find(c => !c.archived && c.id === anchor.cardId)
-    if (!card || !document) return '原资产卡已变更，无法核实这张图的入库状态。'
+    if (!card || !document) return chatText('原资产卡已变更，无法核实这张图的入库状态。', 'The original card changed. Can’t verify whether this image was saved.')
     const record = document.generation[card.id]
     const selected = record?.selected?.mediaKey === anchor.mediaKey
     const saved = record?.history?.some(item => item.mediaKey === anchor.mediaKey)
     handlers.remember({ ...anchor, stage: selected ? 'final' : saved ? 'candidate' : 'generated' })
-    return '已核对全剧资产库「' + card.name + '」。' + (selected ? '这张图是当前定稿。'
-      : saved ? '这张图已在候选图中，还没有设为定稿。' : '未在该卡的候选图或定稿中找到这张图。')
+    return chatText('已核对全剧资产库「{1}」。', 'Checked the project asset card “{1}”. ', card.name) + (selected ? chatText('这张图是当前定稿。', 'This is the approved image.')
+      : saved ? chatText('这张图已在候选图中，还没有设为定稿。', 'This image is a candidate and has not been approved.') : chatText('未在该卡的候选图或定稿中找到这张图。', 'This image is neither a candidate nor the approved image for this card.'))
   }
 }
 
@@ -74,14 +75,15 @@ function choose(cards: DramaAsset[], finalize: boolean, input: TaskInput, target
   const options = cards.length <= 6 ? cards.map(card => ({ id: card.id, label: card.name,
     value: '将这张成图保存到「' + card.name + '」并' + action })) : []
   if (options.length && options.every(o => o.id.length <= 300 && o.label.length <= 100)) {
-    handlers.report({ id: crypto.randomUUID(), toolName, label: '选择目标资产卡', kind: 'question', status: 'done',
+    handlers.report({ id: crypto.randomUUID(), toolName, label: chatText('选择目标资产卡', 'Choose target asset card'), kind: 'question', status: 'done',
       question: { id: crypto.randomUUID(), directionCanvasId: input.canvasId, promptTarget: true,
         prompt: '要在全剧资产库的哪张卡上' + action + '？', options } })
-    return finalize ? '选好卡片后将直接设为定稿，旧版保留在历史中。' : '选好卡片后只添加候选图，保留当前定稿。'
+    return finalize ? chatText('选好卡片后将直接设为定稿，旧版保留在历史中。', 'Choosing a card immediately approves the image. Older versions stay in history.') : chatText('选好卡片后只添加候选图，保留当前定稿。', 'Choosing a card adds a candidate and keeps the approved image.')
   }
   handlers.report({ id: crypto.randomUUID(), toolName: 'canvas.feedbackCard', feedbackCanvasId: input.canvasId,
-    cardNameRequested: true, label: '等待资产卡名称', status: 'done' })
-  return '已定位成图。请回复“我选”加完整卡名，确认要在哪张资产卡上' + action + '。'
+    cardNameRequested: true, label: chatText('等待资产卡名称', 'Waiting for the asset card name'), status: 'done' })
+  return chatText('已定位成图。请回复“我选”加完整卡名，确认要在哪张资产卡上{1}。',
+    finalize ? 'Image located. Reply with the full card name to approve this image.' : 'Image located. Reply with the full card name to add this candidate.', action)
 }
 
 /** Bind the actual result before any asynchronous lookup. No native provider,
@@ -94,9 +96,9 @@ export function libraryTask(input: TaskInput): LocalTask | undefined {
     const anchor = mention.anchor, id = mention.anchor.nodeId
     return async handlers => {
       handlers.remember(anchor)
-      handlers.report({ id: crypto.randomUUID(), toolName: 'canvas.locateResult', label: '定位成图', status: 'done',
+      handlers.report({ id: crypto.randomUUID(), toolName: 'canvas.locateResult', label: chatText('定位成图', 'Locate generated image'), status: 'done',
         references: [{ kind: 'node', projectId, canvasId, id }] })
-      return '已定位到上次出图的第 ' + mention.index + ' 张。'
+      return chatText('已定位到上次出图的第 ', 'Located image ') + mention.index + chatText(' 张。', ' from the last generation.')
     }
   }
   const status = verifiedLibraryStatus(input, mention)
@@ -119,12 +121,12 @@ export function libraryTask(input: TaskInput): LocalTask | undefined {
   if (!operation && pending && (picked || typed)) operation = pending.stage === 'chooseFinal' ? 'final' : 'candidate'
   const decision = imageConfirmation(input)
   if (decision?.kind === 'invalid') return invalid
-  if (decision?.kind === 'cancel') return async () => '已取消，未改动资产库。'
+  if (decision?.kind === 'cancel') return async () => chatText('已取消，未改动资产库。', 'Cancelled. The asset library is unchanged.')
   const confirmation = decision?.kind === 'confirmed' ? decision : undefined
   if (confirmation) operation = confirmation.operation
   if (!operation) return
   if (mention?.attachment && (!mention.anchor || input.selected.some(id => id !== mention.anchor?.nodeId) ||
-      input.attachedId !== mention.anchor.nodeId)) return async () => '请只选中要入库的画布成图。没有将附件或其他图片写入资产库。'
+      input.attachedId !== mention.anchor.nodeId)) return async () => chatText('请只选中要入库的画布成图。没有将附件或其他图片写入资产库。', 'Select just the canvas image to save. No attachments or other images were saved.')
   const remembered = confirmation?.anchor ?? mention?.anchor ?? recentImage(input)
   const result = taskImage(input, remembered)
   if (!result && !remembered && !input.selected.length && !input.attachedId && !/成图|图片|这张|那张|这幅/u.test(text)) return
@@ -138,15 +140,15 @@ export function libraryTask(input: TaskInput): LocalTask | undefined {
     if (handlers.cancelled()) return ''
     const reviewed = confirmation?.anchor ?? ((picked || typed) ? pending : undefined)
     if (reviewed?.libraryRevision !== undefined && reviewed.libraryRevision !== revision)
-      return '选择期间资产库已更新，请重新核对卡片和成图。没有覆盖新版本。'
+      return chatText('选择期间资产库已更新，请重新核对卡片和成图。没有覆盖新版本。', 'The library changed while you were selecting. Check the card and image again. The new version was preserved.')
     target.libraryRevision = revision
     const cards = document?.library.assets.filter(card => !card.archived) ?? []
-    if (!document || !cards.length) return '全剧资产库还没有在用的卡片，请先建立资产卡。画布和资产库都没有改动。'
+    if (!document || !cards.length) return chatText('全剧资产库还没有在用的卡片，请先建立资产卡。画布和资产库都没有改动。', 'Create an active asset card first. The canvas and library are unchanged.')
     const selectedCard = picked ?? typed?.option
     let matches: DramaAsset[] | undefined
     if (confirmation?.name) {
       matches = cards.filter(c => c.name === confirmation.name)
-      if (matches.length !== 1) return stale
+      if (matches.length !== 1) return stale()
       const baseline = confirmation.anchor.reviewTarget
       // Older provider questions without a snapshot need a fresh host choice.
       if (!baseline && confirmation.anchor.libraryRevision === undefined)
@@ -155,10 +157,10 @@ export function libraryTask(input: TaskInput): LocalTask | undefined {
       if (baseline && (matches[0].id !== baseline.cardId || matches[0].name !== baseline.cardName ||
           (record?.selected?.mediaKey ?? null) !== baseline.selectedKey ||
           (record?.provisional?.mediaKey ?? null) !== baseline.provisionalKey))
-        return '确认期间目标资产卡或选图已变更。请核对后再确认，原有版本未改动。'
+        return chatText('确认期间目标资产卡或选图已变更。请核对后再确认，原有版本未改动。', 'The target card or image changed. Review and confirm again. The original version was kept.')
     } else if (selectedCard) {
       matches = cards.filter(c => c.id === selectedCard.id && c.name === selectedCard.label)
-      if (matches.length !== 1) return stale
+      if (matches.length !== 1) return stale()
     } else if (typed) {
       matches = cards.filter(card => compactCardName(card.name) === typed.name)
       if (!matches.length) matches = cards.filter(card => cardNameMatches(typed.name, card.name, card.category))
@@ -171,10 +173,10 @@ export function libraryTask(input: TaskInput): LocalTask | undefined {
     } else {
       matches = !choice ? namedCards(cards, text) : undefined
       const cardId = link?.cardId ?? node.meta?.assetId
-      if (mention && cardId && matches?.some(card => card.id !== cardId)) return stale
+      if (mention && cardId && matches?.some(card => card.id !== cardId)) return stale()
       if (!matches && cardId) {
         matches = cards.filter(c => c.id === cardId && (!link?.cardName || c.name === link.cardName))
-        if (!matches.length) return stale
+        if (!matches.length) return stale()
       }
       const source = imageSource(input, link?.sourceId)
       if (!matches && source) matches = feedbackCardCandidates(cards, [source.content])
@@ -198,11 +200,11 @@ export function libraryTask(input: TaskInput): LocalTask | undefined {
       isCancelled: handlers.cancelled })
     handlers.remember({ ...target, cardId: card.id, cardName: card.name, mediaKey: saved.mediaKey,
       stage: saved.finalized ? 'final' : 'candidate' })
-    handlers.report({ id: crypto.randomUUID(), toolName, status: 'done', label: '已核对全剧资产库',
-      message: saved.finalized ? '已核实定稿' : '已核实候选图',
+    handlers.report({ id: crypto.randomUUID(), toolName, status: 'done', label: chatText('已核对全剧资产库', 'Project asset library checked'),
+      message: saved.finalized ? chatText('已核实定稿', 'Approved image verified') : chatText('已核实候选图', 'Candidate verified'),
       references: [{ kind: 'node', projectId, canvasId, id: image.nodeId }] })
     const title = '「' + saved.cardName + '」'
-    if (saved.finalized) return saved.changed ? '已将这张图设为' + title + '的定稿，原有版本已保留。' : '这张图已经是' + title + '的定稿。'
-    return '这张图已在' + title + '的候选图中，原定稿未变。'
+    if (saved.finalized) return saved.changed ? chatText('已将这张图设为', 'Set this image as the approved version of ') + title + chatText('的定稿，原有版本已保留。', '. Previous versions were kept.') : chatText('这张图已经是', 'This is already the approved image for ') + title + chatText('的定稿。', '.')
+    return chatText('这张图已在', 'This is already a candidate for ') + title + chatText('的候选图中，原定稿未变。', '. The approved image is unchanged.')
   }
 }

@@ -4,23 +4,25 @@ import { IconKey, IconUserCheck } from '@tabler/icons-react'
 import { AccountLoginSettings } from './AccountLoginSettings'
 import { ModelApiSettingsSection } from './ModelApiSettingsSection'
 import { GeneralTextApiSettings } from './TextApiSettings'
+import { ProjectRoleApis } from './ProjectRoleApis'
 import { NativeTextCompatibilitySettings } from './NativeTextCompatibilitySettings'
-import type { LibtvConnection } from './useLibtvConnection'
+import { useLibtvConnection } from './useLibtvConnection'
 import './modelConnections.css'
 
 type Props = {
-  onOpenRoles: () => void
-  libtvConnection?: LibtvConnection
+  openProjectApis?: boolean
   initialAccount?: 'libtv' | 'doubao' | 'tapnow' | 'updream'
   view: 'accounts' | 'api'
   onViewChange: (view: 'accounts' | 'api') => void
 }
 
-export function AiModelsSection({ onOpenRoles, libtvConnection, initialAccount, view, onViewChange }: Props): JSX.Element {
+export function AiModelsSection({ openProjectApis, initialAccount, view, onViewChange }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const id = React.useId()
+  const libtvConnection = useLibtvConnection()
   const [apiVisited, setApiVisited] = React.useState(view === 'api')
   const [accountsVisited, setAccountsVisited] = React.useState(view === 'accounts')
+  const [apiRequest, setApiRequest] = React.useState(0)
   React.useEffect(() => { if (view === 'api') setApiVisited(true) }, [view])
   React.useEffect(() => { if (view === 'accounts') setAccountsVisited(true) }, [view])
   return <div className="model-connections" data-settings-section="ai-models">
@@ -35,7 +37,14 @@ export function AiModelsSection({ onOpenRoles, libtvConnection, initialAccount, 
     {accountsVisited || view === 'accounts' ? <div id={id + '-accounts'} role="tabpanel" aria-labelledby={id + '-accounts-tab'} hidden={view !== 'accounts'}>
       <AccountLoginSettings libtvConnection={libtvConnection} initialAccount={initialAccount} active={view === 'accounts'} />
     </div> : null}
-    {apiVisited || view === 'api' ? <div id={id + '-api'} role="tabpanel" aria-labelledby={id + '-api-tab'} hidden={view !== 'api'}><GeneralTextApiSettings compact /><ModelApiSettingsSection /></div> : null}
-    <NativeTextCompatibilitySettings onOpenRoles={onOpenRoles} />
+    {apiVisited || view === 'api' ? <div id={id + '-api'} role="tabpanel" aria-labelledby={id + '-api-tab'} hidden={view !== 'api'}>
+      <GeneralTextApiSettings compact />
+      <ProjectRoleApis defaultOpen={openProjectApis} request={apiRequest} />
+      <ModelApiSettingsSection />
+    </div> : null}
+    <NativeTextCompatibilitySettings onOpenRoles={() => {
+      onViewChange('api')
+      setApiRequest(value => value + 1)
+    }} />
   </div>
 }

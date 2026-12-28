@@ -13,6 +13,7 @@ import { readSavedGenerationPrompt } from '../savedGenerationPromptDraft'
 export type StudioGenerationSeed = {
   id: string
   prompt: string
+  filmTemplate?: boolean
   references?: DramaReferenceOverrides
   imageMeta?: Record<string, unknown>
 }
@@ -52,7 +53,11 @@ export function studioRecipe(doc: LibraryDocument, asset: DramaAsset, index = 0,
     else saved.sources.delete(entry.skill)
   }
   const fallback = original ? cardId : saved.preferred ?? (saved.sources.has(existing.value) ? existing.value : defaultSkill)
-  const skill = asset.studio?.choices[JSON.stringify(state)] ?? fallback
+  // Legacy selections can point at the direct-generation mode even when it
+  // contains only the writer's unchanged original. Open that writer instead.
+  const selected = asset.studio?.choices[JSON.stringify(state)] ?? fallback
+  const skill = selected === existing.value && !saved.sources.has(existing.value) && saved.sources.has(cardId)
+    ? cardId : selected
   const custom = asset.studio?.texts[studioKey(state, skill)]
   function read(): StudioText {
     const label = saved.sources.get(skill) || (skill ? '自定义 Skill' : '总表规则')
@@ -85,13 +90,18 @@ export function studioRecipe(doc: LibraryDocument, asset: DramaAsset, index = 0,
   const item = custom ? studioPortrait(asset, custom) : read()
   if (item.text.trim()) saved.sources.set(skill, item.label)
   else saved.sources.delete(skill)
+  // An unbound original stays accessible in the prompt pane, never as a Skill.
+  const hasOriginal = saved.sources.delete(existing.value)
+  const originalKind = !hasOriginal ? undefined
+    : asset.studio?.texts[studioKey(state, existing.value)] || asset.prompt !== asset.sourcePrompt ? 'manual'
+    : doc.importedBreakdown ? 'imported' : asset.dependencies.length ? 'derived' : 'unknown'
   const profile = mergeVisualProfile(doc.library.visualProfile, asset.visualProfile)
   const prompt = composeStudioText(asset, item, profile)
   const writing: DramaImageWriting = {
     prompt, negativePrompt: item.negative || undefined, verbatimPromptFields: true,
     profile: { mode: 'asset', source: '本次手动编辑', fingerprint: '' },
   }
-  return { saved, skill, item, profile, writing, full: imagePromptBody(writing) }
+  return { saved, skill, item, originalKind, profile, writing, full: imagePromptBody(writing) }
 }
 
 export function updateStudioAsset(session: LibrarySession, asset: DramaAsset, transform: (live: DramaAsset) => DramaAsset) {

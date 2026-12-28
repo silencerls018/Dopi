@@ -43,7 +43,7 @@ it('frees a slot before the model limit and never folds the spatial drawing into
   expect(() => buildCatalogTaskRequest(node, input)).toThrow('参考槽已满')
   const { request } = await resolveCatalogTaskRequest(node, input)
   expect(compare.mock.calls[0][1]).not.toContain(diagram)
-  expect(request.prompt).toContain('@图1\n@图30')
+  expect(request.prompt).toContain('[素材引用]\n@图1\n\n【人物站位参考图｜严禁入镜】\n@图30 这是人物站位参考图。')
   expect(request.extras?.referenceImages).toEqual([panel, ...urls.slice(2), diagram])
 })
 

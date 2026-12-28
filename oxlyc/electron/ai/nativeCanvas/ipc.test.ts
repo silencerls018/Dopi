@@ -528,9 +528,9 @@ describe('native canvas IPC ownership and lifecycle', () => {
         invoke('cancel', owner, { sessionId: payload.requestId })
       } finally { endDramaDraft('p', owner.id, draftToken) }
     })
-  it.each(['workbuddy', 'qoder'] as const)('passes exact context tiers to %s and blocks unadvertised tiers before running', async agent => {
+  it.each(['workbuddy', 'qoder', 'minimax'] as const)('passes exact context tiers to %s and blocks unadvertised tiers before running', async agent => {
     const owner = sender(), run = vi.fn(async () => ({ text: 'ok' }));
-    registerNativeCanvasIpc({ runWorkBuddy: run, runtimes: { qoder: run }, projectRoot: () => 'C:/project', resolveSkills: () => [], models: async () => ({ ...status,
+    registerNativeCanvasIpc({ runWorkBuddy: run, runtimes: { qoder: run, minimax: run }, projectRoot: () => 'C:/project', resolveSkills: () => [], models: async () => ({ ...status,
       models: [{ id: 'available', name: 'Current', contextWindow: { options: [300_000, 1_000_000] } }] }) });
     invoke('start', owner, { ...payload, agent, contextWindow: 1_000_000 });
     await vi.waitFor(() => expect(hasNativeCanvasWork('p')).toBe(false));
@@ -539,6 +539,15 @@ describe('native canvas IPC ownership and lifecycle', () => {
     await vi.waitFor(() => expect(hasNativeCanvasWork('p')).toBe(false));
     expect(run).toHaveBeenCalledOnce();
     expect(events(owner).at(-1)).toMatchObject({ type: 'error', message: expect.stringContaining('上下文') });
+  })
+  it.each(['minimax', 'workbuddy'] as const)('restores the advertised %s window and effort when resuming without overrides', async agent => {
+    const owner = sender(), run = vi.fn(async () => ({ text: 'ok' }));
+    registerNativeCanvasIpc({ runWorkBuddy: run, runtimes: { minimax: run }, projectRoot: () => 'C:/project', resolveSkills: () => [], models: async () => ({ ...status,
+      models: [{ id: 'available', name: 'Current', contextWindow: { options: [400_000, 1_000_000], defaultTokens: 400_000 },
+        reasoningEfforts: ['high', 'low'], defaultReasoningEffort: 'high' }] }) });
+    invoke('start', owner, { ...payload, agent });
+    await vi.waitFor(() => expect(hasNativeCanvasWork('p')).toBe(false));
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ contextWindow: 400_000, reasoningEffort: 'high' }));
   })
   it('rejects malformed or unsupported context overrides at the bridge boundary', () => {
     for (const contextWindow of [-1, 0, 1.5, '1000000', NaN, Infinity]) expect(() => parseNativeCanvasRequest({ ...payload, agent: 'workbuddy', contextWindow })).toThrow('无效');
@@ -670,6 +679,29 @@ describe('native canvas IPC ownership and lifecycle', () => {
     finish();
     await vi.waitFor(() => expect(hasNativeCanvasWork('p')).toBe(false));
     expect(() => invoke('steer', owner, { ...message, messageId: 'late' })).toThrow('本轮已结束');
+  })
+  it('serializes confirmation and lets a manually retried message recover after rejection', async () => {
+    const owner = sender(), steer = vi.fn(async () => {}).mockRejectedValueOnce(new Error('追加被拒绝'))
+    let finish!: () => void
+    const run = vi.fn(async input => {
+      input.onSteerReady(steer)
+      await new Promise<void>(resolve => { finish = resolve })
+      return { text: 'ok' }
+    })
+    registerNativeCanvasIpc({ run, models: async () => status, projectRoot: () => 'C:/project', resolveSkills: () => [] })
+    invoke('start', owner, payload)
+    await vi.waitFor(() => expect(events(owner)).toContainEqual({ type: 'steer-availability', available: true }))
+    const message = { sessionId: payload.requestId, messageId: 'original', text: '补充一句' }
+    const attempt = invoke('steer', owner, message)
+    expect(invoke('steer', owner, message)).toBe(attempt)
+    expect(() => invoke('steer', owner, { ...message, messageId: 'other' })).toThrow('等待确认')
+    await expect(attempt).rejects.toThrow('追加被拒绝')
+    expect(steer).toHaveBeenCalledOnce()
+    await invoke('steer', owner, message)
+    await invoke('steer', owner, message)
+    expect(steer).toHaveBeenCalledTimes(2)
+    finish()
+    await vi.waitFor(() => expect(hasNativeCanvasWork('p')).toBe(false))
   })
   it('rejects an advertised but unavailable model before starting its native runtime', async () => {
     const owner = sender(), run = vi.fn()

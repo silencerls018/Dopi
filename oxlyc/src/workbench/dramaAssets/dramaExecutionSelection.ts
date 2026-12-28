@@ -22,7 +22,7 @@ export function directExecutionChoice(model?: TextApiRef) {
 // With no pinned model, the composer uses the account's available direct API. Resolve
 // that same default for tasks launched without opening the model picker first.
 export async function resolveDirectExecution(preferences: CanvasAssistantPreferences, en = false) {
-  const data = await getDesktopBridge()?.roleProfiles?.canvasTextApi?.(preferences.directModel)
+  const data = await getDesktopBridge()?.roleProfiles?.canvasTextApi?.(preferences.directModel, true)
   const model = data && directCanvasSelection(data, preferences.directModel).effective
   if (!model) throw new Error(en ? 'Choose an available Dopi API model in the canvas assistant.' : directModelMissing)
   return directExecutionChoice(model)

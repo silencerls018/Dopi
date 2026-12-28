@@ -13,13 +13,20 @@ import { syncGeneralApiRuntimeToMainProfile } from "../hermes/roleProfileSync";
 import { QODER_AGENT_MODEL_KEY, resolveQoderAgentEntry, checkQoderAgentLogin, type QoderAgentEntry, type QoderAgentLoginState } from "./workerLaunch";
 import { QODER_AGENT_VENDOR_KEY, isQoderAgentToken, newQoderAgentToken, startQoderAgentServer, type QoderAgentServerHandle, type QoderAgentServerOptions } from "./chatServer";
 import { discoverQoderPaths } from './installationDiscovery';
-import { qoderReasoningEfforts } from './reasoning';
 import { NativeAccountProbe } from '../nativeAccountProbe';
+import { nativeAccountGuard } from '../nativeAccountGuard';
 import { nativeAccountNetworkKey } from '../nativeAccountNetwork';
 
-const loginProbe = new NativeAccountProbe<QoderAgentLoginState>(value => value.loggedIn);
+const loginProbe = new NativeAccountProbe<QoderAgentLoginState>(value => value.loggedIn && !!value.models?.length);
+let currentGuard = nativeAccountGuard('qoder');
 function probeLogin(entry: QoderAgentEntry | null, force = false, snapshot = false, check = checkQoderAgentLogin) {
-  return loginProbe.read(JSON.stringify([entry, nativeAccountNetworkKey('qoder')]), check, () => check(entry), force, snapshot);
+  const guard = nativeAccountGuard('qoder');
+  if (currentGuard !== guard) {
+    loginProbe.invalidate();
+    currentGuard = guard;
+  }
+  return loginProbe.read(JSON.stringify([entry, nativeAccountNetworkKey('qoder')]), check, () => check(entry), force, snapshot)
+    .then(value => { guard(); return value; });
 }
 
 export type QoderAgentSettings = { enabled: boolean; token: string; executablePath: string; model: string; reasoningEffort: string };
@@ -87,6 +94,9 @@ export function saveQoderExecutablePath(executablePath: string) {
   return configureQoderAgent({ executablePath });
 }
 type QoderConfiguration = { executablePath?: string; model?: string; reasoningEffort?: string };
+function modelEfforts(login: QoderAgentLoginState, model: string) {
+  return login.modelEfforts?.find(choice => choice.name === model)?.reasoningEfforts ?? [];
+}
 export function configureQoderAgent(input: QoderConfiguration) {
   return serialize(() => applyQoderConfiguration(input));
 }
@@ -100,13 +110,16 @@ async function applyQoderConfiguration(input: QoderConfiguration) {
   let entry = pathOnly && !next.executablePath ? null : resolveQoderAgentEntry(process.env, undefined, next.executablePath);
   if (!entry && !pathOnly && !next.executablePath) { await discoverQoderPaths(); entry = resolveQoderAgentEntry(); }
   if (!entry && next.executablePath) return { ok: false as const, error: '未找到可用的 Qoder 入口，请选择 Qoder.exe、Qoder CN.exe 或 qodercli.exe。' };
-  if (!pathOnly && next.reasoningEffort && !(await qoderReasoningEfforts(entry)).includes(next.reasoningEffort)) {
-    return { ok: false as const, error: '当前 Qoder 入口不支持这个推理强度，请更新客户端或选择自动。' };
-  }
-  if (input.model !== undefined) {
+  if (!pathOnly && (input.model !== undefined || next.reasoningEffort)) {
     const probe = await probeLogin(entry, false, true);
     if (!probe.loggedIn || !probe.models?.includes(next.model)) {
       return { ok: false as const, error: probe.message || '当前账号的模型列表中没有这个模型，请刷新列表。' };
+    }
+    if (next.reasoningEffort && !modelEfforts(probe, next.model).includes(next.reasoningEffort)) {
+      if (input.reasoningEffort !== undefined || next.model === current.model) {
+        return { ok: false as const, error: '当前 Qoder 模型不支持所选推理强度，请刷新列表或选择自动。' };
+      }
+      next.reasoningEffort = '';
     }
   }
   writeQoderAgentSettings(next);
@@ -268,14 +281,14 @@ export async function getQoderAgentStatus(
 ): Promise<QoderAgentStatus> {
   const entry = resolveEntry ? resolveEntry() : await discoverConfiguredQoderEntry(force);
   const settings = readQoderAgentSettings();
-  const [login, reasoningEfforts] = await Promise.all([probeLogin(entry, force, snapshot), qoderReasoningEfforts(entry)]);
+  const login = await probeLogin(entry, force, snapshot);
   return {
     enabled: isNativeTextBridgeEnabled() && settings.enabled,
     executablePath: settings.executablePath,
     resolvedPath: entry?.hostExe || '',
     model: settings.model,
     reasoningEffort: settings.reasoningEffort,
-    reasoningEfforts,
+    reasoningEfforts: modelEfforts(login, settings.model),
     running: isQoderAgentRunning(),
     baseUrl: isNativeTextBridgeEnabled() ? handle?.baseUrl || "" : "",
     ...login,

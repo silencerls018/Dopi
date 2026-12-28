@@ -93,7 +93,7 @@ export function OxlycSelect({
   footerActions,
   onFavoriteToggle,
   favoriteActionLabel,
-}: OxlycSelectProps): JSX.Element {
+}: OxlycSelectProps): React.JSX.Element {
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
   const combobox = useCombobox({ onDropdownClose: () => { combobox.resetSelectedOption(); setSearch('') } })

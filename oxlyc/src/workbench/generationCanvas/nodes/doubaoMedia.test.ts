@@ -83,7 +83,27 @@ describe('Doubao desktop canvas generation', () => {
     expect(isSlowLaneBackend(request.kind, vendor)).toBe(true)
   })
 
-  it.each(['1:2', '6:11'])('sends native auto and only one prompt instruction for %s', ratio => {
+  it.each(['1:2', '9:21'])('sends %s as the image ratio even when missing from the account menu', ratio => {
+    const { model, node, controls } = setup('image', {
+      image: [{ id: 'seedream-5.5', name: 'Seedream 5.5', model: 'img', ratios: ['16:9'], backgrounds: [] }],
+      video: [],
+    })
+    expect(controls[0].options.map(o => typeof o === 'string' ? o : o.value)).toEqual(['16:9', '1:2', '9:21'])
+    const meta = { ...node.meta, ...generationControlPatch(controls[0], ratio) }
+    const saved = JSON.parse(JSON.stringify({ ...node, meta }))
+    for (const images of [[], [upload]]) {
+      const { request } = buildCatalogTaskRequest(saved, { references: { referenceImages: images } })
+      const mode = images.length ? 'image_edit' : 'text_to_image'
+      expect(request.kind).toBe(mode)
+      expect(request.prompt).toBe(node.prompt)
+      expect(request.extras).not.toHaveProperty('imageRatioGuide')
+      expect(nativeParameterValues(model.parameters![mode]!, taskTemplateParams(request), 'image'))
+        .toEqual({ aspect_ratio: ratio })
+    }
+  })
+
+  it('sends native auto and only one prompt instruction for 6:11', () => {
+    const ratio = '6:11'
     const { model, node, controls } = setup('image')
     const meta = { ...node.meta, ...generationControlPatch(controls[0], ratio) }
     const saved = JSON.parse(JSON.stringify({ ...node, meta }))

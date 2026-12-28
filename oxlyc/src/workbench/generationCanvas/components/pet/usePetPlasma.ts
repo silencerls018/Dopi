@@ -20,7 +20,7 @@ export function petFreeForKitten(frame: PetFrame) {
     (frame.pose !== 'land' || !!frame.pastime) && frame.pose !== 'bunnyNap'
 }
 
-export function usePetPlasma(actor: React.RefObject<HTMLButtonElement>, frame: PetFrame, available: boolean) {
+export function usePetPlasma(actor: React.RefObject<HTMLButtonElement | null>, frame: PetFrame, available: boolean) {
   const film = useConnectionStyle() === 'plasmaFilm'
   const interactive = useFilmInteraction()
   const paused = useFlowPaused()

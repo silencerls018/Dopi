@@ -3,6 +3,7 @@ import { asksForCanvasFile } from '../../../../electron/shared/canvasFileRequest
 import type { CanvasChoiceReply } from '../../../../electron/shared/canvasChat'
 import { DRAMA_ANALYSIS_TOOL, isDramaTaskId } from '../../../../electron/shared/dramaAnalysisTool'
 import { isSubtitleDocument } from '../../../../electron/shared/scriptFiles'
+import { designPair, followsDesignPair, wantsDesignPair } from '../../../../electron/shared/drama/designSources'
 import type { WorkbenchAiMessage } from '../../ai/workbenchAiTypes'
 
 // A short delivery request can follow a text-only answer that didn't call
@@ -50,6 +51,25 @@ export function canvasDocumentContext(history: WorkbenchAiMessage[], text: strin
   }
   const candidates = priorCanvasDocuments((start ? history.slice(start) : history).filter(inCanvas), current, projectId, canvasId)
   if (!candidates.length) return empty
+
+  // A multi-line answer about the two documents can include production notes.
+  // Only keep the immediately discussed pair; never reopen unrelated older files.
+  const answer = text.trim().replace(/^关于“[^\r\n]{1,600}”：/u, '')
+  const combined = wantsDesignPair(answer)
+  if (!current.length && (combined || followsDesignPair(answer)) && !/(?:^|\n)\s*(?:第\s*\d+\s*场|场\s*\d+|SC\d+|INT\.|EXT\.|(?:剧本|原文|正文)[：:])/iu.test(answer)) {
+    const users = history.filter(message => message.role === 'user').slice(-2)
+    const last = users.at(-1)
+    const upload = last?.attachments?.length ? last : users[0]
+    if (last && upload && inCanvas(last) && inCanvas(upload) &&
+        (combined || wantsDesignPair(last.content)) && (last === upload || wantsDesignPair(last.content))) {
+      const documents = priorCanvasDocuments([upload], [], projectId, canvasId)
+      const pair = designPair(documents.map(file => ({ title: file.fileName, file })))
+      if (pair) {
+        if (last !== upload && last.content.length <= 1600) pair.design.file.designBrief = last.content.trim()
+        return { documents, fresh: false }
+      }
+    }
+  }
 
   // A named file can be compared with a new upload. Never use a mention
   // embedded in the pasted body as an instruction to reopen another file.

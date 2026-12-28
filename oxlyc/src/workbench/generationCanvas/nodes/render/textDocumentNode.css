@@ -1,0 +1,44 @@
+/* Keep a bounded card at its current raster scale during a pure pan. A transform
+   hint here can reraster every document at its full, unscaled size. The stage
+   clears the hint on zoom and after 200 ms of inactivity. */
+.generation-canvas-v2__stage[data-viewport-panning='true'] .generation-canvas-v2-node[data-text-card] {
+  will-change: opacity;
+}
+
+/* Match the editor's whitespace without creating a contenteditable view. */
+.canvas-text-document [data-text-preview='plain'] {
+  white-space: break-spaces;
+  font-variant-ligatures: none;
+}
+
+/* A transparent backdrop filter still needs a composited surface. Create the
+   hint only under the pointer and keep scroll and drag targeting the section. */
+@media (any-hover: hover) {
+  .canvas-text-document > [data-markdown-document-surface='preview']:hover::before {
+    content: attr(aria-label);
+    position: absolute;
+    pointer-events: none;
+    inset: 12px auto auto 50%;
+    z-index: 3;
+    transform: translateX(-50%);
+    white-space: nowrap;
+    padding: 4px 8px;
+    border: 1px solid var(--oxlyc-line);
+    border-radius: var(--oxlyc-radius-sm);
+    color: var(--oxlyc-ink-60);
+    background: var(--oxlyc-paper);
+    box-shadow: var(--oxlyc-shadow-sm);
+  }
+  .generation-canvas-v2__stage:is([data-panning], [data-viewport-moving='true'], [data-dragging])
+    .canvas-text-document > [data-markdown-document-surface='preview']:hover::before {
+    content: none;
+  }
+}
+
+/* Keep the complete document and its scroll position across zoom levels. */
+.generation-canvas-v2__stage[data-dense-overview] .generation-canvas-v2-node:not([data-selected='true'], [data-focus-flash='true'], :focus-within)
+  .canvas-text-document {
+  box-shadow: none;
+  outline: 1px solid var(--oxlyc-surface-border);
+  outline-offset: -1px;
+}

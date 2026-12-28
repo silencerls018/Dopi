@@ -1,3 +1,4 @@
+import { flowLabel } from './assetFlowLabels'
 import type { BreakdownDraft, OriginalSkillMaterials } from './originalBreakdown'
 import type { PromptProfile } from './originalBreakdownMerge'
 import { applyPromptChangesToRaw, poolNames, writeSingleAssetPrompt } from './promptRewrite'
@@ -11,7 +12,7 @@ export async function finishBreakdownPrompts(initial: BreakdownDraft, materials:
   let draft = initial
   const progress = initial.assetWriting!
   const { library, pending } = breakdownWritingInventory(initial.raw)
-  if (pending.length !== progress.total - progress.completed) throw new Error('暂存的资产清单与写词进度不一致，请核对工作稿。')
+  if (pending.length !== progress.total - progress.completed) throw new Error(flowLabel('暂存的资产清单与写词进度不一致，请核对工作稿。'))
   const rules = initial.promptRules || materials.references.find(ref => ref.path.endsWith('03-prompt-rules.md'))?.text
     || (materials.promptSource ? JSON.stringify(materials.promptSource) : '')
   const versions = initial.raw?.asset_versions as Record<string, Record<string, unknown>> | undefined

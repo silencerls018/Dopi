@@ -58,6 +58,7 @@ await runFixture('tests/ux/canvas-vesper-cloud.fixture.tsx', 'canvas-vesper-clou
   await page.evaluate(() => interactionTest.canvas.getState().clearSelection())
   const initial = await state()
   await page.locator('[data-canvas-appearance-trigger]').click()
+  await page.locator('[data-appearance-tab=motion]').click()
   const option = page.getByRole('radio', { name: '暮光星云', exact: true })
   await option.click()
   assert.equal(await option.getAttribute('aria-checked'), 'true')

@@ -31,7 +31,7 @@ describe('shotNumbering（镜头编号 = 存储身份，审计 A2）', () => {
     for (const kind of ['image', 'video', 'shot', 'keyframe'] as const) {
       expect(isShotNumberedNode(makeNode({ id: kind, kind }))).toBe(true)
     }
-    for (const kind of ['text', 'panorama', 'scene3d', 'output', 'character', 'scene'] as const) {
+    for (const kind of ['text', 'panorama', 'model3d', 'scene3d', 'output', 'character', 'scene'] as const) {
       expect(isShotNumberedNode(makeNode({ id: kind, kind }))).toBe(false)
     }
     // 同 kind 不在分镜分类 → 不编号
@@ -54,7 +54,7 @@ describe('shotNumbering（镜头编号 = 存储身份，审计 A2）', () => {
     expect(nextShotIndex(nodes)).toBe(8)
   })
 
-  it('store：加无关节点（text/panorama）不改写既有镜头编号——A2 的核心症状', () => {
+  it('store：加无关节点（text/whiteboard）不改写既有镜头编号——A2 的核心症状', () => {
     useGenerationCanvasStore.getState().restoreSnapshot({ nodes: [], edges: [], selectedNodeIds: [], groups: [] })
 
     const shot1 = useGenerationCanvasStore.getState().addNode({ kind: 'image', categoryId: 'shots' })
@@ -62,9 +62,9 @@ describe('shotNumbering（镜头编号 = 存储身份，审计 A2）', () => {
     expect(shot1.shotIndex).toBe(1)
     expect(shot2.shotIndex).toBe(2)
 
-    // 加 text 和 panorama（旧实现里它们会挤进编号序列并把既有编号顶后）
+    // 非镜头节点不应挤进编号序列并把既有编号顶后。
     useGenerationCanvasStore.getState().addNode({ kind: 'text', categoryId: 'shots' })
-    useGenerationCanvasStore.getState().addNode({ kind: 'panorama' })
+    useGenerationCanvasStore.getState().addNode({ kind: 'whiteboard' })
 
     const nodes = useGenerationCanvasStore.getState().nodes
     expect(nodes.find((n) => n.id === shot1.id)?.shotIndex).toBe(1)

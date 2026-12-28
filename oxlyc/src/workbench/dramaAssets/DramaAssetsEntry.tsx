@@ -1,3 +1,5 @@
+import { assetText } from './assetText'
+import { useTranslation } from 'react-i18next'
 import { IconBooks, IconCheck, IconClock, IconInfoCircle, IconLoader2 } from '@tabler/icons-react'
 import { breakdownStatus, savedBreakdownProgress } from './breakdownStatus'
 import { useEffect, useState } from 'react'
@@ -6,6 +8,7 @@ import { DRAMA_OPEN_EVENT } from '../../../electron/shared/dramaAnalysisTool'
 import { getSkillBreakdownTask, useSkillBreakdownTask } from './skillBreakdownTask'
 
 export function DramaAssetsEntry({ projectId }: { projectId: string }) {
+  useTranslation()
   const open = (openSkill = false) => window.dispatchEvent(new CustomEvent(DRAMA_OPEN_EVENT, { detail: { projectId, openSkill } }))
   const job = useSkillBreakdownTask(getSkillBreakdownTask(projectId))
   const idle = job.status === 'idle' ? job : null
@@ -20,14 +23,14 @@ export function DramaAssetsEntry({ projectId }: { projectId: string }) {
   }, [projectId, idle])
   const draft = job.saved?.draft
   const taskText = {
-    idle: idle && savedFor?.projectId === projectId && savedFor.job === idle ? '查看暂存拆解' : '',
+    idle: idle && savedFor?.projectId === projectId && savedFor.job === idle ? assetText('查看暂存拆解') : '',
     running: breakdownStatus(job) + (draft ? ' · ' + savedBreakdownProgress(draft) : ''),
-    pausing: '正在暂停',
-    paused: '拆解已暂停',
+    pausing: assetText('正在暂停'),
+    paused: assetText('拆解已暂停'),
     error: breakdownStatus(job),
-    preview: '查看拆解结果',
+    preview: assetText('查看拆解结果'),
   }[job.status]
-  const taskLabel = idle || job.status === 'preview' ? taskText : '查看拆解进度'
+  const taskLabel = idle || job.status === 'preview' ? taskText : assetText('查看拆解进度')
   const active = job.status === 'running' || job.status === 'pausing'
   const StatusIcon = active ? IconLoader2 : job.status === 'preview' ? IconCheck : job.status === 'error' ? IconInfoCircle : IconClock
   return (
@@ -35,12 +38,12 @@ export function DramaAssetsEntry({ projectId }: { projectId: string }) {
       <button
         type="button"
         className="drama-entry"
-        title="全剧资产库"
-        aria-label="全剧资产库"
+        title={assetText('全剧资产库')}
+        aria-label={assetText('全剧资产库')}
         onClick={() => open()}
       >
         <IconBooks size={16} aria-hidden="true" />
-        <span>全剧资产库</span>
+        <span>{assetText('全剧资产库')}</span>
       </button>
       {taskText && (
         <button

@@ -16,6 +16,7 @@ import type { GenerationProgressPhase } from '../../observability/narrate'
 import {
   getGenerationNodeCatalogKind,
   getGenerationNodeExecutionKind,
+  isGenerationNodeKind,
   isVideoLikeGenerationNodeKind,
 } from '../model/generationNodeKinds'
 import type { ResolvedGenerationReferences } from './generationReferenceResolver'
@@ -264,6 +265,14 @@ export async function resolveExecutableNodeFromCatalog(
         : { imageModel: asTrimmedString(match.modelKey) || modelKey, imageModelVendor: resolvedVendor }),
     },
   }
+}
+
+/** The audio composer also supports transcription, whose output is text. */
+export function plannedGenerationMedium(node: GenerationCanvasNode) {
+  if (!isGenerationNodeKind(node.kind)) return
+  const kind = getGenerationNodeExecutionKind(node.kind)
+  if (kind === 'image' || kind === 'video') return kind
+  if (kind === 'audio' && resolveTaskKind(node, {}) !== 'transcribe') return kind
 }
 
 export function resolveTaskKind(node: GenerationCanvasNode, references: Partial<ResolvedGenerationReferences>): TaskKind {

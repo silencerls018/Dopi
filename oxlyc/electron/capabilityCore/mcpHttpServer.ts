@@ -33,7 +33,6 @@ import type { CanvasMcpTool, CanvasMcpResult } from '../ai/nativeCanvas/mcpClien
 import { dispatch } from './dispatcher'
 import { createHermesGateway } from './gateway'
 import { readLiveInstance, writeMcpPort } from './lockfile'
-import { runTask, fetchTaskResult } from '../runtime'
 import { verifyToken } from './security'
 import { CANVAS_ASSISTANT_MCP_PATH, verifyCanvasScopeToken, scopedCanvasParams, observeCanvasAssistantCall, canvasAssistantHasAttachmentTools, canvasAssistantAllowsDramaAnalysis } from './canvasAssistantScope'
 import { CANVAS_ASSISTANT_METHODS } from '../shared/canvasAssistant'
@@ -74,7 +73,11 @@ async function invoke(method: string, params: Record<string, unknown>): Promise<
   const instance = readLiveInstance()
   if (instance) return invokeDesktopRpc(instance, method, params, true)
   // app 关着 → 进程内 dispatch，用 Hermes 专用网关：免费画布操作直放行、付费只认 env 逃生口。
-  return dispatch(method, params, { runTask, fetchTaskResult, makeGateway: createHermesGateway })
+  return dispatch(method, params, {
+    runTask: async (...args) => (await import('../runtime')).runTask(...args),
+    fetchTaskResult: async (...args) => (await import('../runtime')).fetchTaskResult(...args),
+    makeGateway: createHermesGateway,
+  })
 }
 
 /**

@@ -21,6 +21,39 @@ it('includes inline and consecutive script excerpts in source order, keeping out
   expect(readBlockingNodeExcerpt(node)).toBe('甲站在门口。\n甲退到窗前。')
 })
 
+it.each(['[场景与动作连续性]', '【场景与动作连续性】', '## **场景与动作连续性**', '场景与动作连续性：'])(
+  'keeps %s out of the original script and the action fallback', heading => {
+    const script = '门口空着。\n旁白：“核对[场景与动作连续性]。”'
+    const prompt = [
+      '[剧本原文]', script, heading, '开场状态｜孩子在哭。', '空间与朝向｜篮子靠工具台。',
+      '动作连续性｜赫尔姆从库门走来。', '结束状态｜赫尔姆扶住瓶底。',
+      '[本镜动作]', '2–4秒｜赫尔姆侧头进门。', '【本镜原文】孩子停止哭泣。',
+    ].join('\r\n')
+    expect(readBlockingNodeExcerpt(prompt)).toBe(script + '\n孩子停止哭泣。')
+    expect(blockingNodeActionText(prompt)).toBe('2–4秒｜赫尔姆侧头进门。')
+  },
+)
+
+it.each(['\n', '\r\n'])('excludes the standalone diagram block without treating dialogue as a heading (%j)', eol => {
+  const heading = '【人物站位参考图｜严禁入镜】'
+  const body = '布琳说：“请看' + heading + '。”'
+  const prompt = [body, '', heading, '@[asset:file%3A%2F%2F%2Fstaging.png] 这是人物站位参考图。', '布琳在门口。'].join(eol)
+  expect(blockingNodeActionText(prompt)).toBe(body)
+  expect(readBlockingNodeExcerpt('[剧本原文]' + eol + prompt)).toBe(body)
+})
+
+it.each(['【资产引用】', '[图片参考]', '参考图片：', '## 图片引用', '## Image References',
+  '【参考图锚定】', '2. **图像引用**', '当前有效参考素材 / ACTIVE REFERENCES'])(
+  'keeps %s and its diagram out of the script and resumes the following shot', heading => {
+    const prompt = [
+      '[剧本原文]', '甲在门边。', heading, '@甲 定妆图', '', '【人物站位参考图｜严禁入镜】',
+      '@图2 这是人物站位参考图。', '', '[本镜动作]', '甲走向长桌。', '【本镜原文】甲拿起杯子。',
+    ].join('\n')
+    expect(readBlockingNodeExcerpt(prompt)).toBe('甲在门边。\n甲拿起杯子。')
+    expect(blockingNodeActionText(prompt)).toBe('甲走向长桌。')
+  },
+)
+
 it('ignores labelled whole-scene context and accepts explicitly scoped sections that follow', () => {
   const context = ['【整场剧本原文】', '最后一幕的终点。', '剧本原文（整场背景参考）：', '窗边有人。', '“这一段叫【剧本原文】吗？”'].join('\n')
   expect(readBlockingNodeExcerpt(context)).toBe('')

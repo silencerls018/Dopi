@@ -14,7 +14,7 @@ export function CanvasStarfieldBackground({ mode, zoom, offset, liveViewport, al
   liveViewport?: CanvasViewportSource
   allowWebGL?: boolean
   onEndTimeViewControlChange?: (control: EndTimeViewControl | null) => void
-}): JSX.Element {
+}): React.JSX.Element {
   // Asset-board overlays share this component; only the main canvas owns WebGL.
   if (isLightScene(mode)) return <LightSceneBackground key={mode} mode={mode} animated={allowWebGL} />
   if (mode === 'vesperCloud') return <VesperCloudBackground

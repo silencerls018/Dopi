@@ -3,17 +3,22 @@ import { HERMES_PLACEHOLDER_API_KEY, startQoderAgentServer, type QoderAgentServe
 import { providerActivities, PROVIDER_ROUTE_HEADER } from '../providerActivity';
 import type { ChatMessage } from './continuousSession';
 import path from 'node:path';
+import { randomInt } from 'node:crypto';
 
 const ENTRY = { hostExe: "/x/Qoder.exe", runtimeScript: "/x/runtime.mjs", installDir: "/x" };
 
 async function withServer(options: Partial<QoderAgentServerOptions> = {}) {
-  const started = await startQoderAgentServer({
-    port: 0, // 单测用临时端口；真机走 QODER_AGENT_FIXED_PORT（端口写死进 profile，不能漂）
-    resolveEntry: () => ENTRY,
-    ...options,
-  });
-  if (!started.ok) throw new Error(started.error);
-  return started.handle;
+  // Keep this loopback fixture outside Fetch's blocked ports on Windows.
+  // Retry only bind collisions, never a failed HTTP request or assertion.
+  for (let attempt = 0; ; attempt++) {
+    const started = await startQoderAgentServer({
+      port: randomInt(20_000, 60_000),
+      resolveEntry: () => ENTRY,
+      ...options,
+    });
+    if (started.ok) return started.handle;
+    if (options.port !== undefined || !started.error.includes('已被占用') || attempt >= 15) throw new Error(started.error);
+  }
 }
 
 describe("Qoder 回环 OpenAI 兼容端点", () => {

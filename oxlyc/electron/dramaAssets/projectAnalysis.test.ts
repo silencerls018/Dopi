@@ -97,10 +97,10 @@ it("keeps list-only canvas jobs independent of installed writers and still suppo
   const writers = listDirectoryWritingSkills();
   const ink = writers.find(w => w.fileName === "水墨.md")!;
   const tasksBefore = await run({ action: "status" });
-  const required = { status: "writing_skill_required", choices: [...writers.map(w => ({ id: w.id, name: w.name })), { id: "" }] };
+  const defaults = { status: "collecting", mode: "full", promptSource: "原版内置写词规则" };
   expect(await canvasStart()).toMatchObject({ mode: "analysis", status: "collecting" });
-  expect(await canvasStart({ mode: "full" })).toMatchObject(required);
-  expect(await run({ action: "start" })).toMatchObject(required);
+  expect(await canvasStart({ mode: "full" })).toMatchObject(defaults);
+  expect(await run({ action: "start" })).toMatchObject(defaults);
   expect(await run({ action: "status" })).toEqual(tasksBefore);
   const deferred = await canvasStart({ mode: "analysis" });
   expect(deferred.materialPaths).not.toContain("writing/SKILL.md");
@@ -223,6 +223,7 @@ it("reads the live default writing folder for new analyses and retains an existi
   fs.writeFileSync(path.join(local, "references/light.md"), "只按需读取的灯光模板");
   const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO9mmXUAAAAASUVORK5CYII=", "base64");
   fs.writeFileSync(path.join(local, "references/light.png"), image);
+  setProjectPromptSkill(root, projectId, listDirectoryWritingSkills()[0].id);
   const first = await run({ action: "start", scenes: ["01"] });
   const material = (taskId: unknown) => run({ action: "material", taskId, path: "writing/SKILL.md" });
   expect(JSON.stringify(first)).not.toContain("只按需读取的灯光模板");

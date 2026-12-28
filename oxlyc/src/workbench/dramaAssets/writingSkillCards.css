@@ -1,5 +1,6 @@
 .writing-skill-cards {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
   margin: 0;
@@ -14,18 +15,22 @@
   gap: 4px 12px;
   font-size: 13px;
 }
-.drama-sheet .writing-skill-cards .writing-source-follow {
+/* The dossier renders the same controls directly in the workspace, outside a sheet. */
+.writing-skill-cards .writing-source-follow {
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   min-height: 26px;
   padding: 2px 5px;
+  border: 0;
   border-radius: 5px;
+  background: transparent;
   color: var(--oxlyc-ink-80);
   font-size: 12px;
 }
-.writing-source-follow:has(input:enabled):hover {
+.writing-source-follow > svg { flex: none; }
+.writing-skill-cards .writing-source-follow:is(:enabled, :has(input:enabled)):hover {
   background: var(--oxlyc-ink-05);
 }
 .writing-skill-choices {
@@ -53,7 +58,7 @@
   border-color: color-mix(in srgb, var(--oxlyc-accent) 50%, var(--oxlyc-line));
   background: color-mix(in srgb, var(--oxlyc-accent) 5%, var(--oxlyc-paper));
 }
-.drama-sheet .writing-skill-cards label.writing-skill-card {
+.writing-skill-cards label.writing-skill-card {
   position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -75,10 +80,16 @@
 .writing-skill-identity { display: grid; gap: 1px; min-width: 0; }
 .writing-skill-identity strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; line-height: 1.28; font-size: 13px; font-weight: 600; }
 .writing-skill-identity small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--oxlyc-ink-60); }
+.writing-prompt-status {
+  display: inline-flex; align-items: center; gap: 4px; vertical-align: middle;
+  color: var(--oxlyc-ink-60); line-height: 1.35;
+}
+.writing-prompt-status[data-saved="true"] { color: var(--oxlyc-media-success); font-weight: 650; }
+.writing-prompt-status svg { flex: none; }
 .writing-skill-check { color: var(--oxlyc-accent); }
 .writing-skill-cards label:has(input:focus-visible) { outline: 2px solid var(--oxlyc-accent); outline-offset: -2px; border-radius: 5px; }
 .writing-skill-cards label:has(input:disabled) { opacity: .65; }
-.drama-sheet .writing-skill-cards input[type="radio"] {
+.writing-skill-cards input[type="radio"] {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -87,7 +98,7 @@
   opacity: 0;
   cursor: pointer;
 }
-.drama-sheet .writing-skill-cards input:disabled { cursor: default; }
+.writing-skill-cards input[type="radio"]:disabled { cursor: default; }
 .drama-workspace button.writing-skill-delete {
   display: grid;
   place-items: center;

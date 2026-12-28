@@ -1,10 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import http from 'node:http'
 import { shell } from 'electron'
-import {
-  discoverAuthorizationServerMetadata, discoverOAuthProtectedResourceMetadata, exchangeAuthorization,
-  refreshAuthorization, registerClient, startAuthorization,
-} from '@modelcontextprotocol/sdk/client/auth.js'
 import type { OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js'
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js'
 import {
@@ -61,18 +57,20 @@ async function discover(site: TapnowSite, signal: AbortSignal) {
     }
     return fetch(input, { ...init, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(25_000)]) })
   }
-  const protectedResource = await discoverOAuthProtectedResourceMetadata(resource, { resourceMetadataUrl }, fetchFn)
+  const auth = await import('@modelcontextprotocol/sdk/client/auth.js')
+  signal.throwIfAborted()
+  const protectedResource = await auth.discoverOAuthProtectedResourceMetadata(resource, { resourceMetadataUrl }, fetchFn)
   if (protectedResource.resource !== resource.href || !protectedResource.authorization_servers?.includes(issuer)) {
     throw new Error('TapNow 授权服务不匹配。')
   }
-  const metadata = await discoverAuthorizationServerMetadata(issuer, { fetchFn })
+  const metadata = await auth.discoverAuthorizationServerMetadata(issuer, { fetchFn })
   if (!metadata || metadata.issuer !== issuer ||
       ![metadata.authorization_endpoint, metadata.registration_endpoint, metadata.token_endpoint].every(endpoint => {
         if (!endpoint) return false
         const url = new URL(endpoint)
         return url.origin === issuer && !url.username && !url.password
       })) throw new Error('TapNow 授权端点不匹配。')
-  return { metadata, issuer, resource, fetchFn }
+  return { auth, metadata, issuer, resource, fetchFn }
 }
 
 async function authorize(site: TapnowSite, controller: AbortController): Promise<void> {
@@ -111,7 +109,7 @@ async function authorize(site: TapnowSite, controller: AbortController): Promise
   const timer = setTimeout(() => controller.abort(), 5 * 60_000)
   let stage = '无法连接 TapNow 授权服务，请检查网络和所选站点。'
   try {
-    const { issuer, metadata, resource, fetchFn } = await discover(site, signal)
+    const { auth, issuer, metadata, resource, fetchFn } = await discover(site, signal)
     signal.throwIfAborted()
     stage = '无法启动本机 TapNow 授权回调，请检查本机网络权限。'
     await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
@@ -119,11 +117,11 @@ async function authorize(site: TapnowSite, controller: AbortController): Promise
     if (!address || typeof address === 'string') throw new Error()
     callback = new URL('http://127.0.0.1:' + address.port + '/callback')
     stage = 'TapNow 客户端注册失败，请检查所选站点或稍后重试。'
-    const client = await registerClient(issuer, { metadata, fetchFn, scope: SCOPE, clientMetadata: {
+    const client = await auth.registerClient(issuer, { metadata, fetchFn, scope: SCOPE, clientMetadata: {
       client_name: 'DOPI', redirect_uris: [callback.href], token_endpoint_auth_method: 'none',
       grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'],
     } })
-    const { authorizationUrl, codeVerifier } = await startAuthorization(issuer, {
+    const { authorizationUrl, codeVerifier } = await auth.startAuthorization(issuer, {
       metadata, clientInformation: client, redirectUrl: callback, state, scope: SCOPE, resource,
     })
     signal.throwIfAborted()
@@ -133,7 +131,7 @@ async function authorize(site: TapnowSite, controller: AbortController): Promise
     const authorizationCode = await code
     signal.throwIfAborted()
     stage = '未能完成 TapNow 授权，请重新连接。'
-    const tokens = await exchangeAuthorization(issuer, {
+    const tokens = await auth.exchangeAuthorization(issuer, {
       metadata, clientInformation: client, authorizationCode, codeVerifier, redirectUri: callback, resource, fetchFn,
     })
     signal.throwIfAborted()
@@ -201,8 +199,8 @@ async function tokenFor(identity: string, rejected?: string): Promise<string> {
   }
   const promise = (async () => {
     if (!session.tokens.refresh_token) return expireIfCurrent(session)
-    const { issuer, metadata, resource, fetchFn } = await discover(session.site, signal)
-    const tokens = await refreshAuthorization(issuer, {
+    const { auth, issuer, metadata, resource, fetchFn } = await discover(session.site, signal)
+    const tokens = await auth.refreshAuthorization(issuer, {
       metadata, clientInformation: session.client, refreshToken: session.tokens.refresh_token, resource, fetchFn,
     }).catch((error: unknown) => {
       const code = (error as { errorCode?: string })?.errorCode

@@ -24,6 +24,7 @@ function Fixture() {
   const enabled = useCanvasPerformanceStore((state) => state.enabled)
   const viewport = useCanvasViewport('shots', nodes)
   const [selection, setSelection] = React.useState(emptySelection)
+  const [newNodeIds, setNewNodeIds] = React.useState(emptySelection)
   const [jump, setJump] = React.useState({ x: 0, y: 0 })
   const [theme, setTheme] = React.useState(false)
   const { canvasAssets } = useAssetPool(null)
@@ -47,9 +48,14 @@ function Fixture() {
     <button onClick={() => useGenerationCanvasStore.getState().updateNode('n0', { title: 'Renamed' })}>Rename</button>
     <button onClick={() => useGenerationCanvasStore.getState().deleteNode('n0')}>Delete</button>
     <button onClick={() => useGenerationCanvasStore.getState().restoreSnapshot({ nodes: makeNodes(10000), edges: [], groups: [], selectedNodeIds: [] })}>Ten thousand</button>
-    <output id="mode">{String(enabled)}</output><output id="jump">{JSON.stringify(jump)}</output>
-    <output id="asset-count">{canvasAssets.length}</output><output id="first-asset">{canvasAssets[0]?.name}</output>
-    <CanvasMinimap nodes={nodes} selectedIds={selection} zoom={viewport.zoom} offset={viewport.offset}
+    <div style={{ position: 'absolute', left: 240 }}>
+      <button onClick={() => setNewNodeIds(new Set(['n0', 'n500', 'other-category']))}>Mark new</button>
+      <button onClick={() => setNewNodeIds(new Set(nodes.map(node => node.id)))}>Mark all</button>
+      <button onClick={() => setNewNodeIds(emptySelection)}>Seen</button>
+      <output id="mode">{String(enabled)}</output><output id="jump">{JSON.stringify(jump)}</output>
+      <output id="asset-count">{canvasAssets.length}</output><output id="first-asset">{canvasAssets[0]?.name}</output>
+    </div>
+    <CanvasMinimap nodes={nodes} selectedIds={selection} newNodeIds={newNodeIds} zoom={viewport.zoom} offset={viewport.offset}
       stageSize={{ width: 1200, height: 800 }} onJumpToCanvasPoint={setJump} />
     <div ref={viewport.stageRef} style={{ width: 1200, height: 800 }}>
       <output id="visible-count">{viewport.visibleNodesForRender.length}</output>

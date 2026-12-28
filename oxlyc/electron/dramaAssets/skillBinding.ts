@@ -16,6 +16,7 @@ type Project = { root: string; projectId: string }
 
 // Projects can keep their imported 1.7.1 package and its custom writing materials after a bundled update.
 const previousCoreFingerprints = new Set([
+  'ab1d4a97c9eda422616fc9250e4b51f6d546385cf0f0b05c6a03513e658b19eb',
   'c1f0be627d9619e77cfbc6a96ec47d894e6e124a4c63541c32d4c86bf5daa4e0',
   'f6640da648071af1c076dea9bd027c9641e092f44adcf92128bf7c6d14447a6d',
 ])

@@ -7,7 +7,7 @@ export function PortableRuntimeSourcePicker({ source = DEFAULT_PORTABLE_RUNTIME_
   disabled: boolean
   onChange: (source: PortableRuntimeSource) => void
   compact?: boolean
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   if (compact) return <div className="flex flex-wrap items-center gap-2" data-runtime-source>
     <span className="text-micro text-oxlyc-ink-60">{t('portableRuntime.source')}</span>

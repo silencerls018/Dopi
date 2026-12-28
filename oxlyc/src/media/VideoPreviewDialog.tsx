@@ -33,7 +33,7 @@ export function VideoPreviewDialog({
   onPlay,
   onOpenStateElement = null,
   overlay,
-}: Props): JSX.Element {
+}: Props): React.JSX.Element {
   const { t } = useTranslation()
   useMediaPreviewSpaceClose(onClose)
   const heal = useVideoPlaybackHeal({ rawUrl: url })

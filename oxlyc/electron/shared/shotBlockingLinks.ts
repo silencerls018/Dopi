@@ -1,4 +1,4 @@
-type ShotNode = { id: string; kind: string; title?: string; meta?: Record<string, unknown> }
+type ShotNode = { id: string; kind: string; title?: string; shotIndex?: number; meta?: Record<string, unknown> }
 
 export type ShotBlockingLink = {
   videoId: string
@@ -25,9 +25,22 @@ export function isBoundShotBlockingImage(node: ShotNode): boolean {
     !node.meta.projectReferenceProxy && !node.meta.classificationMirrorOf
 }
 
+export function genericShotDrawingTitle(title?: string) {
+  return !title?.trim() || /^(?:人物|镜头|逐镜)?站位(?:图|线稿)?$/u.test(title.trim())
+}
+
+/** Keep the shot identity on new cards. Sequence roles can change as more drawings are added. */
+export function shotDrawingTitle(video: Pick<ShotNode, 'title' | 'shotIndex'>, title?: string) {
+  if (title && !genericShotDrawingTitle(title)) return title
+  const name = video.title?.trim().replace(/\s*[（(]\s*\d+(?:\.\d+)?\s*(?:秒|s|secs?|seconds?)\s*[）)]$/iu, '').trim()
+  const label = video.shotIndex && (!name || /^(?:视频(?:节点)?|未命名(?:视频)?|Video)$/iu.test(name)) ? '镜' + video.shotIndex : name
+  return label ? label + ' · 站位图' : '站位图'
+}
+
 export function shotBlockingSourceTitle(image: ShotNode, video?: ShotNode) {
   const title=video?.title?.trim() || ''
   const shot=title.match(/^N\d+/i)?.[0] ?? title
+  if (image.title && video && (image.title === shotDrawingTitle(video) || (shot && image.title.startsWith(shot + ' · ')))) return image.title
   return [shot,image.title || '站位'].filter(Boolean).join(' · ')
 }
 

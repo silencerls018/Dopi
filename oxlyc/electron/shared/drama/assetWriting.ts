@@ -1,5 +1,5 @@
-import { basicPortraitPrompt } from './characterBases'
-import { isVisualWriter, visualWritingContext, type DramaVisualProfile } from './visualProfile'
+import { mergeVisualProfile, visualWritingContext, type DramaVisualProfile } from './visualProfile'
+import { buildFilmPrompt } from './filmTemplate'
 import { lookRequirement } from './characterLook'
 import { resolveWardrobeContext, wardrobePromptIssue } from './wardrobeContext'
 import type { PromptProfile } from './originalBreakdownMerge'
@@ -45,6 +45,8 @@ export function assetWritingInput(asset: DramaAsset, referenceOverrides?: Record
     ...(outfit && !appearance && { requestedOutfit: outfit }),
     ...(issue && { wardrobeIssue: issue }),
     ...(look?.prompt && !supplied && !clothing && { breakdownLook: look.prompt }),
+    ...(asset.propProduction?.reason && { productionReason: asset.propProduction.reason }),
+    ...(asset.productionNote && { productionNote: asset.productionNote }),
     uses: asset.usages, references, includedProps: includedProps(asset.id, libraryAssets),
   }
 }
@@ -61,7 +63,8 @@ export function assetReviewPrompt(asset: DramaAsset, fields: Omit<DramaStateProm
   return { asset, ...language, prompt, ...(negative && { negativePrompt: negative }), ...(editPrompt && { editPrompt }) }
 }
 
-export function prepareAssetPrompt(change: PromptChange, profile: PromptProfile, hasReferences: boolean, assets: readonly DramaAsset[] = []): PromptChange {
+export function prepareAssetPrompt(change: PromptChange, profile: PromptProfile, hasReferences: boolean,
+  assets: readonly DramaAsset[] = [], visual?: DramaVisualProfile): PromptChange {
   const { asset } = change
   if (asset.category === 'character') {
     const concrete = (text: string) => {
@@ -71,7 +74,6 @@ export function prepareAssetPrompt(change: PromptChange, profile: PromptProfile,
       return result.prompt
     }
     const prepare = (state: Omit<DramaStatePrompt, 'label'>) => {
-      if (!hasReferences && isVisualWriter(profile)) state.prompt = basicPortraitPrompt(state.prompt, state.promptLanguage)
       // Only built-in templates need portrait boilerplate stripped. A custom Skill owns every clause.
       if (hasReferences && profile.mode === 'builtin') {
         state.prompt = referenceChange(state.editPrompt || state.prompt) || dramaAssetImagePrompt(asset)
@@ -80,7 +82,7 @@ export function prepareAssetPrompt(change: PromptChange, profile: PromptProfile,
       }
       state.prompt = concrete(state.prompt)
       if (state.editPrompt) state.editPrompt = concrete(state.editPrompt)
-      if (hasReferences && isVisualWriter(profile) && isWardrobeEdit(asset)) {
+      if (hasReferences && profile.mode === 'builtin' && isWardrobeEdit(asset)) {
         state.prompt = withWardrobeIdentity(state.prompt)
         if (state.editPrompt) state.editPrompt = withWardrobeIdentity(state.editPrompt)
       }
@@ -91,6 +93,9 @@ export function prepareAssetPrompt(change: PromptChange, profile: PromptProfile,
   // Older writers returned two fields. Combine them only after selecting
   // the actual portrait or edit instruction, once for each state.
   for (const state of [change, ...(change.statePrompts ?? [])]) {
+    if (profile.mode === 'builtin' && !hasReferences) {
+      state.prompt = buildFilmPrompt(asset, state.prompt, mergeVisualProfile(visual, asset.visualProfile), state.promptLanguage)
+    }
     if (!state.negativePrompt) continue
     const prompt = imagePromptBody(state)
     if (state.editPrompt === state.prompt) state.editPrompt = prompt

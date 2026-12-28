@@ -87,7 +87,8 @@ await withProductionFixture('tests/ux/settings-performance.fixture.tsx', 'settin
   await page.getByText('我的模型平台', { exact: true }).waitFor()
   assert.equal(await page.evaluate(() => window.settingsFixture.writes.length), 2, 'Reopening an unchanged session must not rewrite credentials')
 
-  for (const name of ['文件与保存', '剧组角色', '音乐', '通用', '关于']) {
+  assert.equal(await page.locator('[data-settings-tab="roles"]').count(), 0)
+  for (const name of ['文件与保存', 'AI 运行环境', '音乐', '通用', '关于']) {
     await page.getByRole('tab', { name, exact: true }).click()
     await page.getByRole('heading', { name, exact: true, level: 1 }).waitFor()
     await page.waitForTimeout(60)

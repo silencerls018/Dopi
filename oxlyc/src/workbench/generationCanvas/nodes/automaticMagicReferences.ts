@@ -5,7 +5,7 @@ import { useCanvasComposerPreference } from '../store/canvasComposerPreference'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { applyMagicReferences, uniqueLocalReference } from './applyMagicReferences'
 import { disconnectMagicReferenceUrl } from './magicReferenceConnection'
-import { buildProjectReferenceCandidates, findMagicReferenceIntents, pendingCanvasReferenceNames } from './magicReferenceLinks'
+import { buildProjectReferenceCandidates, findMagicReferenceIntents, isDefaultImageName, pendingCanvasReferenceNames } from './magicReferenceLinks'
 import { referenceSourceLookup } from './magicReferenceSources'
 import type { SceneCharacterLooks } from '../../project/videoAssetCatalog'
 import { canvasLibraryImageChoices, currentCanvasImageChoices, distinctReferenceFiles, isBlockingReference, isPinnedCardVersion, sceneBlockingChoices } from './referenceFileChoices'
@@ -89,6 +89,8 @@ export function reconcileCanvasMagicReferences(files: readonly AssetRef[], files
     let ownUrls:Set<string> | undefined
     const belongsToShot = (url:string) => (ownUrls ??= new Set(shotBlockingMentionRows(node,store.nodes).map(row=>row.url))).has(url)
     const matches = intents.flatMap(intent => {
+      // A lost file can return as "@图片". The remaining unnamed output may be a different prop.
+      if (!intent.structured && !intent.libraryName && isDefaultImageName(intent.name)) return []
       if (intent.templateSource && pending.some(choice => intent.templateSource!.names.includes(choice.name) &&
         ('mediaKind' in choice ? choice.mediaKind === 'image' : choice.url === intent.candidates[0]?.url))) return []
       const card = intent.legacyCard && parseDramaCardReference(intent.url ?? '')

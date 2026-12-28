@@ -33,7 +33,7 @@ type AssetTileProps = {
 // 音频波形:固定高度图案(我们不分析音频,波形是纯形态符号)。
 const WAVE_HEIGHTS = [8, 16, 22, 12, 18, 9]
 
-export function NumberBadge({ index, muted }: { index: number; muted?: boolean }): JSX.Element {
+export function NumberBadge({ index, muted }: { index: number; muted?: boolean }): React.JSX.Element {
   return (
     <span className={cn('absolute -top-[5px] -left-[5px] min-w-[16px] h-[16px] px-[4px] rounded-pill text-micro font-semibold flex items-center justify-center leading-none',
       muted ? 'bg-oxlyc-paper border border-oxlyc-line text-oxlyc-ink-60' : 'bg-oxlyc-accent text-oxlyc-paper')}>
@@ -42,7 +42,7 @@ export function NumberBadge({ index, muted }: { index: number; muted?: boolean }
   )
 }
 
-function RemoveButton({ label, onRemove }: { label: string; onRemove: () => void }): JSX.Element {
+function RemoveButton({ label, onRemove }: { label: string; onRemove: () => void }): React.JSX.Element {
   const { t } = useTranslation()
   return (
     <button
@@ -55,7 +55,7 @@ function RemoveButton({ label, onRemove }: { label: string; onRemove: () => void
 }
 
 // Shared media rendering for reference tiles and browser previews.
-export function AssetThumb({ asset, playSize = 22, imageClassName = 'h-full w-full object-cover', previewProfile = 'thumbnail' }: { asset: AssetRef; playSize?: number; imageClassName?: string; previewProfile?: PreviewProfile }): JSX.Element {
+export function AssetThumb({ asset, playSize = 22, imageClassName = 'h-full w-full object-cover', previewProfile = 'thumbnail' }: { asset: AssetRef; playSize?: number; imageClassName?: string; previewProfile?: PreviewProfile }): React.JSX.Element {
   const { t } = useTranslation()
   const local = Boolean(parseOxlycLocalAssetUrl(asset.renderUrl))
   if (asset.kind === 'audio') {
@@ -99,7 +99,7 @@ export function AssetThumb({ asset, playSize = 22, imageClassName = 'h-full w-fu
   )
 }
 
-export default function AssetTile({ asset, index, onRemove, onClick, dragProps, className, previewProfile }: AssetTileProps): JSX.Element {
+export default function AssetTile({ asset, index, onRemove, onClick, dragProps, className, previewProfile }: AssetTileProps): React.JSX.Element {
   const clickable = Boolean(onClick)
   const zoom = useAssetHoverPreview(asset)
   return (
@@ -133,7 +133,7 @@ export default function AssetTile({ asset, index, onRemove, onClick, dragProps, 
 }
 
 // 空态/添加块:虚线「+」,点开统一选择器(样张 v4 的 .tile.add)。
-export function AssetAddTile({ onClick, selected, label, className }: { onClick: React.MouseEventHandler<HTMLButtonElement>; selected?: boolean; label?: string; className?: string }): JSX.Element {
+export function AssetAddTile({ onClick, selected, label, className }: { onClick: React.MouseEventHandler<HTMLButtonElement>; selected?: boolean; label?: string; className?: string }): React.JSX.Element {
   const { t } = useTranslation()
   return (
     <button
@@ -157,7 +157,7 @@ export function AssetAddTile({ onClick, selected, label, className }: { onClick:
  * ——对齐 6home 那类「默认 7 格、点加号加到 30 格」的编号槽位网格。
  * 点它 = 往这个槽位放素材（走该槽自己的选择器）。
  */
-export function AssetEmptySlotTile({ index, onClick, label, className }: { index?: number; onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void; label?: string; className?: string }): JSX.Element {
+export function AssetEmptySlotTile({ index, onClick, label, className }: { index?: number; onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void; label?: string; className?: string }): React.JSX.Element {
   const { t } = useTranslation()
   return (
     <button

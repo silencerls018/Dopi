@@ -2,6 +2,7 @@ import { reloadRendererWindow } from './reloadRendererWindow'
 import React from 'react'
 import { cn } from '../utils/cn'
 import i18n from '../i18n'
+import { moduleDisplayName } from '../i18n/locales/lazyModules'
 import { isChunkLoadNetworkError } from './chunkLoad'
 
 const CHUNK_AUTO_RELOAD_DELAY_MS = 600
@@ -27,6 +28,7 @@ type BoundaryProps = {
 }
 
 type ChunkTranslationKey =
+  | 'generationCommon.scriptDocument.reader'
   | 'router.mainInterface'
   | 'workspace.creation'
   | 'workspace.generation'
@@ -43,9 +45,7 @@ type ChunkTranslationKey =
   | 'sidebar.promptLibrary'
   | 'sidebar.assetLibrary'
   | 'generationCommon.chunk.scene3dEditor'
-  | 'generationCommon.chunk.model3dViewer'
   | 'generationCommon.chunk.textEditor'
-  | 'generationCommon.chunk.panoramaViewer'
   | 'generationCommon.chunk.composer'
   | 'generationCommon.chunk.stagingCapture'
   | 'generationCommon.chunk.cameraMoveCapture'
@@ -55,12 +55,14 @@ type ChunkTranslationKey =
 export class ChunkErrorBoundary extends React.Component<BoundaryProps, { error: Error | null }> {
   state: { error: Error | null } = { error: null }
   private autoReloadTimer: number | null = null
+  private refreshLanguage = () => this.forceUpdate()
 
   static getDerivedStateFromError(error: Error): { error: Error } {
     return { error }
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    i18n.on('languageChanged', this.refreshLanguage)
     try {
       ;(
         window as unknown as { oxlycDesktop?: { logRendererCrash?: (m: string) => void } }
@@ -77,6 +79,7 @@ export class ChunkErrorBoundary extends React.Component<BoundaryProps, { error: 
   }
 
   componentWillUnmount(): void {
+    if (this.state.error) i18n.off('languageChanged', this.refreshLanguage)
     if (this.autoReloadTimer !== null) {
       window.clearTimeout(this.autoReloadTimer)
       this.autoReloadTimer = null
@@ -88,7 +91,7 @@ export class ChunkErrorBoundary extends React.Component<BoundaryProps, { error: 
     if (this.props.manualRecovery) return this.props.manualRecovery(this.state.error, reloadRendererWindow)
     const label = this.props.label.startsWith('i18n:')
       ? i18n.t(this.props.label.slice('i18n:'.length) as ChunkTranslationKey)
-      : this.props.label
+      : moduleDisplayName(this.props.label, i18n.language)
     return (
       <div
         role="alert"

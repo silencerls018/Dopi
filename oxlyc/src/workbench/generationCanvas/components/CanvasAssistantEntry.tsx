@@ -12,17 +12,17 @@ import { useCanvasPetEnabled } from './pet/petPreference'
 import { AssistantFileInbox, assistantFileDropHandlers, createAssistantFileInbox } from './pet/assistantFileDrop'
 import { CANVAS_BLANK_CLICK_EVENT } from './canvasPointerGestureModel'
 import type { PetMemory } from './pet/petLife'
-import type { IncomingWire, PetMood } from './pet/petChat'
+import { usePetMenuHandoff, type IncomingWire, type PetMood } from './pet/petChat'
 import type { PetNodePin } from './pet/petNodeReference'
 import type { PetScriptTurn } from './pet/petScriptTurn'
 import { petQuestions, type PetWorkCue, type PetWorkPhase } from './pet/petWork'
 import { pendingShotModelQuestion } from '../agent/pendingShotModelQuestion'
 import { useProjectCanvasStore } from '../../project/projectCanvasStore'
 import { useWorkbenchStore } from '../../workbenchStore'
-import { CANVAS_ASSISTANT_ID, canvasNativeAssistantRoleId } from '../../../../electron/shared/canvasAssistant'
+import { CANVAS_ASSISTANT_ID } from '../../../../electron/shared/canvasAssistant'
 import { isProjectConversationReady, subscribeConversations } from '../../ai/conversationPersistence'
 import { getActiveThread } from '../../ai/conversationThreads'
-import { canvasAssistantPreferenceKey, readCanvasAssistantPreferences } from '../agent/canvasAssistantPreferences'
+import { canvasAssistantPreferenceKey, selectedCanvasAssistantRole } from '../agent/canvasAssistantPreferences'
 
 const CanvasAssistantPanel = React.lazy(() => import('./CanvasAssistantPanel'))
 const CanvasPet = React.lazy(() => import('./pet/CanvasPet'))
@@ -32,12 +32,7 @@ type CanvasAssistantEntryProps = {
   onCollapsedChange?: (collapsed: boolean) => void
 }
 
-function selectedRole(projectId: string, canvasId: string) {
-  const { mode, agent } = readCanvasAssistantPreferences(projectId, canvasId)
-  return mode === 'hermes' ? CANVAS_ASSISTANT_ID : canvasNativeAssistantRoleId(canvasId, mode === 'direct' ? 'dopi' : agent)
-}
-
-function CanvasAssistantLauncher({ onOpen }: { onOpen: (files?: File[]) => void }): JSX.Element {
+function CanvasAssistantLauncher({ onOpen }: { onOpen: (files?: File[]) => void }): React.JSX.Element {
   const { t } = useTranslation()
   return (
     <aside
@@ -66,7 +61,7 @@ function CanvasAssistantLauncher({ onOpen }: { onOpen: (files?: File[]) => void 
 export default function CanvasAssistantEntry({
   defaultCollapsed = true,
   onCollapsedChange,
-}: CanvasAssistantEntryProps): JSX.Element {
+}: CanvasAssistantEntryProps): React.JSX.Element {
   const projectId = React.useSyncExternalStore(subscribeDesktopActiveProjectIdChange, getDesktopActiveProjectId) ?? ''
   const resetAt = useProjectTaskHistoryState(state => state.cutoffs[projectId] ?? 0)
   const collapsed = useGenerationCanvasStore((state) => state.generationAiCollapsed)
@@ -132,7 +127,7 @@ export default function CanvasAssistantEntry({
   // loading a panel that can start a desktop client or refresh the catalog.
   React.useEffect(() => {
     if (!petEnabled || shouldLoadPanel || !projectId || !canvasId) return
-    const role = selectedRole(projectId, canvasId)
+    const role = selectedCanvasAssistantRole(projectId, canvasId)
     const check = () => {
       if (!isProjectConversationReady(projectId)) return
       const { messages, canvasWires } = getActiveThread(projectId, 'generation', Date.now(), role)
@@ -149,7 +144,7 @@ export default function CanvasAssistantEntry({
   }, [petEnabled, shouldLoadPanel, projectId, canvasId, onWork])
 
   const takeFiles = React.useCallback((files: File[], actor?: HTMLButtonElement) => {
-    const roleId = selectedRole(projectId, canvasId)
+    const roleId = selectedCanvasAssistantRole(projectId, canvasId)
     const threadId = isProjectConversationReady(projectId)
       ? getActiveThread(projectId, 'generation', Date.now(), roleId).id : undefined
     const host = actor?.closest<HTMLElement>('.workbench-generation__canvas')
@@ -178,7 +173,7 @@ export default function CanvasAssistantEntry({
     let receipt: { extraFor: string } | false | undefined
     if (files) takeFiles(files, actor)
     if (pin) {
-      const roleId = selectedRole(projectId, canvasId)
+      const roleId = selectedCanvasAssistantRole(projectId, canvasId)
       const thread = isProjectConversationReady(projectId) ? getActiveThread(projectId, 'generation', Date.now(), roleId) : undefined
       const wire = thread?.canvasWires?.find(item => item.canvasId === canvasId && item.wireSide)
       if (wire && !pin.wireSide) {
@@ -207,6 +202,7 @@ export default function CanvasAssistantEntry({
   // A pending decision belongs to the character even beside the full sidebar.
   const roaming = petEnabled && (collapsed || (job.scope === scope && job.phase === 'waiting'))
   const pin = incoming?.scope === scope ? incoming.wire : job.scope === scope ? job.pin : undefined
+  usePetMenuHandoff(projectId, canvasId, petEnabled, actor, pin)
   // Keep the panel mounted for in-flight turns, draft state and queue draining.
   return <AssistantFileInbox.Provider value={inbox}>
     {roaming && <React.Suspense fallback={collapsed ? launcher : null}>

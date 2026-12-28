@@ -3,10 +3,11 @@ import { bindProjectPalette, restoreVisualProfiles } from '../../../electron/sha
 import { activePalettePack } from './palette/paletteLibrary'
 import { useCallback, useSyncExternalStore } from 'react'
 import { getDesktopBridge } from '../../desktop/bridge'
-import { activeDramaGenerationAssets, watchDramaGenerationAssets, type DramaGenerationRecord } from './generation'
+import type { DramaGenerationRecord } from './generation'
+import { activeDramaGenerationAssets, watchDramaGenerationAssets } from './generationActivity'
 import type { DramaLibrary } from './model'
 import { loadDramaLibrary, saveDramaLibrary } from './persistence'
-import { removeDramaBatchItems, type DramaImageBatch } from './generationBatchPersistence'
+import { removeDramaBatchItems, type DramaImageBatch } from './generationBatchCheckpoint'
 
 export type Point = { x: number; y: number }
 export const categoryNames = { character: '角色', scene: '场景', prop: '道具' } as const
@@ -42,6 +43,7 @@ export class LibrarySession {
   private pending: Promise<void> = Promise.resolve()
   constructor(readonly projectId: string) {}
   snapshot = () => this.state
+  currentRevision = () => this.revision
   subscribe = (listener: () => void) => {
     if (!this.listeners.size) {
       this.stopPublications = getDesktopBridge()?.dramaAssets?.onAnalysisCardsPublished?.(id => {

@@ -21,7 +21,7 @@ export type CanvasRequestIntent = z.infer<typeof intent>
 
 export const canvasIntentTool = {
   name: CANVAS_INTENT_TOOL, method: CANVAS_INTENT_METHOD,
-  description: '画布任务明确时，在首次操作前核对本轮将执行的动作及对象。仅在目标和交付方式已能确定时使用。仍有会改变结果的分歧时，直接用 oxlyc_ask_user 提问并等待。',
+  description: '画布任务明确时，首次操作前核对完整任务及对象。新建草稿后可直接完善本轮新稿、连接参考和排版，继续后续分场，不必为临时步骤重复确认。仅在目标和交付方式已能确定时使用。仍有会改变结果的分歧时，直接用 oxlyc_ask_user 提问并等待。',
   inputSchema: { type: 'object', additionalProperties: false, properties: {
     projectId: { type: 'string' },
     userQuote: { type: 'string', description: '支持这项操作的本轮用户原话节选。简短续接可引用本轮答复，结合上文理解。' },

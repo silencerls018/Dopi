@@ -21,6 +21,7 @@ import {
 } from './controls/archetypeMeta'
 import { translateModelDisplayText } from '../../../i18n/modelDisplayText'
 import { isModelRecentlyAiling } from '../runner/modelHealthMemory'
+import { imageDimensionControls } from './controls/imageControlPreferences'
 
 /** Keep a connected provider's alias if its catalog does not contain the canonical base key. */
 export function normalizeVariantForCatalog(meta: Record<string, unknown>, archetype: NonNullable<ReturnType<typeof resolveArchetypeForOption>>, options: readonly ModelOption[]) {
@@ -100,10 +101,11 @@ export function resolveRenderedControls(
     // 变体特化：选中变体可能收窄某 mode 的参数（如 Seedance fast 的 resolution 仅 480/720）。
     // 收窄发生在 params 这层，故先按 variantId 特化档案再取当前模式的 params。
     const specialized = specializeArchetypeForVariant(archetype, currentArchetypeVariant(archetype, meta)?.id)
+    const mode = currentArchetypeMode(specialized, meta)
+    const params = archetypeModeParams(mode, meta, (option?.meta as Record<string, unknown> | undefined)?.libtvSchema)
     return localizeDynamicControls(
       buildDynamicControls({
-        parameterControls: archetypeModeParams(currentArchetypeMode(specialized, meta), meta,
-          (option?.meta as Record<string, unknown> | undefined)?.libtvSchema),
+        parameterControls: isImageLike ? imageDimensionControls(params, specialized.id, mode.id, option?.meta, meta) : params,
         imageCatalogConfig: null,
         videoCatalogConfig: null,
         isImageLike,

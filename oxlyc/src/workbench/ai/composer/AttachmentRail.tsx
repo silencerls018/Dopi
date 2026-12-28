@@ -9,14 +9,14 @@ function fileExt(fileName: string): string {
   return ext && ext !== fileName.toLowerCase() ? ext : ''
 }
 
-function FileGlyph({ fileName }: { fileName: string }): JSX.Element {
+function FileGlyph({ fileName }: { fileName: string }): React.JSX.Element {
   const ext = fileExt(fileName)
   if (['xls', 'xlsx', 'csv'].includes(ext)) return <IconTable size={16} stroke={1.5} />
   if (['pdf', 'doc', 'docx', 'txt', 'md', 'markdown'].includes(ext)) return <IconFileText size={16} stroke={1.5} />
   return <IconFile size={16} stroke={1.5} />
 }
 
-function RemoveButton({ onRemove, className }: { onRemove: () => void; className?: string }): JSX.Element {
+function RemoveButton({ onRemove, className }: { onRemove: () => void; className?: string }): React.JSX.Element {
   const { t } = useTranslation()
   return (
     <button
@@ -48,7 +48,7 @@ function AttachmentChip({
   attachment: ComposerAttachment
   onRemove: () => void
   readOnly?: boolean
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const uploading = attachment.status === 'uploading'
   const error = attachment.status === 'error'
@@ -127,7 +127,7 @@ export function AttachmentRail({
   onRemove?: (id: string) => void
   readOnly?: boolean
   className?: string
-}): JSX.Element | null {
+}): React.JSX.Element | null {
   const { t } = useTranslation()
   if (!attachments.length) return null
   return (

@@ -35,8 +35,6 @@ export type DotMatrixIconName =
   | 'flip-vertical'
   | 'download'
   | 'upload'
-  | 'model3d'
-  | 'panorama'
   | 'workflow'
   | 'info'
   | 'chevron-down'
@@ -83,8 +81,6 @@ const DOT_PATTERNS: Record<DotMatrixIconName, readonly string[]> = {
   'flip-vertical': ['0011100', '0111110', '0000000', '1111111', '0000000', '0111110', '0011100'],
   download: ['0001000', '0001000', '0101010', '0011100', '0001000', '0000000', '1111111'],
   upload: ['0001000', '0011100', '0101010', '0001000', '0001000', '0000000', '1111111'],
-  model3d: ['0001000', '0110110', '1001001', '1001001', '1001001', '0110110', '0001000'],
-  panorama: ['0111110', '1000001', '1010101', '1101011', '1000001', '0111110', '0001000'],
   workflow: ['1100011', '1100011', '0010100', '0001000', '0010100', '1100011', '1100011'],
   info: ['0011100', '0100010', '1001001', '1000001', '1001001', '0101010', '0011100'],
   'chevron-down': ['00000', '10001', '01010', '00100', '00000'],
@@ -105,7 +101,7 @@ export function DotMatrixIcon({
   name: DotMatrixIconName
   size?: number
   className?: string
-}): JSX.Element {
+}): React.JSX.Element {
   const pattern = DOT_PATTERNS[name]
   const rows = pattern.length
   const columns = pattern[0].length

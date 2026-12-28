@@ -21,7 +21,7 @@ import { isEditorReady } from './useOxlycRichTextEditor'
 export type RichTextAction = {
   id: string
   label: string
-  icon: JSX.Element
+  icon: React.JSX.Element
   active?: boolean
   disabled?: boolean
   onClick: () => void

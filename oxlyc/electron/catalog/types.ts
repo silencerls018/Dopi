@@ -4,6 +4,7 @@
 import type { ApiKeyRecord } from "./secrets";
 import type { ParamMap } from "./paramTranslate";
 
+// Retain retired discriminants for existing catalogs and historical task receipts.
 export type BillingModelKind = "text" | "image" | "video" | "audio" | "model3d";
 export type ProfileKind =
   | "chat"
@@ -18,6 +19,10 @@ export type ProfileKind =
   | "transcribe"
   | "text_to_3d"
   | "image_to_3d";
+
+export function isRetiredModelTask(kind: unknown): boolean {
+  return kind === "text_to_3d" || kind === "image_to_3d";
+}
 
 // openai-responses：OpenAI Responses API（/responses，非 /chat/completions）。
 // 中转（如 foxcode codex 渠道 wire_api=responses）只认 Responses → chat/completions 会 502（2026-06-06 实测根因）。
@@ -391,6 +396,7 @@ export function selectTaskMapping(
   taskKind: ProfileKind,
   modelKey?: string,
 ): Mapping | null {
+  // Exact legacy mappings are still read by taskResultQuery. readTaskSubmission rejects new work.
   const inBucket = mappings.filter((m) => m.enabled && m.vendorKey === vendorKey && m.taskKind === taskKind);
   if (inBucket.length === 0) return null;
   const key = (modelKey || "").trim();
@@ -416,7 +422,7 @@ export function selectExecutableModel(
   kind?: BillingModelKind,
 ): Model | undefined {
   const inBucket = models.filter(
-    (m) => m.vendorKey === vendorKey && m.enabled && (!kind || m.kind === kind),
+    (m) => m.vendorKey === vendorKey && m.enabled && (kind ? m.kind === kind : m.kind !== "model3d"),
   );
   return (
     inBucket.find((m) => m.modelKey === modelKey) ||
@@ -429,7 +435,7 @@ export function billingKindForTaskKind(kind: ProfileKind): BillingModelKind {
   if (kind === "text_to_video" || kind === "image_to_video") return "video";
   if (kind === "chat" || kind === "prompt_refine" || kind === "image_to_prompt") return "text";
   if (kind === "text_to_audio" || kind === "image_to_audio" || kind === "transcribe") return "audio"; // 音频族走第四路同步收口
-  if (kind === "text_to_3d" || kind === "image_to_3d") return "model3d"; // 3D 族（RunningHub 混元/HiTem/Meshy，输出 glb）
+  if (isRetiredModelTask(kind)) return "model3d";
   return "image";
 }
 

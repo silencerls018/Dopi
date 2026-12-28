@@ -24,9 +24,10 @@ type Props = {
   onRevealNode?: (nodeId: string) => void
 }
 
-export function TaskCenterButton({ onRevealNode }: Props): JSX.Element {
+export function TaskCenterButton({ onRevealNode }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const [opened, setOpened] = React.useState(false)
+  const closePanel = React.useCallback(() => setOpened(false), [])
   const entries = useGenerationQueueStore((state) => state.entries)
   const batches = useGenerationQueueStore((state) => state.batches)
   const nodes = useGenerationCanvasStore((state) => state.nodes)
@@ -116,7 +117,7 @@ export function TaskCenterButton({ onRevealNode }: Props): JSX.Element {
           <TooltipContent side="bottom">{t('taskCenter.title')}</TooltipContent>
         </Tooltip>
       </TooltipProvider>
-      <TaskCenterPanel opened={opened} findNode={findNode} onClose={() => setOpened(false)} {...(onRevealNode ? { onRevealNode } : {})} />
+      <TaskCenterPanel opened={opened} findNode={findNode} onClose={closePanel} {...(onRevealNode ? { onRevealNode } : {})} />
     </>
   )
 }

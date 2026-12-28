@@ -1,3 +1,6 @@
+import { useTranslation } from 'react-i18next'
+import i18n from '../../i18n'
+import { blockingIssue } from './blockingIssue'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { IconMovie, IconPhoto, IconPencil } from '@tabler/icons-react'
 import { BlockingShotPicture, type ShotPictureProps } from './BlockingShotPicture'
@@ -18,19 +21,21 @@ import { SceneBlockingVideoText } from './SceneBlockingVideoText'
 type Slot = 'A' | 'B'
 type Edit = Pick<SceneBlockingRecord, 'movement' | 'A' | 'B' | 'bindings' | 'shotPositions'>
 const pages = [
-  { id: 'shots', label: '镜头站位', icon: IconMovie },
-  { id: 'scene', label: '本场站位图', icon: IconPhoto },
-  { id: 'manual', label: '手动排位与导入', icon: IconPencil },
+  { id: 'shots', label: 'runtime.sceneBlocking.shotBlocking', icon: IconMovie },
+  { id: 'scene', label: 'runtime.sceneBlocking.currentDiagrams', icon: IconPhoto },
+  { id: 'manual', label: 'runtime.sceneBlocking.manualAndImport', icon: IconPencil },
 ] as const
 type Props = BlockingEntryScope & Pick<ShotPictureProps, 'onDrawShot'> & { ownerDocument: Document; openLibrary(): void }
-const labels: Record<Slot, string> = { A: 'A · 起始站位', B: 'B · 调度后' }
+// Stable canvas titles are stored in the project. Translate only the editor labels.
+const nodeTitles = { A: 'A · 起始站位', B: 'B · 调度后' }
+
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/u, '')
 
 function asDataUrl(blob: Blob): Promise<string> {
-  if (blob.size > 32 * 1024 * 1024) return Promise.reject(new Error('请选择 32 MB 以内的图片。'))
+  if (blob.size > 32 * 1024 * 1024) return Promise.reject(new Error(i18n.t('runtime.sceneBlocking.fileLimit')))
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
-    reader.onerror = () => reject(new Error('图片读取失败。'))
+    reader.onerror = () => reject(new Error(i18n.t('runtime.sceneBlocking.readImageFailed')))
     reader.onload = () => resolve(String(reader.result))
     reader.readAsDataURL(blob)
   })
@@ -45,6 +50,8 @@ function cacheKey(projectId: string, sceneId: string) {
 }
 
 export default function SceneBlockingEditor({ projectId, canvasId, sceneId, sceneName, nodeId, phase, ownerDocument, openLibrary, onDrawShot }: Props) {
+  const { t } = useTranslation()
+  const labels = { A: t('runtime.sceneBlocking.initialA'), B: t('runtime.sceneBlocking.movedB') }
   const api = getDesktopBridge()?.sceneBlocking
   const generation = getDesktopBridge()?.blockingGeneration
   const [snapshot, setSnapshot] = useState<SceneBlockingSnapshot>()
@@ -109,12 +116,12 @@ export default function SceneBlockingEditor({ projectId, canvasId, sceneId, scen
       } else localStorage.removeItem(key)
     } catch { /* The document in the project remains authoritative. */ }
     setSnapshot(result); setDraft(value); setDirty(recovered); changed.current = recovered
-    if (recovered) setNotice('已恢复上次编辑的草稿。')
+    if (recovered) setNotice(i18n.t('runtime.sceneBlocking.restored'))
   }, [projectId])
 
   useEffect(() => {
     let active = true
-    if (!api) { setError('请在支持站位图的 Dopi 桌面端打开。'); return }
+    if (!api) { setError(i18n.t('runtime.sceneBlocking.openDesktop')); return }
     async function load() {
       const session = getLibrarySession(projectId)
       await session.load()
@@ -157,7 +164,7 @@ export default function SceneBlockingEditor({ projectId, canvasId, sceneId, scen
     return api?.onChanged?.(event => {
       if (!alive.current || event.projectId !== projectId || event.sceneId !== snapshot?.sceneId) return
       if (writing.current) { updateWhileWriting.current = true; return }
-      if (changed.current) setError('本场已在其他入口更新。请重新载入再修改。')
+      if (changed.current) setError(i18n.t('runtime.sceneBlocking.sceneUpdated'))
       else setReload(n => n + 1)
     })
   }, [api, projectId, snapshot?.sceneId])
@@ -165,7 +172,7 @@ export default function SceneBlockingEditor({ projectId, canvasId, sceneId, scen
     setDraft(next); setDirty(true); changed.current = true; setNotice(''); setPrepareError('')
     if (snapshot?.sceneId) try {
       localStorage.setItem(cacheKey(projectId, snapshot.sceneId), JSON.stringify({ revision: snapshot.record?.revision || 0, draft: next }))
-    } catch { setError('草稿缓存不可用，请在关闭前保存。') }
+    } catch { setError(t('runtime.sceneBlocking.cacheUnavailable')) }
   }
   function patchFrame(patch: Partial<BlockingFrame>, target = slot) {
     if (!draft) return
@@ -174,7 +181,7 @@ export default function SceneBlockingEditor({ projectId, canvasId, sceneId, scen
       [other]: patch.anchors ? { ...draft[other], anchors: patch.anchors } : draft[other] })
   }
   async function save(image?: string, source?: SceneBlockingSave['patch']['source'], assignment?: Pick<Edit,'bindings'|'shotPositions'>, shotEndpoints?: SceneBlockingSave['patch']['shotEndpoints']) {
-    if (!api || !snapshot?.sceneId || !draft) throw new Error('本场尚未关联。')
+    if (!api || !snapshot?.sceneId || !draft) throw new Error(t('runtime.sceneBlocking.notLinked'))
     const bindings: SceneBlockingSave['patch']['bindings'] = { ...(assignment ?? draft).bindings }
     for (const key of Object.keys(snapshot.record?.bindings || {})) if (!(key in bindings)) bindings[key] = null
     const shotPositions: SceneBlockingSave['patch']['shotPositions'] = { ...(assignment ?? draft).shotPositions }
@@ -184,7 +191,13 @@ export default function SceneBlockingEditor({ projectId, canvasId, sceneId, scen
         movement: draft.movement, A: framePatch(draft.A), B: framePatch(draft.B), bindings, ...(shotEndpoints && { shotEndpoints }), ...(Object.keys(shotPositions).length && { shotPositions }) },
       expectedColors: Object.fromEntries([...draft.A.actors, ...draft.B.actors].map(a => [a.id, colors[a.id]])),
       images: image ? { [slot]: image } : undefined })
-    if (alive.current) { apply(result, false); setNotice(shotEndpoints && !assignment ? '已保存镜头开场与结尾的站位分配。' : assignment ? '视频节点用站位文字已保存。' : image ? labels[slot] + '图已保存。' : '站位草稿已保存。') }
+    if (alive.current) {
+      apply(result, false)
+      setNotice(shotEndpoints && !assignment ? t('runtime.sceneBlocking.endpointsSaved')
+        : assignment ? t('runtime.sceneBlocking.videoTextSaved')
+        : image ? t('runtime.sceneBlocking.imageSaved', { label: labels[slot] })
+        : t('runtime.sceneBlocking.draftSaved'))
+    }
     return result
   }
   async function act(task: () => Promise<unknown>) {
@@ -201,25 +214,27 @@ export default function SceneBlockingEditor({ projectId, canvasId, sceneId, scen
     }
   }
   function refresh() {
-    if (changed.current && !ownerDocument.defaultView?.confirm('放弃此处未提交的修改，读取项目中最新的站位？')) return
+    if (changed.current && !ownerDocument.defaultView?.confirm(t('runtime.sceneBlocking.reloadConfirm'))) return
     if (snapshot?.sceneId) { try { localStorage.removeItem(cacheKey(projectId, snapshot.sceneId)) } catch { /* Storage may be unavailable in this window. */ } }
     setNotice(''); setReload(n => n + 1)
   }
   if (snapshot && nodeId && (!snapshot.sceneId || excludedShot)) {
     const namedScene = requestedShot && videoScene(requestedShot)
     return <section className="blocking-empty blocking-independent-shot">
-      <strong>{requestedShot?.title || '当前镜头'}</strong>
+      <strong>{requestedShot?.title || t('runtime.sceneBlocking.currentShot')}</strong>
       {requestedShot ? <>
         <BlockingShotPicture shot={requestedShot} nodes={liveNodes} edges={liveEdges} onDrawShot={onDrawShot} />
-        <p>{snapshot.sceneId ? '这条视频' + (namedScene ? '的场号为 ' + namedScene : '') + '与画布关联的第 ' + snapshot.sceneId + ' 场不匹配。' : '这张画布还没有关联剧本场次。'}
-          如需共用整场站位，请在全剧资产库的「按场制作」中核对画布关联。</p>
-        <button type="button" onClick={openLibrary}>打开全剧资产库</button>
-      </> : <p role="status">原视频节点已不可用，请回到画布重新选择镜头。</p>}
+        <p>{!snapshot.sceneId ? t('runtime.sceneBlocking.canvasNotLinked')
+          : namedScene ? t('runtime.sceneBlocking.mismatchedVideoScene', { name: namedScene, scene: snapshot.sceneId })
+          : t('runtime.sceneBlocking.mismatchedVideo', { scene: snapshot.sceneId })}
+          {t('runtime.sceneBlocking.checkLink')}</p>
+        <button type="button" onClick={openLibrary}>{t('runtime.sceneBlocking.openLibrary')}</button>
+      </> : <p role="status">{t('runtime.sceneBlocking.videoUnavailable')}</p>}
     </section>
   }
   if (!board || !draft || !snapshot?.sceneId) return <section className="blocking-empty">
-    <p role={error ? 'alert' : 'status'}>{error || (snapshot ? '此画布尚未关联剧本场次。可在全剧资产库的「按场制作」中关联。' : '正在读取本场站位…')}</p>
-    {error ? <button type="button" onClick={refresh}>重新载入</button> : snapshot && <button type="button" onClick={openLibrary}>打开全剧资产库</button>}
+    <p role={error ? 'alert' : 'status'}>{blockingIssue(error) || (snapshot ? t('runtime.sceneBlocking.linkInLibrary') : t('runtime.sceneBlocking.loadingBlocking'))}</p>
+    {error ? <button type="button" onClick={refresh}>{t('runtime.sceneBlocking.reload')}</button> : snapshot && <button type="button" onClick={openLibrary}>{t('runtime.sceneBlocking.openLibrary')}</button>}
   </section>
   const frame = draft[slot]
   const needsB = !!draft.movement.trim()
@@ -227,26 +242,26 @@ export default function SceneBlockingEditor({ projectId, canvasId, sceneId, scen
   const showB = slot === 'B' || needsB
   const copyA = () => edit({ ...draft, B: { ...emptyBlockingFrame(), actors: draft.A.actors.map(a => ({ ...a })), anchors: draft.A.anchors.map(a => ({ ...a })) } })
   return <fieldset disabled={busy} className="blocking-editor">
-    <div className="blocking-scene-identity"><strong>剧本第 {snapshot.sceneId} 场{scriptTitle && scriptTitle !== snapshot.sceneId ? ' · ' + scriptTitle : ''}</strong>
-      {(!targetCanvas || targetCanvasName && targetCanvasName !== snapshot.sceneId) && <small>{targetCanvasName ? '画布 ' + targetCanvasName : '尚未关联画布'}</small>}</div>
-    <div className="blocking-pages" role="group" aria-label="站位工具">
+    <div className="blocking-scene-identity"><strong>{t('runtime.sceneBlocking.scriptScene', { id: snapshot.sceneId })}{scriptTitle && scriptTitle !== snapshot.sceneId ? ' · ' + scriptTitle : ''}</strong>
+      {(!targetCanvas || targetCanvasName && targetCanvasName !== snapshot.sceneId) && <small>{targetCanvasName ? t('runtime.sceneBlocking.canvas') + ' ' + targetCanvasName : t('runtime.sceneBlocking.noCanvas')}</small>}</div>
+    <div className="blocking-pages" role="group" aria-label={t('runtime.sceneBlocking.tools')}>
       {pages.map(({ id, label, icon: Icon }) => <button key={id} type="button" aria-pressed={page === id} onClick={() => {
         setPage(id)
         if (id !== 'shots') setFrameRequest(undefined)
-      }}><Icon size={17} aria-hidden />{label}</button>)}
+      }}><Icon size={17} aria-hidden />{t(label)}</button>)}
     </div>
-    {snapshot.sourceIssue && <section className="blocking-source-review" aria-label="剧本已变更">
-      <p role="alert">{snapshot.sourceIssue}</p>
+    {snapshot.sourceIssue && <section className="blocking-source-review" aria-label={t('runtime.sceneBlocking.scriptChanged')}>
+      <p role="alert">{blockingIssue(snapshot.sourceIssue)}</p>
       <button type="button" onClick={() => void act(async () => {
         if (snapshot.currentSourceRevision) {
           await save(undefined, { ...snapshot.record?.source, revision: snapshot.currentSourceRevision })
-        } else if (ownerDocument.defaultView?.confirm('原剧本来源已不可用。将此场切换为手动维护，保留人物与布局？')) {
+        } else if (ownerDocument.defaultView?.confirm(t('runtime.sceneBlocking.sourceUnavailable'))) {
           await save(undefined, null)
         }
-      })}>{snapshot.currentSourceRevision ? '已核对新剧本，保存本场修改' : '切换为手动维护'}</button>
+      })}>{snapshot.currentSourceRevision ? t('runtime.sceneBlocking.reviewed') : t('runtime.sceneBlocking.manualMode')}</button>
     </section>}
     <div hidden={page !== 'shots'}>
-    {dirty && <p role="status">请先保存本场的修改，再给镜头分配站位。</p>}
+    {dirty && <p role="status">{t('runtime.sceneBlocking.saveFirst')}</p>}
     <SceneBlockingVideoText frameSlot={frameRequest} onFrameDone={() => setFrameRequest(undefined)}
       snapshot={board} usageByShot={usageByShot} nodes={nodes} edges={edges} onDrawShot={onDrawShot}
       shots={shots} nodeId={nodeId} locked={dirty || drawing || preparing} onSave={(assignment, clearedKeys) => {
@@ -261,58 +276,58 @@ export default function SceneBlockingEditor({ projectId, canvasId, sceneId, scen
       onAssignFrame={part => { setPage('shots'); setFrameRequest(part) }} />
     </div>
     <div hidden={page !== 'manual'} className="blocking-manual">
-      <p>添加人物和场景地标，拖动它们调整位置。也可以填写空间关系后导入已有图片。</p>
+      <p>{t('runtime.sceneBlocking.manualHelp')}</p>
       <fieldset disabled={drawing || preparing} className="blocking-manual-tools">
     <div className="blocking-toolbar"><button type="button" aria-pressed={slot === 'A'} onClick={() => { setSlot('A'); setPick('') }}>{labels.A}</button>
       <button type="button" aria-pressed={slot === 'B'} onClick={() => {
         if (slot === 'A' && !draft.B.actors.length && !draft.B.prompt && !draft.B.image && !draft.B.description && draft.A.actors.length) copyA()
         setSlot('B'); setPick('')
-      }}>{showB ? labels.B : '＋ 调度后站位'}</button>
-      <button type="button" onClick={refresh}>重新载入</button></div>
-    {slot === 'B' && <label>调度动作<input value={draft.movement} placeholder="例如：守门员从球门前移到通道口" maxLength={800}
+      }}>{showB ? labels.B : t('runtime.sceneBlocking.addMovement')}</button>
+      <button type="button" onClick={refresh}>{t('runtime.sceneBlocking.reload')}</button></div>
+    {slot === 'B' && <label>{t('runtime.sceneBlocking.movement')}<input value={draft.movement} placeholder={t('runtime.sceneBlocking.movementExample')} maxLength={800}
       onChange={e => edit({ ...draft, movement: e.target.value })} /></label>}
     <div className="blocking-columns">
       <div><BlockingBoard key={slot} frame={frame} cast={cast} colors={colors} edit={patchFrame} />
         {slot === 'B' && <button type="button" onClick={() => {
-          if ((!frame.actors.length && !frame.anchors.length && !frame.prompt && !frame.description && !frame.image) || ownerDocument.defaultView?.confirm('用起始图的人物和锚点替换此调度草稿？')) copyA()
-        }}>从 A 图复制布局</button>}</div>
+          if ((!frame.actors.length && !frame.anchors.length && !frame.prompt && !frame.description && !frame.image) || ownerDocument.defaultView?.confirm(t('runtime.sceneBlocking.replaceLayout'))) copyA()
+        }}>{t('runtime.sceneBlocking.copyA')}</button>}</div>
       <section className="blocking-details">
-        <label>空间关系<textarea value={frame.description} rows={3} placeholder="面向、相对位置，以及谁挡住了谁" onChange={e => patchFrame({ description: e.target.value })} /></label>
+        <label>{t('runtime.sceneBlocking.spatialRelations')}<textarea value={frame.description} rows={3} placeholder={t('runtime.sceneBlocking.spatialExample')} onChange={e => patchFrame({ description: e.target.value })} /></label>
         {targetCanvas && frame.prompt.trim() && <button type="button" disabled={slot === 'B' && !needsB} onClick={() => void act(async () => {
           const committed = await save()
           const { handleCapabilityApply } = await import('../capability/capabilityApplyHandler')
           await handleCapabilityApply('canvas.scene', { projectId, expectedCanvasId: useProjectCanvasStore.getState().activeCanvasId, request: {
             action: 'place', scene: targetCanvas, drafts: [{ kind: 'image', key: 'blocking:' + committed.sceneId + ':' + slot,
-              title: (scriptTitle || snapshot.sceneId) + ' · ' + labels[slot], prompt: frame.prompt, blocking: { sceneId: committed.sceneId, slot } }],
+              title: (scriptTitle || snapshot.sceneId) + ' · ' + nodeTitles[slot], prompt: frame.prompt, blocking: { sceneId: committed.sceneId, slot } }],
           } })
-          if (alive.current) setNotice('本场画布已就绪，可打开站位图片节点生成。')
-        })}>创建站位图片节点</button>}
+          if (alive.current) setNotice(t('runtime.sceneBlocking.canvasReady'))
+        })}>{t('runtime.sceneBlocking.createImageNode')}</button>}
         <button type="button" disabled={(!frame.actors.length && !frame.anchors.length) || (slot === 'B' && !needsB)}
-          onClick={() => void act(() => save(makeBlockingPng(ownerDocument, frame, colors)))}>保存手动站位图</button>
-        {!hasLayout && <small>导入图片前，填写空间关系或添加人物、锚点，供本场镜头写词使用。</small>}
-        <button type="button" disabled={!hasLayout || (slot === 'B' && !needsB)} onClick={() => fileInput.current?.click()}>导入已有图片</button>
+          onClick={() => void act(() => save(makeBlockingPng(ownerDocument, frame, colors)))}>{t('runtime.sceneBlocking.saveDiagram')}</button>
+        {!hasLayout && <small>{t('runtime.sceneBlocking.beforeImport')}</small>}
+        <button type="button" disabled={!hasLayout || (slot === 'B' && !needsB)} onClick={() => fileInput.current?.click()}>{t('runtime.sceneBlocking.importImage')}</button>
         <input ref={fileInput} type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={e => {
           const file = e.target.files?.[0]; e.target.value = ''; if (file) void act(async () => save(await asDataUrl(file)))
         }} />
-        {images.length > 0 && <div className="blocking-image-pick"><label>本场画布图片<select value={pick} onChange={e => setPick(e.target.value)}>
-          <option value="">选择图片节点…</option>{images.map(n => <option key={n.id} value={n.id}>{n.title || n.id}</option>)}</select></label>
+        {images.length > 0 && <div className="blocking-image-pick"><label>{t('runtime.sceneBlocking.canvasImage')}<select value={pick} onChange={e => setPick(e.target.value)}>
+          <option value="">{t('runtime.sceneBlocking.selectImageNode')}</option>{images.map(n => <option key={n.id} value={n.id}>{n.title || n.id}</option>)}</select></label>
           <button type="button" disabled={!pick || !hasLayout || (slot === 'B' && !needsB)} onClick={() => void act(async () => {
             const url = images.find(n => n.id === pick)?.result?.url
-            if (!url) throw new Error('画布图片已变化，请重新选择。')
+            if (!url) throw new Error(t('runtime.sceneBlocking.imageChanged'))
             if (url.startsWith('data:image/')) return save(url)
-            if (!api || !targetCanvas || !snapshot.sceneId) throw new Error('请先关联场次画布。')
+            if (!api || !targetCanvas || !snapshot.sceneId) throw new Error(t('runtime.sceneBlocking.linkFirst'))
             const current = await save()
             const result = await api.adoptImage({ projectId, sceneId: snapshot.sceneId, canvasId: targetCanvas, slot,
               expectedRevision: current.record!.revision, url })
-            if (alive.current) { apply(result, false); setNotice(labels[slot] + '已采用画布图片。') }
-          })}>采用此图</button></div>}
+            if (alive.current) { apply(result, false); setNotice(t('runtime.sceneBlocking.imageAdopted', { label: labels[slot] })) }
+          })}>{t('runtime.sceneBlocking.useImage')}</button></div>}
       </section>
     </div>
       </fieldset>
     </div>
-    {(error || notice || dirty) && <footer><span role={error ? 'alert' : 'status'}>{error || notice || '此设备已暂存修改'}</span>
-      {dirty && <button type="button" className="blocking-primary" disabled={drawing || preparing} onClick={() => void act(() => save())}>保存修改</button>}
-      {error && <button type="button" onClick={refresh}>重新读取本场</button>}
+    {(error || notice || dirty) && <footer><span role={error ? 'alert' : 'status'}>{blockingIssue(error) || notice || t('runtime.sceneBlocking.savedLocally')}</span>
+      {dirty && <button type="button" className="blocking-primary" disabled={drawing || preparing} onClick={() => void act(() => save())}>{t('runtime.sceneBlocking.save')}</button>}
+      {error && <button type="button" onClick={refresh}>{t('runtime.sceneBlocking.reloadScene')}</button>}
     </footer>}
   </fieldset>
 }

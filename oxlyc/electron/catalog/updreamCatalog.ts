@@ -1,13 +1,15 @@
 import type { HttpOperation, Model, Vendor } from './types'
 import { isJsonRecord } from '../jsonUtils'
 
+type CanvasTextModel = Model & { kind: 'text' }
+
 // Updream text is a paid, asynchronous canvas task. It cannot serve as a
 // general-purpose chat endpoint for bots, onboarding or the default text API.
-export function updreamCanvasTextModels(vendor?: Pick<Vendor, 'key' | 'baseUrlHint' | 'meta'>): Model[] {
+export function updreamCanvasTextModels(vendor?: Pick<Vendor, 'key' | 'baseUrlHint' | 'meta'>): CanvasTextModel[] {
   if (vendor?.key !== 'updream' || vendor.baseUrlHint !== 'local://updream' || !isJsonRecord(vendor.meta)) return []
   const models = vendor.meta.updreamTextModels
   if (!Array.isArray(models)) return []
-  return models.filter((row): row is Model => isJsonRecord(row) && row.kind === 'text' && row.vendorKey === 'updream'
+  return models.filter((row): row is CanvasTextModel => isJsonRecord(row) && row.kind === 'text' && row.vendorKey === 'updream'
     && typeof row.modelKey === 'string' && row.modelKey.startsWith('updream-text-') && isJsonRecord(row.meta)
     && row.meta.updreamAvailable === true && isJsonRecord(row.meta.updreamModel) && row.meta.updreamModel.type === 'text')
 }

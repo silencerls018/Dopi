@@ -1,6 +1,8 @@
 # 3D scene replacement boundary
 
-The original scene editor, mannequin assets, staging builders, trajectory renderer and automatic capture hosts have been removed. Manual creation menus no longer offer `scene3d`. The separate `model3d` generation/viewer and panorama viewer remain supported.
+The original scene editor, mannequin assets, staging builders, trajectory renderer and automatic capture hosts have been removed. Manual creation menus no longer offer `scene3d`. The separate `model3d` generator and viewer and the interactive panorama viewer have also been removed.
+
+Existing `model3d` nodes still allow users to save the original file. Existing `panorama` nodes show the original image as a flat preview. Both types retain their saved identifiers, connections, metadata and history. Creation tools exclude both types. Previously submitted tasks may retrieve their results without starting a new generation.
 
 Existing `scene3d` nodes, metadata, results and history remain valid project data. The fallback node displays an existing image/thumbnail and an unavailable message. Loading a project never consumes legacy capture flags or rewrites its scene state.
 

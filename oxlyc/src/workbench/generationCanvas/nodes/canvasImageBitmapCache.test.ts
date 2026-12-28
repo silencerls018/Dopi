@@ -5,6 +5,34 @@ import { canvasMediaZoomBucket } from './canvasMediaZoom'
 const image = (width = 64, height = 64) => ({ bitmap: { width, height, close: vi.fn() } as unknown as ImageBitmap, naturalWidth: 4000, naturalHeight: 3000 })
 afterEach(() => vi.useRealTimers())
 describe('canvas preview cache ownership', () => {
+  it('pins simultaneous completions through handoff even when the budget only fits one image', async () => {
+    vi.useFakeTimers()
+    const cache = new CanvasImageBitmapCache(async () => image(), 64 * 64 * 4)
+    const requests = Array.from({ length: 300 }, (_, i) => cache.acquire('image-' + i, 64, new AbortController().signal))
+    const handles = await Promise.all(requests)
+    expect(cache.stats()).toMatchObject({ pinned: 300, inflight: 0 })
+    for (const handle of handles) {
+      expect(handle.bitmap.close).not.toHaveBeenCalled()
+      handle.release()
+    }
+    vi.advanceTimersByTime(30_000)
+    for (const handle of handles) expect(handle.bitmap.close).toHaveBeenCalledOnce()
+    expect(cache.stats()).toMatchObject({ entries: 0, bytes: 0 })
+  })
+
+  it('frees a reserved completion when the final requester cancels before handoff', async () => {
+    vi.useFakeTimers()
+    const decoded = image()
+    const cache = new CanvasImageBitmapCache(async () => decoded, 1)
+    const controller = new AbortController()
+    const result = cache.acquire('cancel-me', 64, controller.signal).catch((error: Error) => error.name)
+    await Promise.resolve()
+    controller.abort()
+    expect(await result).toBe('AbortError')
+    expect(decoded.bitmap.close).toHaveBeenCalledOnce()
+    expect(cache.stats()).toMatchObject({ pinned: 0, entries: 0, bytes: 0, inflight: 0 })
+  })
+
   it('shares decode while retaining original dimensions, and does not close a borrowed bitmap', async () => {
     vi.useFakeTimers()
     const decoded = image(), decode = vi.fn(async () => decoded), cache = new CanvasImageBitmapCache(decode, 1)

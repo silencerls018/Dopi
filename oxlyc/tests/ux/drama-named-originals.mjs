@@ -58,10 +58,13 @@ export async function verifyNamedDramaOriginals({ app, page, library, details, p
   assert.equal(path.basename(finalPath), assetName + '.png')
   assert.deepEqual(readFileSync(finalPath), readFileSync(imageFile))
   await details.getByRole('button', { name: '添加候选图', exact: true }).click()
-  await details.locator('input[type=file]').setInputFiles(alternate)
+  await details.getByLabel('上传本地文件', { exact: true }).setInputFiles(alternate)
   const alternative = details.locator('.drama-image-choice[data-image-role="candidate"] .drama-choice-caption strong')
   const alternateName = await alternative.innerText()
   await details.getByRole('button', { name: '关闭资产详情', exact: true }).click()
+  await library.getByRole('button', { name: '资产档案', exact: true }).click()
+  await library.getByRole('button', { name: '总览', exact: true }).click()
+  await library.getByRole('region', { name: '资产总览', exact: true }).waitFor()
 
   async function prepareAll() {
     const dismiss = library.getByRole('button', { name: '关闭提示', exact: true })

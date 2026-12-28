@@ -11,7 +11,9 @@ import { zhModelConnections, enModelConnections } from './modelConnections'
 import { zhNativeMedia, enNativeMedia } from './nativeMedia'
 import { zhPromptSections, enPromptSections } from './promptSections'
 import { zhElevenConnection, enElevenConnection } from './elevenConnection'
+import { zhCrewAdvanced, enCrewAdvanced } from './crewAdvanced'
 export const zhSettings = {
+  crewAdvanced: zhCrewAdvanced,
   eleven: zhElevenConnection,
   interfaceScale: {
     title: '界面缩放',
@@ -43,7 +45,8 @@ export const zhSettings = {
     description: {
       file: '管理项目位置与生成素材的保存方式。', general: '按你的习惯调整操作、显示与语言。',
       ai: '连接已有账号或模型平台，让创作工具随时可用。', runtime: '管理 AI 运行环境与版本更新。', models: '配置模型供应商与 API，选择默认文本模型。', libtv: '管理你的画布，让每一次生成各有归处。',
-      roles: '设置岗位人格、技能和使用的模型。', music: '在音乐工作台切换分析工具和模型。',
+      music: '在音乐工作台切换分析工具和模型。',
+      mcp: '连接外部 AI 助手，查看或编辑 Dopi 画布。',
       about: '查看应用版本、更新与产品信息。',
     },
   },
@@ -53,7 +56,7 @@ export const zhSettings = {
   performance: zhCanvasPerformance,
   title: '设置',
   close: '关闭',
-  tab: { file: '文件与保存', ai: '模型与服务', models: 'API 与模型', runtime: 'AI 运行环境', libtv: 'LibTV 画布', music: '音乐', roles: '剧组角色', general: '通用', about: '关于' },
+  tab: { file: '文件与保存', ai: '模型与服务', mcp: '画布 MCP', models: 'API 与模型', runtime: 'AI 运行环境', libtv: 'LibTV 画布', music: '音乐', general: '通用', about: '关于' },
   creationPresets: {
     title: '三视图提示词',
     hint: '只应用于新建的三视图节点。',
@@ -64,19 +67,13 @@ export const zhSettings = {
   roles: {
     accountCompatibilityDisabled: '此角色保留了 Codex 账号配置。请改选 API，或在模型与服务的高级设置中开启 Hermes 账号兼容接入。',
     codexLogin: 'Codex · ChatGPT 登录', codexHint: '沿用本机 Codex 的 ChatGPT 登录与订阅额度，无需 API Key。模型可用性由账号决定；登录检查不会调用模型。', codexCheck: '检查 Codex 登录', codexReady: '已登录，模型调用待验证',
-    title: '剧组角色设置', hint: '未设置独立 API 的角色继承通用 API。人格和技能保存在 Hermes，由使用该岗位的项目共享；重启和刷新保留用户修改。',
-    choose: '选择角色', api: '角色对话 API', inheritApi: '使用通用 API', generalApi: '使用通用 API', customApi: '使用自定义 API', apiHint: '通用 API 与生成导演、电影风格共用；只有选择自定义 API 并填写后才覆盖当前角色。', apiType: '接口类型', apiBaseUrl: 'API 地址，例如 https://example.com/v1', apiKey: 'API Key', apiModel: '模型名称，例如 gpt-4o', presets: '预设大厂模型（点击一键填入）', getKey: '去官方控制台获取 API Key', testConnection: '测试连接', testing: '正在测试…', connectionOk: '连接正常', connectionUntested: '连接失败或未测试', testNeedsKey: '请先填写 API Key 再测试连接',
-    soulFile: 'SOUL.md 人设文件', skills: '角色技能文件', addSkill: '添加技能', removeSkill: '删除技能', noSkills: '暂无技能文件；角色将仅使用 SOUL 人设。', untitledSkill: '未命名技能', skillPlaceholder: '填写这个技能的工作流程、判断标准和输出要求。', nativeSkills: 'Hermes 原生技能', noNativeSkills: '未找到 Hermes 原生技能。', fetchModels: '获取模型列表', fetchingModels: '正在获取…', fetchModelsNeedsUrlKey: '请先填写 API 地址，再获取模型列表', noModelsFound: '未能获取到可用模型列表，请手动输入模型名称', modelsFetchedHint: '已从 API 自动识别到 {{count}} 个可用模型，点击下拉选择',
-    save: '保存角色设置', saving: '正在保存…', saved: '已保存', loadFailed: '角色设置读取失败', saveFailed: '保存失败', projectRequired: '请先打开一个项目，再配置项目角色。', refresh: '刷新', refreshing: '刷新中…',
-    refreshHint: '重新读取 Hermes 当前内容，不恢复默认',
-    restoreDefault: '恢复默认', restoring: '正在恢复…', restoreTitle: '恢复{{name}}的默认岗位设置',
-    restoreHint: '从程序母版恢复岗位人格和创作技能，恢复前先备份。Hermes 自带技能和其他技能的加载设置保留；新会话加载恢复后的创作技能。',
-    restoreConfirm: '将替换该岗位的人格和程序自带创作技能，恢复这些创作技能的默认加载。已保存内容会先备份；编辑框中未保存的人格和创作技能修改会被替换。此岗位由多个项目共享。Hermes 自带技能、其他技能加载设置、模型、API、聊天、项目数据和另外新增的技能保留。',
-    restored: '默认岗位设置已恢复。原内容备份：{{path}}', restoreFailed: '恢复默认失败',
-    hermesWiki: 'Hermes 角色 Wiki',
-    hermesWikiHint: '默认关闭。开启后仅在任务相关时读取已有知识；空 Wiki 自动跳过。',
-    hermesWikiEnabled: '已开启',
-    hermesWikiDisabled: '已关闭',
+    title: '项目角色 API', hint: '这里显示本项目已单独配置过连接的岗位。更改从下一次任务生效。智能体的人设、技能和模型可在 BOT 中管理。',
+    empty: '当前项目没有独立的角色 API。接入文本 API 后，可到 BOT 为智能体选模型。',
+    keyRequired: '为保护原有密钥，请为这个地址重新填写 API Key。',
+    unavailable: '无法读取这个岗位的原有设置，已暂停保存。请检查文件权限或从备份恢复后重新打开设置。',
+    choose: '选择角色', api: '角色对话 API', generalApi: '使用通用 API', customApi: '使用自定义 API', apiType: '接口类型', apiBaseUrl: 'API 地址，例如 https://example.com/v1', apiKey: 'API Key', apiModel: '模型名称，例如 gpt-4o', presets: '预设大厂模型（点击一键填入）', getKey: '去官方控制台获取 API Key', testConnection: '测试连接', testing: '正在测试…', connectionOk: '连接正常', connectionUntested: '连接失败或未测试', testNeedsKey: '请先填写 API Key 再测试连接',
+    fetchModels: '获取模型列表', fetchingModels: '正在获取…', fetchModelsNeedsUrlKey: '请先填写 API 地址，再获取模型列表', noModelsFound: '未能获取到可用模型列表，请手动输入模型名称', modelsFetchedHint: '已从 API 自动识别到 {{count}} 个可用模型，点击下拉选择',
+    save: '保存连接', saving: '正在保存…', saved: '已保存', loadFailed: '角色设置读取失败', saveFailed: '保存失败', projectRequired: '请先打开一个项目，再配置项目角色。', refresh: '刷新', refreshing: '刷新中…',
     apiPresets: {
       deepseek: 'DeepSeek',
       dashscope: '千问 · 阿里百炼',
@@ -124,7 +121,6 @@ export const zhSettings = {
     gpuAccelerationHint: '默认开启，并优先使用独立显卡。关闭后禁用 GPU 加速，可能增加 CPU 占用，部分 3D 效果也可能不可用。',
     gpuAccelerationRestart: '设置已保存，重启 Dopi 后生效。',
     gpuAccelerationError: 'GPU 加速设置保存失败，请重试。',
-    crewAdvanced: '剧组高级选项',
     a2a: 'A2A 角色协作',
     a2aHint: '让剧组角色互相提问和提醒，正式派工仍通过看板。开启后可能增加模型调用。此设置适用于所有项目。',
     a2aApplying: '正在保存…',
@@ -147,6 +143,11 @@ export const zhSettings = {
     canvasPetOriginal: '原大小',
     canvasPetCurrent: '当前',
     canvasPetSizeHint: '空地不足时会暂时缩小。',
+    canvasPetHandoff: '交给冉冉时',
+    canvasPetWire: '天线连接',
+    canvasPetThrow: '投掷动画',
+    canvasPetWireHint: '从节点拉线选「交给冉冉」，连线会跟着她移动。',
+    canvasPetThrowHint: '节点缩略图飞到冉冉手中，原节点留在原处。',
     selectionFocus: {
       title: '节点聚焦',
       hint: '选中节点时，突出它和直接相连的节点。鼠标悬停在其他节点上可暂时恢复清晰。',
@@ -165,6 +166,8 @@ export const zhSettings = {
     connectionHighlight: '节点连线与流光',
     filmInteraction: '放电互动',
     filmInteractionHint: '闪电会向附近的节点和冉冉放电。关闭后保留静态闪电。',
+    filmInteractionPending: '已开启，动效恢复后自动放电。',
+    filmInteractionOff: '已关闭，只显示静态闪电。',
     connectionStyle: '连线样式',
     connectionStyles: {
       rose: '荆棘玫瑰', crimson: '红线金结', heart: '蜜桃心跳', kitten: '奶猫爪印', sakura: '樱吹雪',
@@ -174,8 +177,13 @@ export const zhSettings = {
     connectionHighlightHint: '节点之间和连向冉冉的线共用同一种样式。悬停预览，点击应用。',
     revealDelay: '花纹延时',
     noDelay: '立即',
+    delaySeconds: '{{seconds}} 秒',
     revealDelayHint: '新连线立即生效，花纹沿线展开。关闭动效时直接显示完整花纹。',
-    flowPaused: '性能模式或系统减少动态效果已开启。连线保持静态，动效设置会保留。',
+    motionPause: {
+      system: '系统已减少动态效果。可在系统设置中恢复动画。',
+      performance: '性能模式限制了动效。退出性能模式即可恢复。',
+      both: '系统和性能模式都限制了动效。恢复时需开启系统动画并退出性能模式。',
+    },
     flowStyle: '连线动效',
     flowStyles: {
       off: '关闭', stream: '流光', pulse: '脉冲', veil: '流纱', fireflies: '流萤', ripple: '涟漪',
@@ -314,7 +322,9 @@ export const zhSettings = {
   file: {
     title: '文件与保存',
     autoSave: '自动另存生成物',
-    autoSaveHint: '默认关。开启后每张生成的图/视频完成时自动复制一份到下面的目录（Dopi 内部存储不受影响）。',
+    autoSaveHint: '将新生成的图片和视频同时保存到指定文件夹。项目内的原件会保留。',
+    readFailed: '无法读取自动另存设置。',
+    writeFailed: '未能保存更改，请检查文件夹权限。',
     saveTo: '另存到',
     noDir: '未设置 · 点「选择」挑一个目录',
     pick: '选择',
@@ -344,6 +354,7 @@ export const zhSettings = {
 }
 
 export const enSettings = {
+  crewAdvanced: enCrewAdvanced,
   eleven: enElevenConnection,
   interfaceScale: {
     title: 'Interface scale',
@@ -375,7 +386,8 @@ export const enSettings = {
     description: {
       file: 'Choose where projects and generated media are saved.', general: 'Adjust controls, appearance and language to suit your workflow.',
       ai: 'Connect your accounts and model providers in one place.', runtime: 'Manage the AI runtime and version updates.', models: 'Configure model providers and APIs, and choose a default text model.', libtv: 'Manage your canvases and choose where new generations belong.',
-      roles: 'Configure role personas, skills and models.', music: 'Switch analysis tools and models in the music workspace.',
+      music: 'Switch analysis tools and models in the music workspace.',
+      mcp: 'Connect an external AI assistant to read or edit a Dopi canvas.',
       about: 'View the app version, updates and product information.',
     },
   },
@@ -385,7 +397,7 @@ export const enSettings = {
   performance: enCanvasPerformance,
   title: 'Settings',
   close: 'Close',
-  tab: { file: 'File & saving', ai: 'Models & services', models: 'APIs & models', runtime: 'AI runtime', libtv: 'LibTV canvases', music: 'Music', roles: 'Crew roles', general: 'General', about: 'About' },
+  tab: { file: 'File & saving', ai: 'Models & services', mcp: 'Canvas MCP', models: 'APIs & models', runtime: 'AI runtime', libtv: 'LibTV canvases', music: 'Music', general: 'General', about: 'About' },
   creationPresets: {
     title: 'Reference view prompts',
     hint: 'Applies only to new reference view nodes.',
@@ -396,19 +408,13 @@ export const enSettings = {
   roles: {
     accountCompatibilityDisabled: 'This role retains its Codex account configuration. Choose an API, or enable Hermes account compatibility in the advanced model and service settings.',
     codexLogin: 'Codex · ChatGPT login', codexHint: 'Uses this computer’s Codex ChatGPT login and subscription quota. No API key required. Model availability depends on your account; checking login does not call a model.', codexCheck: 'Check Codex login', codexReady: 'Logged in; model not yet verified',
-    title: 'Crew role settings', hint: 'Roles inherit the shared API unless explicitly overridden. Persona and skills are stored in Hermes and shared by projects using that role. Restarting or refreshing preserves your edits.',
-    choose: 'Choose role', api: 'Role conversation API', inheritApi: 'Use general API', generalApi: 'Use general API', customApi: 'Use custom API', apiHint: 'The general API is shared with director and film-style generation. Custom settings override only this role.', apiType: 'API type', apiBaseUrl: 'API base URL, e.g. https://example.com/v1', apiKey: 'API Key', apiModel: 'Model name, e.g. gpt-4o', presets: 'Preset major vendors (click to fill)', getKey: 'Get an API key from the official console', testConnection: 'Test connection', testing: 'Testing…', connectionOk: 'Connection OK', connectionUntested: 'Connection failed or untested', testNeedsKey: 'Enter an API key before testing',
-    soulFile: 'SOUL.md persona file', skills: 'Role skill files', addSkill: 'Add skill', removeSkill: 'Remove skill', noSkills: 'No skill files yet; this role will use only its SOUL persona.', untitledSkill: 'Untitled skill', skillPlaceholder: 'Describe this skill’s workflow, judgment criteria, and output requirements.', nativeSkills: 'Hermes native skills', noNativeSkills: 'No Hermes native skills found.', fetchModels: 'Fetch model list', fetchingModels: 'Fetching…', fetchModelsNeedsUrlKey: 'Enter an API URL before fetching models', noModelsFound: 'Could not fetch available models — enter the model name manually', modelsFetchedHint: '{{count}} models auto-detected from this API — select from the dropdown',
-    save: 'Save role settings', saving: 'Saving…', saved: 'Saved', loadFailed: 'Could not load role settings', saveFailed: 'Could not save settings', projectRequired: 'Open a project before configuring project roles.', refresh: 'Refresh', refreshing: 'Refreshing…',
-    refreshHint: 'Read current Hermes content without restoring defaults',
-    restoreDefault: 'Restore defaults', restoring: 'Restoring…', restoreTitle: 'Restore defaults for {{name}}',
-    restoreHint: 'Back up and restore the role persona and creative skills. Hermes native skills and other loading settings are preserved. New sessions load the restored creative skills.',
-    restoreConfirm: 'Replace this role’s persona and bundled creative skills, and restore loading for those creative skills. Saved content is backed up first; unsaved persona and creative skill edits in this form are replaced. This role is shared across projects. Hermes native skills, other skill loading settings, models, APIs, chats, project data and additional skills are preserved.',
-    restored: 'Role defaults restored. Original content backup: {{path}}', restoreFailed: 'Could not restore role defaults',
-    hermesWiki: 'Hermes role Wiki',
-    hermesWikiHint: 'Off by default. When enabled, reads existing knowledge only when relevant; empty Wikis are skipped.',
-    hermesWikiEnabled: 'On',
-    hermesWikiDisabled: 'Off',
+    title: 'Project role APIs', hint: 'Only roles with saved connections appear here. Changes apply to future tasks in this project. Manage agent personas, skills and models in BOT.',
+    empty: 'This project has no separate role APIs. Connect a text API here, then choose a model in BOT.',
+    keyRequired: 'Enter the API key again for this address to protect your saved credentials.',
+    unavailable: 'This role’s saved settings could not be read. Saving is disabled. Check file permissions or restore a backup, then reopen settings.',
+    choose: 'Choose role', api: 'Role conversation API', generalApi: 'Use general API', customApi: 'Use custom API', apiType: 'API type', apiBaseUrl: 'API base URL, e.g. https://example.com/v1', apiKey: 'API Key', apiModel: 'Model name, e.g. gpt-4o', presets: 'Preset major vendors (click to fill)', getKey: 'Get an API key from the official console', testConnection: 'Test connection', testing: 'Testing…', connectionOk: 'Connection OK', connectionUntested: 'Connection failed or untested', testNeedsKey: 'Enter an API key before testing',
+    fetchModels: 'Fetch model list', fetchingModels: 'Fetching…', fetchModelsNeedsUrlKey: 'Enter an API URL before fetching models', noModelsFound: 'Could not fetch available models — enter the model name manually', modelsFetchedHint: '{{count}} models auto-detected from this API — select from the dropdown',
+    save: 'Save connection', saving: 'Saving…', saved: 'Saved', loadFailed: 'Could not load role settings', saveFailed: 'Could not save settings', projectRequired: 'Open a project before configuring project roles.', refresh: 'Refresh', refreshing: 'Refreshing…',
     apiPresets: {
       deepseek: 'DeepSeek',
       dashscope: 'Qwen · Alibaba Cloud Model Studio',
@@ -456,7 +462,6 @@ export const enSettings = {
     gpuAccelerationHint: 'On by default and prefers the discrete GPU. Turning it off may increase CPU usage and make some 3D effects unavailable.',
     gpuAccelerationRestart: 'Saved. Restart Dopi to apply this setting.',
     gpuAccelerationError: 'Could not save the GPU acceleration setting. Try again.',
-    crewAdvanced: 'Advanced crew options',
     a2a: 'A2A collaboration',
     a2aHint: 'Let crew roles ask each other questions and send reminders. Assign work on the board. This applies to all projects and may increase model usage.',
     a2aApplying: 'Saving…',
@@ -479,6 +484,11 @@ export const enSettings = {
     canvasPetOriginal: 'Original',
     canvasPetCurrent: 'Current',
     canvasPetSizeHint: 'Temporarily shrinks when space is tight.',
+    canvasPetHandoff: 'Give to Ranran',
+    canvasPetWire: 'Antenna link',
+    canvasPetThrow: 'Toss animation',
+    canvasPetWireHint: 'Choose “Give to Ranran” from a node’s connection menu. The line follows her as she moves.',
+    canvasPetThrowHint: 'A thumbnail flies into her hands. The node stays in place.',
     selectionFocus: {
       title: 'Node focus',
       hint: 'Keep the selection and its direct connections in focus. Hover over another node to see it clearly.',
@@ -497,6 +507,8 @@ export const enSettings = {
     connectionHighlight: 'Connections and light trails',
     filmInteraction: 'Interactive sparks',
     filmInteractionHint: 'Arcs spark toward nearby nodes and Ranran. Turn off for a still bolt.',
+    filmInteractionPending: 'On. Sparks will start when motion resumes.',
+    filmInteractionOff: 'Off. The lightning stays still.',
     connectionStyle: 'Line style',
     connectionStyles: {
       rose: 'Briar Rose', crimson: 'Red Knot', heart: 'Heartbeat', kitten: 'Kitten Paws', sakura: 'Sakura',
@@ -506,8 +518,13 @@ export const enSettings = {
     connectionHighlightHint: 'One style for links between nodes and links to Ranran. Hover to preview, click to apply.',
     revealDelay: 'Detail delay',
     noDelay: 'Now',
+    delaySeconds: '{{seconds}}s',
     revealDelayHint: 'Links work immediately. Details unfold after the delay or appear instantly with animation off.',
-    flowPaused: 'Performance mode or reduced motion is on. Your animation preferences are saved.',
+    motionPause: {
+      system: 'Reduced motion is on. You can restore animations in system settings.',
+      performance: 'Performance mode limits motion. Exit it to restore animations.',
+      both: 'To restore motion, enable system animations and exit performance mode.',
+    },
     flowStyle: 'Animation',
     flowStyles: {
       off: 'Off', stream: 'Stream', pulse: 'Pulse', veil: 'Veil', fireflies: 'Fireflies', ripple: 'Ripple',
@@ -646,8 +663,9 @@ export const enSettings = {
   file: {
     title: 'File & saving',
     autoSave: 'Auto-save generated files',
-    autoSaveHint:
-      'Off by default. When on, each generated image/video is copied to the folder below on completion (internal storage unaffected).',
+    autoSaveHint: 'Copy new images and videos to a folder and keep the originals in your project.',
+    readFailed: 'Could not load auto-save settings.',
+    writeFailed: 'Changes could not be saved. Check folder permissions.',
     saveTo: 'Save to',
     noDir: 'Not set · click Choose to pick a folder',
     pick: 'Choose',

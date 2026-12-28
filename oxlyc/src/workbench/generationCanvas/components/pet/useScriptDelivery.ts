@@ -13,7 +13,7 @@ export function useScriptDelivery({
 }: ScriptDeliveryInput): ScriptDelivery {
   const scope = useMemo(() => enabled && projectId && canvasId
     ? { projectId, canvasId, taskId, rewrite } : null, [projectId, canvasId, taskId, enabled, rewrite])
-  const monitor = useRef<ReturnType<typeof watchScriptDelivery>>()
+  const monitor = useRef<ReturnType<typeof watchScriptDelivery>>(undefined)
   const [snapshot, setSnapshot] = useState<{ scope: typeof scope; delivery: ScriptDelivery }>()
   useEffect(() => {
     if (!scope) return

@@ -5,9 +5,8 @@ import { canvasContextWindow } from '../../shared/canvasContextWindow'
 import { supportsZCodeInstall } from '../../shared/canvasClientSetup'
 import type { NativeCanvasModel, NativeCanvasModels } from '../../shared/nativeCanvas'
 import { cleanupModelProbeDirectory } from './modelProbeCleanup'
-import { reasoningLevels } from './reasoning'
 import { resolveZCodeRuntime, type ZCodeInstallation } from './zcodeInstallation'
-import { probeZCodeSession } from './zcodeProtocol'
+import { probeZCodeSession, zcodeReasoningLevels } from './zcodeProtocol'
 
 export type ZCodeModelSelection = { providerId: string; modelId: string; options?: { reasoningLevel: string } }
 
@@ -50,7 +49,7 @@ function zcodeModels(snapshot: Record<string, unknown>): NativeCanvasModels {
     if (id.length > 200 || models.has(id)) continue
     const isDefault = current.providerId === providerId && current.modelId === modelId
     const reasoning = object(option.reasoning) ? option.reasoning : {}
-    const levels = Array.isArray(reasoning.levels) ? reasoningLevels(reasoning.levels.filter(object).map(item => item.value)) : undefined
+    const levels = zcodeReasoningLevels(reasoning)
     const preferred = [isDefault && selected, object(options) && options.reasoningLevel, reasoning.defaultLevel,
       levels?.length === 1 && levels[0]].find((level): level is string => typeof level === 'string' && !!levels?.includes(level))
     const label = identifier(option.label) ? option.label : modelId

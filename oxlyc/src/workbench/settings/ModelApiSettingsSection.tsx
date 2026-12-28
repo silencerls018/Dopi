@@ -4,7 +4,7 @@ import { lazyWithChunkBoundary } from '../../ui/chunkBoundary'
 
 const ModelCatalog = lazyWithChunkBoundary('模型接入设置', () => import('../../ui/onboarding/OnboardingDrawer').then(module => ({ default: module.OnboardingDrawer })))
 
-export function ModelApiSettingsSection(): JSX.Element {
+export function ModelApiSettingsSection(): React.JSX.Element {
   const { t } = useTranslation()
   return <div data-settings-section="model-api" className="model-api-settings">
     <section className="model-api-catalog" aria-labelledby="settings-model-catalog-title">

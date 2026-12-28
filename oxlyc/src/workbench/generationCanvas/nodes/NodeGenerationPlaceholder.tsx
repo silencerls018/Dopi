@@ -19,6 +19,6 @@ export function NodeGenerationPlaceholder({ node, inline, selected }: {
   const needsFirstFrame = useGenerationCanvasStore(state => showDetails && video &&
     !canRunGenerationNode(node, { nodes: state.nodes, edges: state.edges }))
   const prompt = useNodeDisplayPrompt(showDetails && !needsFirstFrame ? node : undefined)
-  if (!showDetails) return inline ? <GenerationNodeInvitation nodeId={node.id} /> : null
+  if (!showDetails) return inline ? <GenerationNodeInvitation nodeId={node.id} mediaKind={video ? 'video' : 'image'} /> : null
   return <PendingGenerationPlaceholder needsFirstFrame={needsFirstFrame} waitingUpstream={waitingUpstream} prompt={prompt} />
 }

@@ -32,7 +32,7 @@ function proxyPillTone(status: DesktopProxyStatus): { key: string; ok: boolean }
   return { key: status.mode === 'custom' ? 'pillCustom' : 'pillSystem', ok: true }
 }
 
-export function NetworkSection(): JSX.Element | null {
+export function NetworkSection(): React.JSX.Element | null {
   const { t } = useTranslation()
   const bridge = getDesktopBridge()
   const proxy = bridge?.proxy

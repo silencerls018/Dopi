@@ -2,7 +2,7 @@ import type { PortableRuntimeBridge } from '../../electron/shared/portableRuntim
 import type { ModelCatalogBridge } from './modelCatalogBridgeTypes'
 import type { NativeMediaBridge } from './nativeMediaBridgeTypes'
 import type { NativeAccountNetworkBridge } from '../../electron/ai/nativeAccountNetworkTypes'
-import type { RoleApiType } from './roleApiTypes'
+import type { RoleApiSettings, RoleConnectionState, RoleMaintenanceState, RoleSettingsSnapshot } from './roleApiTypes'
 import type { QoderAgentBridge } from './qoderAgentBridgeTypes'
 import type { WorkBuddyAgentBridge } from './workbuddyAgentBridgeTypes'
 import type { CodexAgentBridge } from './codexAgentBridgeTypes'
@@ -183,7 +183,9 @@ export type DesktopBridge = DesktopMediaBridge & {
     analyses: (id: string) => Promise<import('../../electron/shared/drama/projectAnalysis').ProjectAnalysisSummary[]>
     analysis: (id: string, task: string) => Promise<import('../../electron/shared/drama/projectAnalysis').AnalysisDetail>
     analysisPrompts: (id: string, task: string, revision: number, raw: Record<string,unknown>) => Promise<import('../../electron/shared/drama/projectAnalysis').AnalysisDetail>
-    publishAnalysisCards: (id: string, task: string, revision: number) => Promise<{ added: number; total: number; alreadyPublished: boolean }>
+    publishAnalysisCards: (id: string, task: string, revision: number,
+      mode?: import('../../electron/shared/drama/publicationMode').AnalysisPublicationMode, expected?: number) =>
+      Promise<import('../../electron/shared/drama/publicationMode').AnalysisPublicationReceipt>
     prepareAnalysis: (id: string, task: string) => Promise<{ base: string; source: import('../../electron/shared/dramaSkill').DramaSkillSource }>
     beginDraft: (projectId: string, revision: number) => Promise<string>
     endDraft: (projectId: string, token: string) => Promise<void>
@@ -218,7 +220,8 @@ export type DesktopBridge = DesktopMediaBridge & {
   }
   assets: {
     identicalProjectImages?: (projectId: string, urls: readonly string[]) => Promise<string[][]>
-    organize?: (payload: { projectId: string; relativePath: string; title?: string; tag?: 'character' | 'scene' | 'prop' | null }) => Promise<{ title: string; key: string; relativePath: string } | null>
+    organize?: (payload: { projectId: string; relativePath: string; title?: string; tag?: 'character' | 'scene' | 'prop' | null }) =>
+      Promise<{ title: string; key: string; relativePath: string } | import('../../electron/assets/mediaBusyNotice').MediaBusyNotice | null>
     audioTagsGet?: (payload: { projectId: string }) => Promise<Record<string, 'music' | 'voice' | 'sound' | null>>
     audioTagsPatch?: (payload: { projectId: string; updates: Record<string, 'music' | 'voice' | 'sound' | null>; onlyMissing?: boolean }) => Promise<Record<string, 'music' | 'voice' | 'sound' | null>>
     list: (payload: {
@@ -339,7 +342,7 @@ export type DesktopBridge = DesktopMediaBridge & {
       decision: { ok: true; result?: unknown } | { ok: false; message?: string },
     ) => Promise<{ ok: boolean; error?: string }>
     cancelChatV2: (sessionId: string, waitForRelease?: boolean) => Promise<{ ok: boolean; error?: string }>
-    steerChatV2?: (sessionId: string, input: string) => Promise<{ ok: boolean; error?: string }>
+    steerChatV2?: (sessionId: string, input: string, messageId?: string) => Promise<{ ok: boolean; error?: string }>
     clearChatV2Session: (sessionKey: string) => Promise<{ ok: boolean; error?: string }>
     /** 会话历史:从线程气泡重建模型工作缓存(翻回旧对话接着聊)。 */
     seedChatV2Session?: (
@@ -437,15 +440,20 @@ export type DesktopBridge = DesktopMediaBridge & {
   roleProfiles?: {
     migrateTextApis?: (payload: Record<string, unknown>) => Promise<{ ok: boolean }>
     textApis?: () => Promise<import('../../electron/catalog/textApiSelectionContract').TextApiSelection>
-    canvasTextApi?: (preferred?: import('../../electron/catalog/textApiSelectionContract').TextApiDefault) => Promise<import('../../electron/catalog/textApiSelectionContract').TextApiSelection>
+    canvasTextApi?: (preferred?: import('../../electron/catalog/textApiSelectionContract').TextApiDefault, direct?: boolean) => Promise<import('../../electron/catalog/textApiSelectionContract').TextApiSelection>
     setDefaultTextApi?: (ref: import('../../electron/catalog/textApiSelectionContract').TextApiDefault) => Promise<import('../../electron/catalog/textApiSelectionContract').TextApiSelection>
     codexLogin?: () => Promise<{ ok: boolean; accountType?: 'chatgpt' | 'api-key'; error?: string }>
     codexSignIn?: () => Promise<{ ok: boolean; accountType?: 'chatgpt' | 'api-key'; error?: string }>
     list: (projectId: string) => Promise<{ ok: boolean; roles: unknown[] }>
+    maintenance?: {
+      (projectId: string): Promise<{ ok: boolean; roles: RoleMaintenanceState[] }>
+      (projectId: string, scope: 'connections'): Promise<{ ok: boolean; roles: RoleConnectionState[] }>
+    }
+    getApiSettings?: (projectId: string, roleId: string) => Promise<{ ok: boolean; settings: RoleApiSettings }>
     create: (projectId: string, name: string) => Promise<{ ok: boolean; role: unknown; roles: unknown[] }>
     delete: (projectId: string, roleId: string) => Promise<{ ok: boolean; roles: unknown[] }>
-    restoreDefaults?: (projectId: string, roleId: string) => Promise<{ ok: boolean; profile: string; backupPath: string; projectBackupPath?: string; restoredSkills: string[]; settings: import('./roleApiTypes').RoleSettingsSnapshot }>
-    /** 路线 A：Hermes 原生（bundled）skills，按分类分组，供角色设置的「原生 skill」面板展示。 */
+    restoreDefaults?: (projectId: string, roleId: string) => Promise<{ ok: boolean; profile: string; backupPath: string; projectBackupPath?: string; restoredSkills: string[]; settings: RoleSettingsSnapshot }>
+    /** 为旧版界面保留，当前智能体技能由 BOT 原生页面管理。 */
     nativeSkills: () => Promise<{
       ok: boolean
       groups: Array<{
@@ -461,19 +469,7 @@ export type DesktopBridge = DesktopMediaBridge & {
     ) => Promise<{
       ok: boolean
       defaultsAvailable?: boolean
-      settings: {
-        roleId: string
-        wikiReadEnabled: boolean
-        soul: string
-        skills: Array<{ name: string; content: string }>
-        apiMode: 'general' | 'catalog' | 'custom'
-        catalogVendorKey?: string
-        catalogModelKey?: string
-        customApiBaseUrl: string
-        customApiKey: string
-        customApiModel: string
-        customApiType: RoleApiType
-      }
+      settings: RoleSettingsSnapshot
     }>
     saveSettings: (
       projectId: string,
@@ -482,19 +478,7 @@ export type DesktopBridge = DesktopMediaBridge & {
     ) => Promise<{
       ok: boolean
       syncWarning?: string
-      settings: {
-        roleId: string
-        wikiReadEnabled: boolean
-        soul: string
-        skills: Array<{ name: string; content: string }>
-        apiMode: 'general' | 'catalog' | 'custom'
-        catalogVendorKey?: string
-        catalogModelKey?: string
-        customApiBaseUrl: string
-        customApiKey: string
-        customApiModel: string
-        customApiType: RoleApiType
-      }
+      settings: RoleSettingsSnapshot
     }>
   }
   bots?: {
@@ -690,11 +674,10 @@ export type DesktopBridge = DesktopMediaBridge & {
     installMcp: (client?: string, policy?: McpPolicy) => { ok: boolean; client: string; configPath: string; backupPath: string | null }
     /** 撤销接入指定客户端：删 oxlyc 条目。默认 Claude Code。 */
     uninstallMcp: (client?: string) => { ok: boolean; client: string }
-    /**
-     * 实连验证：真起一次**配置里那条**命令握手。可选（老 preload 无此口 → 卡片退回只读配置的老口径）。
-     * 「配置里有 oxlyc 这行字」≠「还连得上」：老版本写的脚本已被删、dev 构建钉的 worktree 被删都会失效。
-     */
+    /** 核对客户端配置与当前安装版本是否一致，再用内置启动器握手。 */
     verifyMcp?: (client?: string) => Promise<McpVerifyResult>
+    /** 按预览中的权限验证内置 stdio 服务，不检查第三方客户端是否已连接。 */
+    verifyMcpTemplate?: (policy: McpPolicy) => Promise<McpVerifyResult>
     /** A 模式实时桥：注册处理器，接主进程转发来的外部 MCP 画布读写与生成协议。返回反注册函数。 */
     onApply?: (handler: (op: string, payload: unknown) => unknown | Promise<unknown>) => () => void
   }

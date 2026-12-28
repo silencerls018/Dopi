@@ -56,7 +56,7 @@ export function CanvasEdgeRaster({ edges, starts, pending, highlight, strong, ar
   const paths = React.useMemo(() => art === 'classic' ? groupPaths(edges) : undefined, [art, edges])
   const latest = React.useRef({ illustrated, paths, art, highlight, strong, motion, delay, demoStart: -Infinity })
   const scheduleRef = React.useRef<() => void>(() => {})
-  const animation = React.useRef<((seconds: number, now: number) => void) | undefined>()
+  const animation = React.useRef<((seconds: number, now: number) => void) | undefined>(undefined)
   const onFrame = React.useCallback((seconds: number, now: number) => animation.current?.(seconds, now), [])
   React.useLayoutEffect(() => {
     const demoStart = preview && latest.current.delay !== delay ? performance.now() : latest.current.demoStart

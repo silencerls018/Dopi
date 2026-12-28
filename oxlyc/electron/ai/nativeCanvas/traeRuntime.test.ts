@@ -22,7 +22,7 @@ afterEach(async () => {
 });
 const tools = [{ name: 'oxlyc_read_canvas', inputSchema: { type: 'object' } }, { name: 'oxlyc_edit_canvas', inputSchema: { type: 'object' } }];
 type Send = (frame: TraeFrame) => void;
-function fixture(prompt: (frame: TraeFrame, send: Send) => void, options: { sessionId?: string; steering?: boolean; rejectEffort?: boolean; deferDiscovery?: boolean; reply?: (frame: TraeFrame, send: Send) => void } = {}) {
+function fixture(prompt: (frame: TraeFrame, send: Send) => void, options: { sessionId?: string; steering?: boolean; rejectEffort?: boolean; resetEffort?: boolean; deferDiscovery?: boolean; reply?: (frame: TraeFrame, send: Send) => void } = {}) {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
     exitCode: null, signalCode: null, kill: vi.fn(() => { child.emit('close', 0); return true; }) }) as unknown as RpcChild;
   const requests: TraeFrame[] = [], send: Send = frame => { child.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n'); };
@@ -51,6 +51,7 @@ function fixture(prompt: (frame: TraeFrame, send: Send) => void, options: { sess
           if (frame.params?.configId === 'model') model = String(frame.params.value);
           if (frame.params?.configId === 'effort' && !options.rejectEffort) effort = String(frame.params.value);
           if (frame.params?.configId === 'mode') mode = String(frame.params.value);
+          if (frame.params?.configId === 'mode' && options.resetEffort) effort = 'high';
           send({ id: frame.id, result: { configOptions: configs() } });
         } else if (frame.method === 'session/prompt') prompt(frame, send);
         else options.reply?.(frame, send);
@@ -92,6 +93,9 @@ describe('Trae via official TRAE ACP canvas', () => {
       if (frame.method === '_session/steering') send({ id: frame.id, result: { outcome } });
     } });
     const run = runTraeCanvasTurn({ ...input(), onSteerReady: ready }, deps(fake));
+    await vi.waitFor(() => expect(original).toBeDefined());
+    expect(ready).not.toHaveBeenCalled();
+    fake.send({ method: 'session/update', params: { sessionId: 'trae:native', update: { sessionUpdate: 'agent_thought_chunk' } } });
     await vi.waitFor(() => expect(ready).toHaveBeenCalledWith(expect.any(Function)));
     const steer = ready.mock.calls[0][0]!;
     await steer('one', '保留原台词');
@@ -103,6 +107,8 @@ describe('Trae via official TRAE ACP canvas', () => {
     done(original!, fake.send);
     await run;
     expect(ready).toHaveBeenLastCalledWith(null);
+    await expect(steer('stale', '第三条')).rejects.toThrow('本轮已结束');
+    expect(fake.requests.some(frame => frame.method === 'session/cancel')).toBe(false);
     expect(fake.requests.filter(frame => frame.method === 'session/prompt')).toHaveLength(1);
   });
   it('enables continuation on the first response from a CLI without steering', async () => {
@@ -229,6 +235,9 @@ describe('Trae via official TRAE ACP canvas', () => {
     expect(first.requests.some(frame => frame.method === 'session/prompt')).toBe(false);
     const second = fixture(done, { rejectEffort: true }); await expect(runTraeCanvasTurn(input(), deps(second))).rejects.toThrow('未确认推理强度');
     expect(second.requests.some(frame => frame.method === 'session/prompt')).toBe(false);
+    const third = fixture(done, { resetEffort: true }); await expect(runTraeCanvasTurn(input(), deps(third))).rejects.toThrow('与选择不一致');
+    expect(third.requests.some(frame => frame.method === 'session/prompt')).toBe(false);
+    await expect(runTraeCanvasTurn({ ...input(), contextWindow: 128000 }, deps(third))).rejects.toThrow('上下文窗口');
   });
   it('denies native permission once and never grants persistent permission', async () => {
     const data = input(); let promptFrame: TraeFrame;

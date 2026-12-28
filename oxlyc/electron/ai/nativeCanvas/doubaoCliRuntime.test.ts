@@ -8,6 +8,7 @@ import type { RpcLaunch } from '../codexAgent/rpcClient'
 import { AcpRpc, type AcpFrame } from './acpRpc'
 import { runDoubaoCliCanvasTurn } from './doubaoCliRuntime'
 import { runInterruptibleTurn } from './interruptibleTurn'
+import { DoubaoCliLoginRequired } from '../doubaoCli/service'
 import { createDoubaoCliCanvasModelInventory } from './doubaoCliModelInventory'
 import { nativeCanvasSessionStore } from './sessionStore'
 import type { NativeCanvasTurnInput } from './runtime'
@@ -31,7 +32,8 @@ function setup() {
   return { input, callTool, beginTurn }
 }
 
-function transport(replies: string[], loaded = 'native-1', onPrompt?: (send: (frame: AcpFrame) => unknown, request: AcpFrame) => unknown) {
+function transport(replies: string[], loaded = 'native-1', onPrompt?: (send: (frame: AcpFrame) => unknown, request: AcpFrame) => unknown,
+  session: Record<string, unknown> = {}) {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(),
     stderr: new PassThrough(), kill: vi.fn(), exitCode: null, signalCode: null })
   const write = (frame: AcpFrame) => child.stdout.write(JSON.stringify(frame) + '\n')
@@ -41,7 +43,7 @@ function transport(replies: string[], loaded = 'native-1', onPrompt?: (send: (fr
     frames.push(frame)
     if (!frame.method) return
     const result = frame.method === 'initialize' ? { protocolVersion: 1, agentInfo: { name: 'doubao' }, agentCapabilities: { loadSession: true } }
-      : frame.method === 'session/load' ? { sessionId: loaded } : frame.method === 'session/new' ? { sessionId: 'native-1' } : { stopReason: 'end_turn' }
+      : frame.method === 'session/load' ? { ...session, sessionId: loaded } : frame.method === 'session/new' ? { ...session, sessionId: 'native-1' } : { stopReason: 'end_turn' }
     queueMicrotask(() => {
       if (frame.method === 'session/prompt') {
         if (onPrompt?.(write, frame) === 'handled') return
@@ -57,6 +59,15 @@ function transport(replies: string[], loaded = 'native-1', onPrompt?: (send: (fr
   const launch = vi.fn(() => child)
   return { frames, launch, deps: { locate: () => 'official-cli', launch: launch as unknown as RpcLaunch } }
 }
+
+it('blocks unsupported context overrides and conflicting session effort before prompting', async () => {
+  const { input } = setup()
+  const cli = transport([], 'native-1', undefined, { configOptions: [{ id: 'effort', currentValue: 'low' }] })
+  await expect(runDoubaoCliCanvasTurn({ ...input, contextWindow: 128000 }, cli.deps)).rejects.toThrow('上下文窗口')
+  expect(cli.launch).not.toHaveBeenCalled()
+  await expect(runDoubaoCliCanvasTurn(input, cli.deps)).rejects.toThrow('推理强度')
+  expect(cli.frames.some(frame => frame.method === 'session/prompt')).toBe(false)
+})
 
 it('does not open a turn if cancelled during client discovery', async () => {
   const { input, beginTurn } = setup()
@@ -151,6 +162,11 @@ it.each(['acknowledged', 'rejected', 'empty'])('checks the receipt for a replace
   const delivered = vi.fn()
   const first = transport([JSON.stringify({ content: '', tool_calls: [{ name: 'read', arguments: {} }] })], 'native-1', send => {
     send({ method: 'session/update', params: { sessionId: 'native-1', update: { sessionUpdate: 'user_message_chunk',
+      content: { type: 'text', text: 'unrelated previous prompt' } } } })
+    send({ method: 'session/update', params: { sessionId: 'native-1', update: { sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: '' } } } })
+    expect(ready.mock.calls.some(([handler]) => !!handler)).toBe(false)
+    send({ method: 'session/update', params: { sessionId: 'native-1', update: { sessionUpdate: 'user_message_chunk',
       content: { type: 'text', text: input.message } } } })
     const action = ready.mock.calls.find(([, mode]) => mode === 'interrupt')?.[0]
     if (!action) throw new Error('The active CLI prompt did not advertise stop-and-send')
@@ -175,6 +191,7 @@ it.each(['acknowledged', 'rejected', 'empty'])('checks the receipt for a replace
   }, { ...input, onSteerReady: ready })
   await vi.waitFor(() => expect(respond).toBeTypeOf('function'))
   expect(delivered).not.toHaveBeenCalled()
+  expect(ready.mock.calls.some(([handler, mode]) => !!handler && mode !== 'interrupt')).toBe(false)
   if (outcome === 'acknowledged') {
     respond()
     await sent
@@ -220,6 +237,16 @@ it('preserves a saved session when a different host tool catalog is supplied', a
   expect(cli.launch).toHaveBeenCalledOnce()
 })
 
+it('distinguishes a later sign-out from an empty model catalog or a network error', async () => {
+  const probe = vi.fn().mockResolvedValue({ installed: true, authenticated: true, message: '已登录' })
+  const list = vi.fn().mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('网络故障'))
+    .mockRejectedValueOnce(new DoubaoCliLoginRequired())
+  const inventory = createDoubaoCliCanvasModelInventory(probe, list)
+  expect(await inventory(false)).toMatchObject({ loggedIn: true, models: [], message: expect.stringContaining('模型') })
+  expect(await inventory(true)).toMatchObject({ loggedIn: true, models: [], message: '网络故障' })
+  expect(await inventory(true)).toMatchObject({ loggedIn: false, models: [], message: expect.stringContaining('尚未登录') })
+})
+
 it('requires a verified login and uses only the model and effort options the CLI returned', async () => {
   const probe = vi.fn().mockResolvedValueOnce({ installed: true, authenticated: false, message: '需要登录' })
     .mockResolvedValue({ installed: true, authenticated: true, message: '已登录' })
@@ -229,6 +256,8 @@ it('requires a verified login and uses only the model and effort options the CLI
   expect(list).not.toHaveBeenCalled()
   expect((await inventory(true)).models).toEqual([{ id: 'x', name: 'X', isDefault: true,
     reasoningEfforts: ['high'], defaultReasoningEffort: 'high' }])
+  list.mockResolvedValueOnce([{ id: 'x', name: 'X', isDefault: true, efforts: ['low', 'low', ''], defaultEffort: 'high' }])
+  expect((await inventory(true)).models).toEqual([{ id: 'x', name: 'X', isDefault: true, reasoningEfforts: ['low'] }])
 })
 
 it.skipIf(!process.env.OXLYC_DOUBAO_ACP_AUDIT_BIN)('verifies the official CLI handshake and the signed-out new-session response without sending a prompt', async () => {

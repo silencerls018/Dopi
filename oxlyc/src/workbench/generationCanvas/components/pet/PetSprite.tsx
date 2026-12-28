@@ -69,7 +69,7 @@ function cell(pose: PetPose) {
 
 function LiveDrawing({ pose, input, work }: { pose: PetPose; input: PetRigInput; work?: WorkDrawing }) {
   const canvas = React.useRef<HTMLCanvasElement>(null)
-  const live = React.useRef<ReturnType<typeof createPetRig>>()
+  const live = React.useRef<ReturnType<typeof createPetRig>>(undefined)
   React.useLayoutEffect(() => {
     if (canvas.current) live.current = createPetRig(canvas.current, input, cell)
     return () => { live.current?.destroy(); live.current = undefined }

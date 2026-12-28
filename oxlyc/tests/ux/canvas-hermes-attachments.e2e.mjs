@@ -44,21 +44,87 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
     await page.mouse.move(handle.x + 10, handle.y + 10); await page.mouse.down()
     await page.mouse.move(x, y, { steps: 8 }); await page.mouse.up()
   }
+  const subject = page.locator('.pet-dialog__subject')
+  const handoff = page.getByRole('menuitem', { name: '交给画布助手', exact: true })
+  const assertWire = async (count, id) => {
+    await page.waitForFunction(n => nativeCanvasAudit.hermesRequests.length === n, count)
+    const request = await page.evaluate(() => nativeCanvasAudit.hermesRequests.at(-1))
+    assert.ok(!request.attachments?.length)
+    const context = JSON.parse(request.canvasTurnContext.split('\n').find(line => line.startsWith('{') && line.includes('"canvasFocus"')))
+    assert.deepEqual(context.selectedNodeIds, [id])
+    assert.equal(context.canvasFocus.source, 'wire')
+    assert.deepEqual(context.canvasFocus.nodes.map(node => node.nodeId), [id])
+    return context.canvasFocus.nodes[0]
+  }
   await dragTo(290, 190)
-  await page.getByRole('menuitem', { name: 'Chat AI', exact: true }).click()
-  await composer.getByText('拖线剧本.md', { exact: true }).waitFor()
+  await handoff.click()
+  await subject.getByText('拖线剧本', { exact: true }).waitFor()
+  assert.equal(await composer.locator('[data-attachment-status]').count(), 0)
   await page.getByRole('complementary', { name: 'Hermes 画布助手', exact: true }).waitFor()
   assert.equal(await input.inputValue(), '保留我的草稿')
   await page.getByRole('button', { name: '发送', exact: true }).click()
-  await page.waitForFunction(() => nativeCanvasAudit.hermesRequests.length === 3)
-  assert.equal((await page.evaluate(() => nativeCanvasAudit.hermesRequests[2])).attachments[0].source.nodeId, 'script-node')
+  assert.equal((await assertWire(3, 'script-node')).kind, 'text')
   await finish('菜单引用完成')
+  await subject.waitFor({ state: 'detached' })
   const destination = await input.boundingBox()
   await dragTo(destination.x + 20, destination.y + 15)
-  await composer.getByText('拖线剧本.md', { exact: true }).waitFor()
+  await subject.getByText('拖线剧本', { exact: true }).waitFor()
   assert.equal(await page.evaluate(() => nativeCanvasAudit.emptyDrops), 1)
   assert.equal(await page.evaluate(() => nativeCanvasAudit.requests.length), 0)
   await page.screenshot({ path: path.join(output, 'hermes-upload-and-node-reference.png'), fullPage: true })
+  await subject.getByRole('button', { name: '移除引用' }).click()
+  await subject.waitFor({ state: 'detached' })
+
+  // A rendered video is still a node. Wiring it must not attach its output file or inherit an unrelated selection.
+  await page.evaluate(() => {
+    nativeCanvasFixture.seedCanvas([
+      { id: 'station-video', kind: 'video', title: '旧车站站台', prompt: '晨雾中，列车缓慢驶入站台。', status: 'success',
+        position: { x: 30, y: 50 }, categoryId: 'shots', result: { id: 'take-two', type: 'video', createdAt: 1,
+          url: 'oxlyc-local://asset/native-fixture/station.mp4' } },
+      { id: 'background', kind: 'image', title: '无关图片', prompt: '无关原词', position: { x: 430, y: 50 } },
+    ], [])
+    nativeCanvasFixture.selectNode('background')
+  })
+  await input.fill('这份草稿稍后再发')
+  await dragTo(290, 190)
+  await handoff.click()
+  await subject.getByText('旧车站站台', { exact: true }).waitFor()
+  assert.equal(await composer.locator('[data-attachment-status]').count(), 0)
+  assert.equal(await input.inputValue(), '这份草稿稍后再发')
+  assert.equal(await page.evaluate(() => nativeCanvasAudit.hermesRequests.length), 3)
+  await composer.getByRole('button', { name: '优化提示词', exact: true }).click()
+  const video = await assertWire(4, 'station-video')
+  assert.equal(video.kind, 'video')
+  assert.equal(video.hasPrompt, true)
+  assert.equal(video.resultId, 'take-two')
+  assert.equal(video.resultType, 'video')
+  assert.equal(await page.evaluate(() => nativeCanvasAudit.uploaded.length), 2)
+  await finish('车站镜头优化稿已给出。')
+  await subject.waitFor({ state: 'detached' })
+  assert.equal(await input.inputValue(), '这份草稿稍后再发')
+
+  // The clip is resolved for an actual frame review or video operation, never on drop.
+  for (const [count, action] of [[5, '帮我看看'], [6, '把这段视频压缩到 8 MB']]) {
+    const box = await input.boundingBox()
+    await dragTo(box.x + 12, box.y + 12)
+    await subject.getByText('旧车站站台', { exact: true }).waitFor()
+    assert.equal(await composer.locator('[data-attachment-status]').count(), 0)
+    if (count === 5) await composer.getByRole('button', { name: action, exact: true }).click()
+    else {
+      await input.fill(action)
+      await page.getByRole('button', { name: '发送', exact: true }).click()
+    }
+    await page.waitForFunction(n => nativeCanvasAudit.hermesRequests.length === n, count, { timeout: 5000 })
+    const media = await page.evaluate(() => nativeCanvasAudit.hermesRequests.at(-1))
+    assert.equal(media.attachments.length, 1)
+    assert.equal(media.attachments[0].source.nodeId, 'station-video')
+    assert.equal(media.attachments[0].url, 'oxlyc-local://asset/native-fixture/station.mp4')
+    assert.deepEqual(media.canvasSelectionIds, ['station-video'])
+    assert.match(media.canvasTurnContext, /"source":"wire"/u)
+    await finish('已收到成片引用 ' + count)
+    await subject.waitFor({ state: 'detached' })
+    if (count === 5) assert.equal(await input.inputValue(), '这份草稿稍后再发')
+  }
 
   // Recover the original file in a saved conversation after a provider emits its tool protocol as text.
   await page.goto(base + '?attachments=1&receipts=1')

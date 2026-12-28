@@ -8,7 +8,7 @@ import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { cancelNodeVideoAudioSplit, chooseNodeSplitTrack, startNodeVideoAudioSplit, useVideoAudioSplitStore } from './useVideoAudioSplit'
 import './videoAudioSplit.css'
 
-export default function NodeVideoAudioSplitAction({ node, disabled }: { node: GenerationCanvasNode; disabled?: boolean }): JSX.Element {
+export default function NodeVideoAudioSplitAction({ node, disabled }: { node: GenerationCanvasNode; disabled?: boolean }): React.JSX.Element {
   const { t } = useTranslation()
   const projectId = useProjectCanvasStore(state => state.projectId)
   const canvasId = useProjectCanvasStore(state => state.activeCanvasId)

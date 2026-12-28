@@ -1,20 +1,19 @@
 import React from 'react'
 import { useProjectSceneActions } from './project/useProjectSceneActions'
-import { DramaConversationEntry } from './dramaAssets/DramaConversationEntry'
 import { CANVAS_EDITION } from '../canvasEdition'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { ConfirmDialogHost, confirmDialog } from '../design'
 import { confirmWindowClose } from './windowCloseDialog'
-import GenerationCanvasEntry from './generationCanvas/loading/GenerationCanvasEntry'
+import { prepareProjectEntry, ProjectEntry } from './ProjectEntry'
 import { beginCanvasProjectOpening, useCanvasOpeningStore } from './generationCanvas/loading/canvasOpeningStore'
-import WorkbenchShell from './WorkbenchShell'
 import ProjectLibraryPage from './library/ProjectLibraryPage'
 import { NewProjectDialog } from './library/NewProjectDialog'
 import { useProjectCanvasStore } from './project/projectCanvasStore'
 import { persistActiveWorkbenchProjectNow } from './project/workbenchProjectSession'
 import { beginProjectRename } from './project/projectRenameState'
-import { SettingsDialog, type SettingsTab } from './settings/SettingsDialog'
+import type { SettingsTab } from './settings/SettingsDialog'
+import { SettingsEntry } from './settings/SettingsEntry'
 import { InterfaceScalePicker } from './settings/InterfaceScalePicker'
 import {
   createLocalProject,
@@ -27,7 +26,6 @@ import type { WorkbenchProjectPersistenceService } from './project/projectPersis
 import { useWorkspaceEvents } from './useWorkspaceEvents'
 import { useWorkbenchStore, type WorkspaceMode } from './workbenchStore'
 import { swapGenerationAiProject } from './generationCanvas/store/generationAiConversation'
-import { useGenerationCanvasStore } from './generationCanvas/store/generationCanvasStore'
 import {
   flushConversationsNow,
   initConversationPersistence,
@@ -39,9 +37,6 @@ import { initManagedMediaSync } from './generationCanvas/managedMediaSync'
 import { initResultUrlRelocalizeBridge } from './generationCanvas/resultUrlRelocalizeBridge'
 import { setCanvasEventProjectIdProvider } from './generationCanvas/events/canvasEventEmitter'
 import { registerCapabilityApplyHandler } from './capability/capabilityApplyHandler'
-import { useBlockingCanvasDelivery } from './dramaAssets/useBlockingCanvasDelivery'
-import { startShotReferenceSync } from './generationCanvas/shotReferenceSync'
-import { useFollowDramaCardReferences } from './generationCanvas/followDramaCardReferences'
 import { subscribeDesktopGenerationActivity } from './generationCanvas/store/liveNodeRuns'
 import { cn } from '../utils/cn'
 import { toast, useToastStore } from '../ui/toast'
@@ -55,7 +50,6 @@ import { openWorkspaceFromLibrary } from './library/openWorkspaceFlow'
 import { lazyWithChunkBoundary } from '../ui/chunkBoundary'
 import { releaseWorkbenchProjectRuntimeState } from './project/releaseWorkbenchProjectSession'
 import { runAssetSurfaceMigrations } from './assets/assetSurfaceMigration'
-import { useCrewCanvasDelivery } from './creation/useCrewCanvasDelivery'
 
 type AppView = 'library' | 'studio'
 
@@ -80,10 +74,7 @@ const HandbookPanel = lazyWithChunkBoundary('上手手册', () =>
     default: module.HandbookPanel,
   })),
 )
-const CanvasAssistantEntry = lazyWithChunkBoundary(
-  'AI 助手入口',
-  () => import('./generationCanvas/components/CanvasAssistantEntry'),
-)
+
 function readProjectIdFromSearch(search: string): string | null {
   try {
     const value = new URLSearchParams(search).get('projectId')
@@ -93,7 +84,7 @@ function readProjectIdFromSearch(search: string): string | null {
   }
 }
 
-export default function OxlycStudioApp(): JSX.Element {
+export default function OxlycStudioApp(): React.JSX.Element {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const location = useLocation()
@@ -104,16 +95,11 @@ export default function OxlycStudioApp(): JSX.Element {
   const { projects, refreshProjects } = useLocalProjects(view === 'studio')
   const [activeProject, setActiveProject] = React.useState<LocalProjectSummary | null>(null)
   const activeProjectCanvases = useProjectCanvasStore((state) => state.canvases)
-  const generationAiCollapsed = useGenerationCanvasStore((state) => state.generationAiCollapsed)
   const [settingsOpened, setSettingsOpened] = React.useState(false)
   const [newProjectSpec, setNewProjectSpec] = React.useState<ProjectCreationSpec | null>(null)
   const [settingsTab, setSettingsTab] = React.useState<SettingsTab>('file')
   const [handbookOpened, setHandbookOpened] = React.useState(false)
-  const { hasTextModel, refresh: refreshModelStatus } = useHasTextModel()
-  // 设置关闭后重查（用户可能刚在「AI 与模型」里接完模型）。
-  React.useEffect(() => {
-    if (!settingsOpened) refreshModelStatus()
-  }, [settingsOpened, refreshModelStatus])
+  const hasTextModel = useHasTextModel(settingsOpened)
   const hydratingProjectRef = React.useRef(false)
   const activeProjectIdRef = React.useRef<string | null>(null)
   const initialHydrationAttemptedRef = React.useRef(false)
@@ -131,14 +117,6 @@ export default function OxlycStudioApp(): JSX.Element {
     saveFailureNoticeProjectRef.current = null
     return () => { if (activeProject?.id) useToastStore.getState().remove(`project-save-failed:${activeProject.id}`) }
   }, [activeProject?.id])
-  const studioProjectId = view === 'studio' ? activeProject?.id ?? '' : ''
-  useCrewCanvasDelivery(studioProjectId)
-  useFollowDramaCardReferences(studioProjectId)
-  useBlockingCanvasDelivery(studioProjectId)
-  React.useEffect(() => {
-    const api = getDesktopBridge()?.sceneBlocking
-    if (view === 'studio' && activeProject?.id && api) return startShotReferenceSync(activeProject.id, api)
-  }, [view, activeProject?.id])
 
   React.useEffect(() => {
     const windowBridge = getDesktopBridge()?.window
@@ -189,6 +167,7 @@ export default function OxlycStudioApp(): JSX.Element {
   const ensureProjectPersistenceService = React.useCallback(async () => {
     let module = projectPersistenceModuleRef.current
     if (!module) {
+      prepareProjectEntry()
       module = await import('./project/projectPersistenceService')
       projectPersistenceModuleRef.current = module
     }
@@ -419,14 +398,6 @@ export default function OxlycStudioApp(): JSX.Element {
     try { createAndOpenProject(spec) }
     catch { toast(t('studio.newProjectFailed'), 'error') }
   }, [createAndOpenProject, t])
-
-  // 接完模型（目录变更广播）→ 状态重查，让缺模型状态条/弱入口即时翻面
-  // （面板还开着时也更新，不必等用户关面板）。
-  React.useEffect(() => {
-    const handleCatalogChanged = () => refreshModelStatus()
-    window.addEventListener('oxlyc-model-catalog-changed', handleCatalogChanged)
-    return () => window.removeEventListener('oxlyc-model-catalog-changed', handleCatalogChanged)
-  }, [refreshModelStatus])
 
   const openSettings = React.useCallback((tab: SettingsTab = 'file') => {
     setSettingsTab(tab)
@@ -663,21 +634,11 @@ export default function OxlycStudioApp(): JSX.Element {
           onOpenSettings={() => openSettings('file')}
           hasTextModel={hasTextModel}
         />
-        {settingsOpened ? (
-          <SettingsDialog initialTab={settingsTab} onClose={() => setSettingsOpened(false)} />
-        ) : null}
         <ConfirmDialogHost />
       </>
     ) : (
       <div className={cn('oxlyc-studio-app w-full h-screen min-h-0 bg-oxlyc-bg')} aria-label={t('studio.aria')}>
-        <WorkbenchShell
-          generation={<GenerationCanvasEntry />}
-          generationAiLayout={generationAiCollapsed ? 'overlay' : 'sidebar'}
-          generationAi={
-            <React.Suspense fallback={null}>
-              <CanvasAssistantEntry defaultCollapsed />
-            </React.Suspense>
-          }
+        <ProjectEntry
           projectId={activeProject?.id ?? null}
           projectName={activeProject?.name}
           onBackToLibrary={backToLibrary}
@@ -711,10 +672,6 @@ export default function OxlycStudioApp(): JSX.Element {
           )}
         />
 
-        {settingsOpened ? (
-          <SettingsDialog initialTab={settingsTab} onClose={() => setSettingsOpened(false)} />
-        ) : null}
-
         {handbookOpened ? (
           <React.Suspense fallback={null}>
             <HandbookPanel opened={handbookOpened} onClose={() => setHandbookOpened(false)} />
@@ -728,6 +685,7 @@ export default function OxlycStudioApp(): JSX.Element {
   return (
     <>
       <React.Suspense fallback={null}>{viewContent}</React.Suspense>
+      {settingsOpened && <SettingsEntry initialTab={settingsTab} onClose={() => setSettingsOpened(false)} />}
       <InterfaceScalePicker welcome />
       {newProjectSpec && (
         <NewProjectDialog
@@ -735,7 +693,6 @@ export default function OxlycStudioApp(): JSX.Element {
           onCreate={(name, parentPath) => createAndOpenProject({ ...newProjectSpec, name, parentPath })}
         />
       )}
-      {activeProject && <DramaConversationEntry key={activeProject.id} projectId={activeProject.id} />}
     </>
   )
 }

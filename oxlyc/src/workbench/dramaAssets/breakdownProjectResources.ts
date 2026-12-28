@@ -21,7 +21,7 @@ export function buildBreakdownProjectResources(raw: RawProject | null, continuit
     const rows = directory.assets?.[category]
     if (!rows?.length) continue
     const columns = ['标准名', '角色', 'family', 'variant', ...(file === 'character' ? ['人物底图'] : [])]
-    resources[`project/assets-${file}.json`] = JSON.stringify({ columns, rows })
+    resources[`project/assets-${file}.json`] = JSON.stringify({ columns, rows, versionContext: directory.versionContext?.[category] })
   }
 
   if (continuity?.trim()) {

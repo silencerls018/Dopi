@@ -22,7 +22,7 @@ import { listAssistantRoles } from '../ai/assistantRoles'
 export type CreationPanelProps = { useSelection?: boolean; onCollapse?: () => void; activeScene?: ScriptScene | null; activeShot?: PlanShot | null; currentPrompt?: { label: string; text: string } }
 
 /** Same native BOT session and official composer as BOT mode; legacy records stay intact. */
-export function CreationBotPanel({ onCollapse, useSelection, activeScene, activeShot, currentPrompt }: CreationPanelProps): JSX.Element {
+export function CreationBotPanel({ onCollapse, useSelection, activeScene, activeShot, currentPrompt }: CreationPanelProps): React.JSX.Element {
   const { t } = useTranslation()
   const roleId = useAssistantRoleId('creation')
   const profile = profileNameForRole(roleId)

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createDesktopServiceStartup } from './desktopServiceStartup'
-import { setDesktopStartupReadiness, waitForNativeAccountStartup } from './desktopStartupReadiness'
+import { createDesktopServiceStartup, waitForStartupStep } from './desktopServiceStartup'
+import { setDesktopStartupReadiness, waitForDesktopStartup, waitForNativeAccountStartup } from './desktopStartupReadiness'
 
 const deferred = () => {
   let resolve!: () => void
@@ -9,6 +9,23 @@ const deferred = () => {
 afterEach(() => vi.useRealTimers())
 
 describe('desktop background startup', () => {
+  it('cleans up readiness deadlines on success, failure, shutdown and timeout', async () => {
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    await waitForStartupStep(Promise.resolve(), 60_000, controller.signal)
+    expect(vi.getTimerCount()).toBe(0)
+    await expect(waitForStartupStep(Promise.reject(Error('startup')), 60_000, controller.signal)).rejects.toThrow('startup')
+    expect(vi.getTimerCount()).toBe(0)
+    const timeout = waitForStartupStep(deferred().promise, 1_000, controller.signal)
+    await vi.advanceTimersByTimeAsync(1_000)
+    await timeout
+    const shutdown = waitForStartupStep(deferred().promise, 60_000, controller.signal)
+    controller.abort()
+    await shutdown
+    await waitForStartupStep(deferred().promise, 60_000, controller.signal)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('does no optional work before the window and coalesces early AI requests', async () => {
     const probe = deferred()
     const account = vi.fn(() => probe.promise)
@@ -16,6 +33,7 @@ describe('desktop background startup', () => {
     const ready = vi.fn()
     const startup = createDesktopServiceStartup({ stages: [[{ name: 'account', start: account }], [{ name: 'MCP', start: core }]], onReady: ready, onError: vi.fn() })
     const first = startup.ensureReady()
+    expect(startup.isReady()).toBe(false)
     expect(startup.ensureReady()).toBe(first)
     await Promise.resolve()
     expect(account).not.toHaveBeenCalled()
@@ -24,9 +42,25 @@ describe('desktop background startup', () => {
     expect(core).not.toHaveBeenCalled()
     probe.resolve()
     await first
+    expect(startup.isReady()).toBe(true)
     expect(core).toHaveBeenCalledOnce()
     expect(ready).toHaveBeenCalledOnce()
     startup.stop()
+    expect(startup.isReady()).toBe(false)
+  })
+
+  it('requires a working profile for bot calls without disabling independent native providers', async () => {
+    const services = vi.fn(async () => {})
+    const profiles = vi.fn(async () => {}).mockRejectedValueOnce(new Error('unavailable'))
+    const dispose = setDesktopStartupReadiness(services, profiles)
+    try {
+      await expect(waitForDesktopStartup('bot')).rejects.toThrow('unavailable')
+      await waitForNativeAccountStartup('qoder-agent')
+      expect(profiles).toHaveBeenCalledTimes(1)
+      await waitForDesktopStartup('bot')
+      expect(profiles).toHaveBeenCalledTimes(2)
+      expect(services).toHaveBeenCalledTimes(3)
+    } finally { dispose() }
   })
 
   it('limits native probes to two and completes despite an unavailable account', async () => {

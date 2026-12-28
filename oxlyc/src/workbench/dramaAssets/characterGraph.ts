@@ -1,11 +1,11 @@
 import { isBidirectionalRelation, readCharacterRelations, type CharacterRelation } from '../../../electron/shared/drama/characterRelations'
 import { graphAssetIndex } from './characterGraphAssets'
 import type { LibraryDocument } from './librarySession'
-import type { DramaLibrary } from './model'
+import type { DramaCastRole, DramaLibrary } from './model'
 export { characterGraphPortrait, type CharacterGraphAsset } from './characterGraphAssets'
 
 export type GraphMode = 'relations' | 'scene' | 'fragment'
-type Role = { key: string; name: string; type: string }
+type Role = Pick<DramaCastRole, 'key' | 'name' | 'type' | 'faction' | 'intro'>
 type Appearance = { roleKey: string; sceneId: string; fragment: string }
 type Scene = { id: string; name: string }
 export type GraphEdge = {
@@ -35,7 +35,12 @@ export function buildCharacterGraph(raw?: Record<string, unknown>, library?: Dra
   }
   for (const role of library?.cast || []) roles.set(role.key, role)
   for (const row of objects(raw?.roles)) {
-    if (text(row.key) && text(row.name)) roles.set(text(row.key), { key: text(row.key), name: text(row.name), type: text(row.type) })
+    const key = text(row.key), name = text(row.name)
+    if (!key || !name) continue
+    const previous = roles.get(key)
+    const faction = text(row.faction).trim() || (previous?.name === name ? previous.faction : undefined)
+    const intro = text(row.intro).trim() || (previous?.name === name ? previous.intro : undefined)
+    roles.set(key, { key, name, type: text(row.type), ...(faction && { faction }), ...(intro && { intro }) })
   }
   for (const scene of library?.scenes || []) scenes.set(scene.id, scene)
   for (const row of objects(raw?.scene_index)) {

@@ -6,7 +6,7 @@ import type { DramaAsset, DramaAssetCategory, DramaLibrary } from '../model'
 import { buildSceneVariantGroups } from '../sceneVariants'
 
 export const dossierCategories = ['character', 'scene', 'prop'] as const
-export const dossierNames = { character: '人物', scene: '场景', prop: '道具' }
+export const dossierNames = { character: '人物', scene: '场景', prop: '道具' } as const
 
 type Owner = NonNullable<DramaLibrary['cast']>[number]
 export type DossierVersion = {

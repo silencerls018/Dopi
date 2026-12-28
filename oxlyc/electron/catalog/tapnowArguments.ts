@@ -1,6 +1,7 @@
 import type { JsonRecord } from "../jsonUtils";
 import { toUrlList } from "./dreaminaInputFiles";
 import type { TapnowModel } from "./tapnowSchema";
+import { isRequestedRatioControl } from "./requestedImageRatio";
 
 type Control = TapnowModel["modes"][number]["params"][number];
 function typedValue(p: Control, value: unknown) {
@@ -65,7 +66,8 @@ export function tapnowArguments(model: TapnowModel, prompt: string, params: Json
   const args: JsonRecord = { model: model.name, prompt };
   if (model.kind !== "image") args.mode = mode.id;
   for (const p of mode.params) {
-    const value = typedValue(p, params[p.key]);
+    const raw = params[p.key];
+    const value = isRequestedRatioControl(model.kind, p, raw) ? raw : typedValue(p, raw);
     if (value !== undefined) args[p.key] = value;
   }
   return { tool: "create_" + model.kind, args, refs: { image, video: [], audio: [] } };

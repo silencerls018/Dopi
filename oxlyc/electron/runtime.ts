@@ -1,3 +1,4 @@
+import { readTaskSubmission, type TaskRequest } from "./tasks/taskRequest";
 import { isImageTask, taskQueryFailureDetail } from './shared/canvasImageReceipt';
 import crypto from "node:crypto";
 import path from "node:path";
@@ -106,17 +107,7 @@ export type {
   RunAgentChatV2Payload,
 } from "./ai/agentChatV2";
 
-export type TaskRequest = {
-  kind: ProfileKind;
-  prompt: string;
-  negativePrompt?: string;
-  seed?: number;
-  width?: number;
-  height?: number;
-  steps?: number;
-  cfgScale?: number;
-  extras?: Record<string, unknown>;
-};
+export type { TaskRequest };
 
 export type TaskResult = {
   id: string;
@@ -271,12 +262,9 @@ export async function executeProfileOperation(input: {
 }
 
 export async function runTask(payload: unknown, onDelta?: (delta: string | number) => void): Promise<TaskResult> {
-  const raw = payload as { vendor?: string; request?: TaskRequest };
-  const vendorKey = trim(raw.vendor);
-  const request = raw.request;
-  if (!vendorKey || !request) throw new Error("vendor and request are required");
-  await waitForNativeAccountStartup(vendorKey);
+  const { vendorKey, request } = readTaskSubmission(payload);
   const kind = request.kind;
+  await waitForNativeAccountStartup(vendorKey);
   const wantedKind = billingKindForTaskKind(kind);
   const modelKey = firstString(request.extras?.modelKey, request.extras?.modelAlias);
   const { vendor, model, apiKey } = findExecutableModel(vendorKey, modelKey, wantedKind);
@@ -287,7 +275,7 @@ export async function runTask(payload: unknown, onDelta?: (delta: string | numbe
   const mapping = findTaskMapping(vendorKey, kind, modelKey);
   // headless 缺参兜底(档案默认+mapping)
   request.extras = applyHeadlessParamDefaults(request.extras, (model?.meta as { archetypeId?: string } | undefined)?.archetypeId, kind, vendorKey, mapping?.create?.defaultParams);
-  // 自定义调用脚本（用户数据，plan 2026-08-04）：存在即接管图像/视频/3D 请求；对 L3 护栏它就是「有 mapping」（否则改图类被误拒），参考缺失的拒发仍生效。派发抽到 catalog/customCallDispatch（R12）。
+  // 自定义调用脚本（用户数据，plan 2026-08-04）：存在即接管图像/视频请求；对 L3 护栏它就是「有 mapping」（否则改图类被误拒），参考缺失的拒发仍生效。派发抽到 catalog/customCallDispatch（R12）。
   const customCallScript = trim((model as Model).customCall?.script);
   assertAdapterExecutionReady(model, mapping, customCallScript, vendor);
   // L3 诚实护栏：图生图/图生视频缺参考或缺 mapping → 付费守卫之前拒发人话，绝不静默退化纯文生（判定在 taskParams.imageEditGuardError）。

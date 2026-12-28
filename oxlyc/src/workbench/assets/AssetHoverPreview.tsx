@@ -27,7 +27,7 @@ export function AssetChoiceThumbnail({ media, className, alt = '', iconSize = 18
   return <span className={cn('grid place-items-center bg-oxlyc-ink-05 text-oxlyc-ink-60', className)}><Icon size={iconSize} /></span>
 }
 
-export function HoverContent({ media, context }: { media: PreviewMedia; context: HoverContext }): JSX.Element {
+export function HoverContent({ media, context }: { media: PreviewMedia; context: HoverContext }): React.JSX.Element {
   const { t } = useTranslation()
   const { renderUrl, kind, thumbUrl, name } = media
   if (kind === 'audio') {

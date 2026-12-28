@@ -1,6 +1,7 @@
 import type { startKittenLife } from './kittenLife'
 import type { RompFrame } from './petRomp'
 import type { PetPose } from './PetSprite'
+import type { ShoeFrame } from './petShoe'
 import type { PuppyBeat, PuppyEvents } from './puppyBond'
 import type { Pastime } from './petPastimes'
 import type { PetRigInput } from './petMotion'
@@ -23,6 +24,7 @@ export type PetAction = 'home' | 'pat' | 'nap' | 'off' | 'summon'
 export type PetMemory = PlayMemory & { feet?: PetPoint; napUntil?: number; greeted?: boolean; lastAside?: number; bunny?: boolean; flower?: Choice; puppyLoose?: boolean }
 export type PetFrame = {
   pose: PetPose
+  shoe?: ShoeFrame
   duet?: boolean
   romp?: RompFrame
   celebrating?: string
@@ -73,4 +75,8 @@ export type PetElements = {
   crowded: (value: boolean) => void
 }
 
-export type Lift = { id: number; start: PetPoint; feet: PetPoint; moved: boolean; travel: number; lastX: number; cheek: number }
+export type Lift = {
+  id: number; start: PetPoint; feet: PetPoint; moved: boolean
+  travel: number; lastX: number; cheek: number; shoe: number
+}
+export type PetDrop = { cancelled: boolean; dizzy?: boolean; pinched?: boolean; inspect?: string; shoeAngle?: number }

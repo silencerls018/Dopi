@@ -9,7 +9,7 @@ import './interfaceScale.css'
 
 type ScaleError = 'settings.interfaceScale.readFailed' | 'settings.interfaceScale.previewFailed' | 'settings.interfaceScale.saveFailed'
 
-export function InterfaceScalePicker({ welcome = false }: { welcome?: boolean }): JSX.Element | null {
+export function InterfaceScalePicker({ welcome = false }: { welcome?: boolean }): React.JSX.Element | null {
   const { t } = useTranslation()
   const api = getDesktopBridge()?.settings?.interfaceScale
   const group = React.useId()

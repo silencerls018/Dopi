@@ -41,7 +41,7 @@ const DEFAULT_GROUP_COLOR = '#d8c3a5'
  * 不含 aside/折叠/标题外壳——外壳由承载它的 Tab 面板（ProjectExplorerSidebar）提供。
  * 仅在面板展开 + 「分类」tab 激活时挂载，故始终按展开态渲染。
  */
-export default function CategoryTree({ categories, createCategoryNonce = 0, portalMenus = false, onShowNodeCanvas }: Props): JSX.Element {
+export default function CategoryTree({ categories, createCategoryNonce = 0, portalMenus = false, onShowNodeCanvas }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const activeCategoryId = useWorkbenchStore((s) => s.activeCategoryId)
   const setActiveCategoryId = useWorkbenchStore((s) => s.setActiveCategoryId)

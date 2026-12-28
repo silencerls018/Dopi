@@ -49,7 +49,7 @@ async function dropPictures(target, files) {
   }, files.map(({ name, mimeType, buffer }) => ({ name, mimeType, base64: buffer.toString('base64') })))
 }
 
-async function verifyBatchPictures({ root, temp, form, start, save, inspector, read, nativeWindow }) {
+async function verifyBatchPictures({ root, temp, form, start, save, lib, read, nativeWindow }) {
   const picture = (number, icon) => ({
     name: '备选' + number + '.png', mimeType: 'image/png',
     buffer: readFileSync(path.join(root, 'resources/window-icons', icon + '.png')),
@@ -62,7 +62,7 @@ async function verifyBatchPictures({ root, temp, form, start, save, inspector, r
   const order = form.locator('[aria-label="候选图排序"]')
   const filenames = () => order.locator('li').evaluateAll(items => items.map(item => item.title))
   const asFinal = form.getByRole('checkbox', { name: /设为定稿/ })
-  const close = button(inspector, '关闭资产详情')
+  const studio = lib.locator('.drama-studio-gallery')
   const record = async name => {
     const { library, generation } = (await read()).document
     const matches = library.assets.filter(asset => asset.name === name)
@@ -103,7 +103,6 @@ async function verifyBatchPictures({ root, temp, form, start, save, inspector, r
   assert.deepEqual(watch.history.map(image => image.name), [ten.name, two.name, one.name])
   const [url10, url2, url1] = watch.history.map(image => image.url)
   assert.equal(new Set([url10, url2, url1]).size, 3)
-  await close.click()
 
   await start('道具', '铜钥匙')
   await direct.setInputFiles(one)
@@ -112,31 +111,28 @@ async function verifyBatchPictures({ root, temp, form, start, save, inspector, r
   await save()
   const approved = await record('铜钥匙')
   assert.equal(approved.selected.url, url1)
-  const gallery = inspector.locator('.drama-asset-gallery')
+  const gallery = lib.locator('.drama-gallery-dialog .drama-asset-gallery')
   const upload = gallery.getByLabel('上传本地文件', { exact: true })
-  await button(inspector, '添加候选图').click()
-  await selectMany(gallery.locator('.drama-gallery-upload'), [ten, one, two, { ...two, name: '备选20.png' }])
-  await gallery.waitFor({ state: 'detached' })
-  await inspector.getByRole('status').filter({ hasText: '已添加 2 张候选图，跳过 2 张重复图片' }).waitFor()
+  await selectMany(button(studio, '上传本地文件'), [ten, one, two, { ...two, name: '备选20.png' }])
+  await studio.getByRole('status').filter({ hasText: '已添加 2 张候选图，重复 2 张' }).waitFor()
   const key = await record('铜钥匙')
   assert.equal(key.status, 'ready')
   assert.deepEqual(key.selected, approved.selected)
   assert.deepEqual(key.history.map(image => image.url), [url10, url2, url1])
   const saved = await read()
-  await button(inspector, '添加候选图').click()
+  await button(studio, '从项目素材选择').click()
   await dropPictures(gallery, [two, one])
   await gallery.waitFor({ state: 'detached' })
   assert.deepEqual(await read(), saved, 'A duplicate-only drop must not rewrite the library')
-  await button(inspector, '添加候选图').click()
+  await button(studio, '从项目素材选择').click()
   const extra = { name: '备选4.jpg', mimeType: 'image/jpeg', buffer: readFileSync(path.join(root, 'resources/onboarding-demo/robot.jpg')) }
   await upload.setInputFiles([bad, extra, two])
-  await gallery.getByRole('alert').filter({ hasText: bad.name }).waitFor()
-  await button(gallery, '返回资产详情').click()
+  await gallery.waitFor({ state: 'detached' })
+  await studio.getByRole('status').filter({ hasText: bad.name }).waitFor()
   const partial = await record('铜钥匙')
   assert.deepEqual(partial.selected, approved.selected)
   assert.equal(partial.history[0].name, extra.name)
   assert.deepEqual(partial.history.slice(1).map(image => image.url), [url10, url2, url1])
-  await close.click()
 
   const beforeRetry = await read()
   await start('道具', '手提箱')
@@ -152,7 +148,6 @@ async function verifyBatchPictures({ root, temp, form, start, save, inspector, r
   const suitcase = await record('手提箱')
   assert.ok(!suitcase.selected && !suitcase.provisional)
   assert.deepEqual(suitcase.history.map(image => image.url), [url2, url10])
-  await close.click()
 
   return async reopened => {
     const checks = [
@@ -161,9 +156,11 @@ async function verifyBatchPictures({ root, temp, form, start, save, inspector, r
       { name: '手提箱', versions: [url10, url2], order: [1, 2] },
     ]
     for (const { name, versions, order, selected } of checks) {
-      const art = button(reopened, '查看 ' + name)
+      await button(reopened, '总览').click()
+      const art = reopened.getByRole('article', { name, exact: true }).locator('.drama-art')
       assert.equal(await art.locator('img').getAttribute('src'), selected ?? versions[0])
       await art.click()
+      await button(reopened, '管理资产').click()
       const history = reopened.locator('.inspector-history')
       const images = history.locator('[data-image-role="candidate"] img')
       await images.first().waitFor({ state: 'attached' })
@@ -188,18 +185,17 @@ export async function verifyManualAsset({ app, page, native, pageErrors, root, t
     }
     const lib = surface.locator('dialog.drama-workspace')
     await lib.waitFor()
-    await button(lib, '资产列表').click()
+    await button(lib, '资产档案').click()
     return { surface, lib }
   }
   const { surface, lib } = await open()
   const form = lib.locator('section[aria-label="手动添加资产"]')
   const field = name => form.getByRole('textbox', { name, exact: true })
   const confirm = button(form, '确认添加')
-  const inspector = lib.locator('.drama-inspector[aria-label="资产详情"]')
-  const closeInspector = button(inspector, '关闭资产详情')
+  const studio = lib.locator('.drama-studio-gallery')
   const asFinal = form.getByRole('checkbox', { name: /设为定稿/ })
   const start = async (category, name) => {
-    await button(lib, '添加资产').click()
+    await lib.getByRole('button', { name: /^(手动)?添加资产$/ }).click()
     await button(form, category).click()
     assert.ok(await confirm.isDisabled())
     assert.ok(!await field('生成提示词').isVisible())
@@ -224,9 +220,8 @@ export async function verifyManualAsset({ app, page, native, pageErrors, root, t
   }
   const save = async () => {
     await confirm.click()
-    await inspector.or(form.getByRole('alert')).first().waitFor()
-    if (await form.isVisible()) throw Error(await form.innerText())
-    await closeInspector.waitFor()
+    await form.waitFor({ state: 'detached' })
+    await studio.waitFor()
   }
   const portrait = 'Elena Ross'
   const prompt = '清晨窗边，身穿礼服的半身像。'
@@ -243,7 +238,7 @@ export async function verifyManualAsset({ app, page, native, pageErrors, root, t
       field('造型'), field('生成提示词'), asFinal, confirm] })
   else await form.screenshot({ path: path.join(temp, 'manual-asset.png') })
   await save()
-  await inspector.getByText(/已定稿/).first().waitFor()
+  await studio.getByText(/已定稿/).first().waitFor()
   const saved = await read()
   assert.equal(saved.document.library.assets.length, 1)
   const [character] = saved.document.library.assets
@@ -257,7 +252,6 @@ export async function verifyManualAsset({ app, page, native, pageErrors, root, t
   assert.equal(approved.status, 'ready')
   assert.ok(approved.selected.mediaKey)
   assert.deepEqual(approved.history.map(image => image.mediaKey), [approved.selected.mediaKey])
-  await closeInspector.click()
 
   await start('角色', portrait)
   await field('造型').fill('礼服')
@@ -270,14 +264,12 @@ export async function verifyManualAsset({ app, page, native, pageErrors, root, t
   await start('场景', '会客厅')
   await field('版本').fill('清晨')
   await save()
-  await button(inspector, '添加候选图').waitFor()
-  await closeInspector.click()
+  await button(studio, '从项目素材选择').waitFor()
   await start('道具', '烫金请柬')
   await picture('cthink.png')
   await asFinal.uncheck()
   await save()
-  await closeInspector.click()
-  const checkBatchAfterReopen = await verifyBatchPictures({ root, temp, form, start, save, inspector, read,
+  const checkBatchAfterReopen = await verifyBatchPictures({ root, temp, form, start, save, lib, read,
     nativeWindow: native ? await app.browserWindow(surface) : undefined })
   const beforeClose = await read()
   const { library, generation } = beforeClose.document
@@ -297,6 +289,7 @@ export async function verifyManualAsset({ app, page, native, pageErrors, root, t
     await lib.waitFor({ state: 'detached' })
   }
   const { lib: reopened } = await open()
+  await button(reopened, '总览').click()
   const cards = reopened.locator('.drama-card[data-category]')
   await cards.nth(library.assets.length - 1).waitFor()
   assert.equal(await cards.count(), library.assets.length)
@@ -326,8 +319,9 @@ export async function verifyManualAsset({ app, page, native, pageErrors, root, t
     assert.deepEqual(imported.generation[old.id], generation[old.id])
   }
   const filter = reopened.getByRole('combobox', { name: '筛选场次' })
+  await button(reopened, '总览').click()
   await filter.selectOption('1-2')
-  await button(reopened, '添加资产').click()
+  await button(reopened, '手动添加资产').click()
   const scopedForm = reopened.locator('section[aria-label="手动添加资产"]')
   await button(scopedForm, '道具').click()
   await button(scopedForm, '选择所属场次').click()
@@ -336,10 +330,12 @@ export async function verifyManualAsset({ app, page, native, pageErrors, root, t
   await button(scopedForm, '完成选择').click()
   await scopedForm.getByRole('textbox', { name: '资产名称', exact: true }).fill('纸灯笼')
   await button(scopedForm, '确认添加').click()
-  await button(reopened, '关闭资产详情').click()
+  await scopedForm.waitFor({ state: 'detached' })
+  await button(reopened, '管理资产').waitFor()
+  await button(reopened, '总览').click()
   const lantern = cards.filter({ hasText: '纸灯笼' })
   await lantern.waitFor()
-  assert.deepEqual(await lantern.locator('.drama-tags button').allTextContents(), ['1-2'])
+  assert.deepEqual(await lantern.locator('.drama-tags button:not(.drama-card-read)').allTextContents(), ['1-2'])
   await filter.selectOption('1-1')
   await lantern.waitFor({ state: 'hidden' })
   await importScript()
@@ -368,11 +364,13 @@ export async function verifyManualAsset({ app, page, native, pageErrors, root, t
   await button(roster, '查看 夜班站长').waitFor()
   await selection.selectOption('1-1')
   await button(roster, '查看 夜班站长').waitFor()
-  await button(reopened, '资产列表').click()
+  await button(reopened, '资产档案').click()
+  await button(reopened, '总览').click()
+  await reopened.locator('.drama-category-filters button[data-category="all"]').click()
   await filter.selectOption('')
   const shared = cards.filter({ hasText: '夜班站长' })
   await shared.waitFor()
-  assert.deepEqual(await shared.locator('.drama-tags button').allTextContents(), ['1-1', '1-2'])
+  assert.deepEqual(await shared.locator('.drama-tags button:not(.drama-card-read)').allTextContents(), ['1-1', '1-2'])
   for (const id of ['1-1', '1-2']) {
     await filter.selectOption(id)
     await shared.waitFor()

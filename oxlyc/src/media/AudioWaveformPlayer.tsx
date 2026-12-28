@@ -26,7 +26,7 @@ type Props = {
   actions?: React.ReactNode
   trackOverlay?: React.ReactNode
   onPreview?: () => void
-  mediaRef?: React.RefObject<HTMLAudioElement>
+  mediaRef?: React.RefObject<HTMLAudioElement | null>
   mediaProps?: Pick<React.AudioHTMLAttributes<HTMLAudioElement>, 'preload' | 'onLoadedMetadata' | 'onError' | 'onTimeUpdate'>
 }
 const time = (value: number) => Number.isFinite(value) && value >= 0 ? `${Math.floor(value / 60)}:${Math.floor(value % 60).toString().padStart(2, '0')}` : '--:--'
@@ -53,8 +53,8 @@ const DragGlow = React.memo(function DragGlow({ palette }: { palette?: TidePalet
 })
 
 /** One centered waveform is both the volume overview and the seek control. */
-export function AudioWaveformPlayer(props: Props): JSX.Element { return <AudioWaveformSession key={props.url} {...props} /> }
-function AudioWaveformSession({ url, title, autoPlay = false, duration: knownDuration = 0, showTitle = true, canvasDrag = false, canvasActive, onCanvasActivate, canvasTrackRef, paletteKey, variant = 'strip', onSilenceScan, titleEditor, actions, trackOverlay, onPreview, mediaRef, mediaProps }: Props): JSX.Element {
+export function AudioWaveformPlayer(props: Props): React.JSX.Element { return <AudioWaveformSession key={props.url} {...props} /> }
+function AudioWaveformSession({ url, title, autoPlay = false, duration: knownDuration = 0, showTitle = true, canvasDrag = false, canvasActive, onCanvasActivate, canvasTrackRef, paletteKey, variant = 'strip', onSilenceScan, titleEditor, actions, trackOverlay, onPreview, mediaRef, mediaProps }: Props): React.JSX.Element {
   const strip = variant !== 'trim'
   const immersive = variant === 'immersive'
   const palette = strip && paletteKey ? audioTidePalette(paletteKey) : undefined
@@ -65,7 +65,7 @@ function AudioWaveformSession({ url, title, autoPlay = false, duration: knownDur
   } as React.CSSProperties : undefined, [palette])
   const tideCanvas = React.useRef<HTMLCanvasElement>(null)
   const ownAudio = React.useRef<HTMLAudioElement>(null), audio = mediaRef || ownAudio
-  const container = React.useRef<HTMLDivElement>(null), waveform = React.useRef<WaveSurfer>()
+  const container = React.useRef<HTMLDivElement>(null), waveform = React.useRef<WaveSurfer>(undefined)
   const hoverTime = React.useRef<HTMLSpanElement>(null)
   const seekPointer = React.useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null)
   const pendingFraction = React.useRef<number | null>(null)

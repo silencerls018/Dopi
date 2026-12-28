@@ -14,6 +14,7 @@ import { sanitizeCanvasChatQuestion, writingSkillSnapshotLimit, type CanvasChatA
 import { canvasChatOperation, canvasChatReceipt, canvasFailedActivity, canvasWritingOptions } from './canvasChatReceipts'
 import { ShotBlockingPlanNotices } from './shotBlockingPlanNotice'
 import { requestedShotModelPhase, readUserShotModelChoices, type ShotModelPhase } from '../shared/shotBlockingModelChoice'
+import { isUnrequestedDiagramOffer } from './shotDiagramOffer'
 import { setShotBlockingModelPreference, UnavailableShotModelError } from '../settings/shotBlockingModelPreferences'
 import { listAvailableModels } from './availableModels'
 import { shotModelQuestion, shotModelPickerFromOldReply } from './shotModelQuestion'
@@ -37,6 +38,7 @@ import { CanvasMaterialReads } from './canvasMaterialReads'
 import { canvasBreakdownRequest, canvasChoiceAnswer } from './canvasBreakdownRequest'
 import { canvasImageRequest, isImageCorrection } from '../shared/canvasImageRequest'
 import { CanvasDraftCategory } from './canvasDraftCategory'
+import { CanvasDraftTask } from './canvasDraftTask'
 import type { CanvasPromptEdit } from '../shared/canvasPromptEdit'
 import type { CanvasSnapshot } from './canvasGraph'
 import { CanvasPromptEditGuard } from './canvasPromptEditGuard'
@@ -55,6 +57,7 @@ type RequestReview = {
   independentBlockNotified?: true
   publication: CanvasDramaPublication
   draftCategory: CanvasDraftCategory
+  drafts: CanvasDraftTask
   promptEdit?: CanvasPromptEditGuard
   cardGeneration?: CanvasCardGeneration
   intent?: CanvasRequestIntent
@@ -141,7 +144,7 @@ export function beginCanvasAssistantTurn({message, promptEdit, ...scope}: Canvas
   }
   if (!followupPicker) pendingModelQuestions.delete(key)
   const lease: TurnLease = { id: crypto.randomUUID(), scope, onActivity, intent: confirmation?.plan, confirmation, pending: new Map(), shotPlans:new ShotBlockingPlanNotices(),
-    publication, draftCategory: new CanvasDraftCategory(),
+    publication, draftCategory: new CanvasDraftCategory(), drafts: new CanvasDraftTask(),
     promptEdit: !independent && promptEdit ? new CanvasPromptEditGuard(promptEdit) : undefined,
     shotModelChoices, drawingDiagram:/站位图|走位图|人物位置图/u.test(reply), shotModelPicker:followupPicker, userRequest:reply, choosingModelsFirst:!!followupPicker || requestsModelChoiceFirst(reply), spendGrants: new Set(), attachments, priorDocuments, attachmentInstalls: new Map(),
     skillId: scope.skillId ?? (isCanvasToolAgent(scope.agent) && scope.skills?.length === 1 ? scope.skills[0].id : undefined), agent: scope.agent, abort: new AbortController() }
@@ -344,6 +347,7 @@ export async function observeCanvasAssistantCall<T>(scope: CanvasAssistantScope,
       lease.cardGeneration?.observeCard()
     }
     const publication = lease.publication
+    const drafts = lease.drafts
     const result = await invoke()
     if (method === 'canvas.scene' && lease.scope.operationCanvasId &&
         (result as { canvasId?: string } | undefined)?.canvasId !== lease.scope.operationCanvasId)
@@ -351,6 +355,9 @@ export async function observeCanvasAssistantCall<T>(scope: CanvasAssistantScope,
     if (method === DRAMA_ANALYSIS_METHOD && params.action === 'status') publication.recordStatus(params.taskId, result)
     if (method === DRAMA_ANALYSIS_METHOD) publication.recordDraft(lease.intent, lease.intentRequest ?? lease.userRequest, params.action, result)
     if (method === DRAMA_ANALYSIS_METHOD && params.action === 'publish') publication.delivered()
+    // Reading the same source between completed scenes is progress, not a stalled loop.
+    if (leases.get(key) === lease && !lease.awaitingAnswer && drafts === lease.drafts && drafts.record(method, params, result))
+      materialReads.get(lease)?.progress()
     if (method === 'canvas.read' && leases.get(key) === lease) {
       lease.ambiguousTargets = updateCanvasTargetChoices(lease.ambiguousTargets, params, result)
     }
@@ -363,10 +370,11 @@ export async function observeCanvasAssistantCall<T>(scope: CanvasAssistantScope,
   if (!lease.onActivity || method === 'canvas.ask' && lease.pendingQuestion) return execute()
   const activity: CanvasChatActivity = { id: crypto.randomUUID(), ...canvasChatOperation(method, params), status: 'running', startedAt: Date.now() }
   lease.pending.set(activity.id, activity)
-  notify(lease, activity)
+  if (method !== 'canvas.ask') notify(lease, activity)
   try {
     const result = await execute()
     if (leases.get(key)?.id === lease.id && lease.pending.delete(activity.id)) {
+      if (method === 'canvas.ask' && (result as { status?: string })?.status === 'not_requested') return result
       const receipt = canvasChatReceipt({ projectId: scope.projectId, canvasId: scope.canvasId }, method, params, result)
       notify(lease, { ...activity, ...receipt, finishedAt: Date.now() })
       if (receipt.status === 'done' && leases.get(key) === lease) {
@@ -435,7 +443,7 @@ export function captureCanvasBreakdown(params: Record<string, unknown>) {
       throw new Error('画布操作已停止或过期，请按最新消息继续。')
     assertCanvasAssistantAction(params, DRAMA_ANALYSIS_METHOD)
   }
-  return { publication, assertActive, direct: lease.agent === 'dopi', hasAttachments: lease.attachments.length > 0 }
+  return { publication, assertActive, command: lease.userRequest, direct: lease.agent === 'dopi', hasAttachments: lease.attachments.length > 0 }
 }
 
 /** Tell the assistant which scope the user's choice restored before it calls another tool. */
@@ -456,6 +464,7 @@ export function acceptCanvasIntentSteer(scope: CanvasAssistantScope): (message: 
     lease.intent = undefined
     lease.intentRequest = message
     lease.draftCategory = new CanvasDraftCategory()
+    lease.drafts = new CanvasDraftTask()
     lease.publication = new CanvasDramaPublication(canvasBreakdownRequest(message))
     materialReads.set(lease, new CanvasMaterialReads())
     lease.ambiguousTargets = undefined
@@ -480,23 +489,7 @@ export function resolveCanvasRequest(params: Record<string, unknown>) {
   // The exact answer to an app-owned choice already identified the user's request.
   const plan = readCanvasRequestIntent(params, request, !!confirmed)
   assertCanvasImageDestination(canvasChoiceAnswer(request), plan.effects.every(effect => effect === 'edit'))
-  const previous = confirmed ?? lease.intent
-  if (previous && (confirmed || previous.userQuote === plan.userQuote)) {
-    // Omitting IDs on review preserves the already selected nodes.
-    const allowed = previous.nodeIds
-    if (allowed) plan.nodeIds ??= allowed
-    lease.publication.preserveDraftReview(previous, request, plan)
-    if (plan.effects.some(effect => effect !== 'navigate' && !previous.effects.includes(effect))) {
-      if (lease.confirmation?.original)
-        throw new CanvasOperationRejected('用户选择了继续原任务。请按回执中的已确认动作执行。', 'action_not_requested', previous)
-      throw new CanvasOperationRejected('新操作超出了已核对的范围。请按原任务继续，不要重复询问。', 'action_not_requested', previous)
-    }
-    if (allowed && plan.nodeIds?.some(id => !allowed.includes(id))) {
-      if (confirmed) throw new CanvasOperationRejected('用户已确认原节点范围。请按回执中的节点 ID 继续。', 'target_out_of_scope', confirmed)
-      throw new CanvasOperationRejected('本次核对超出了已指定的节点范围。请按回执中的节点 ID 继续。', 'target_out_of_scope', previous)
-    }
-  }
-  lease.intent = confirmed ?? plan
+  lease.intent = lease.drafts.review(plan, lease, request)
   const { target, effects, nodeIds } = lease.intent
   return { status: 'ready', target, effects, ...(nodeIds && { nodeIds }) }
 }
@@ -523,13 +516,15 @@ export function requireCanvasRequestIntent(params: Record<string, unknown>, meth
     if (lease.awaitingAnswer) throw new CanvasOperationRejected('请结束本轮并等待用户回答。', 'awaiting_user')
     const needed = canvasActionEffects(method, params)
     const current = lease.intent
-    // Missing reviews and internal draft bookkeeping are recoverable tool errors.
-    // Only an actual change outside an existing grant can open a safety choice.
-    if (!current || preview || needed.includes('navigate') || lease.confirmation?.original ||
+    if (!current || needed.includes('navigate') || lease.confirmation?.original ||
         (lease.confirmation && needed.every(effect => current.effects.includes(effect))) ||
         method === DRAMA_ANALYSIS_METHOD || (method === ASSET_PROMPT_REWRITE_METHOD && params.action === 'submit')) throw error
-    if (!current.nodeIds && !needed.some(effect => ['delete', 'edit', 'generate', 'install'].includes(effect))) throw error
-    showCanvasIntentQuestion(lease, canvasIntentConflict(current, needed))
+    // A subtask must not replace the top-level drafting request. Still perform
+    // the ambiguity check below even if the draft receipt resolves the scope.
+    if (lease.confirmation || !lease.drafts.continues(current, method, params)) {
+      if (preview || !current.nodeIds && !needed.some(effect => ['delete', 'edit', 'generate', 'install'].includes(effect))) throw error
+      showCanvasIntentQuestion(lease, canvasIntentConflict(current, needed))
+    }
   }
   if (lease.intent && lease.ambiguousTargets?.length && canvasActionEffects(method, params).some(effect => effect !== 'navigate')) {
     const question = tiedCanvasTargetQuestion(lease.ambiguousTargets, String(params.targetCanvasId ?? params.expectedCanvasId),
@@ -559,7 +554,8 @@ function showCanvasIntentQuestion(lease: TurnLease, choice: CanvasTargetChoice, 
   const now = Date.now()
   notify(lease, { id: question.id, kind: 'question', toolName: 'oxlyc_ask_user', label: '确认操作或范围',
     status: 'done', startedAt: now, finishedAt: now, question })
-  throw new CanvasOperationRejected('选择按钮已显示。请结束本轮，等待用户回答。', 'awaiting_user')
+  const options = question.options.map(option => option.label).join(' / ')
+  throw new CanvasOperationRejected(`需要用户确认。\n${question.prompt}\n可选项为「${options}」。请结束本轮，等待用户回答。`, 'awaiting_user')
 }
 
 /** Personalize the project's choice response only for the originating live canvas turn. */
@@ -655,6 +651,7 @@ export function assertCanvasAssistantAction(params: Record<string, unknown>, met
   if (lease.scope.assetFeedback === 'independent') return
   if (lease.scope.operationCanvasId) bindOperationCanvas(lease.scope.operationCanvasId, method, params)
   if (lease.scope.scriptRouting) routeScriptDrafts(lease.scope.scriptRouting, method, params)
+  if (method === 'canvas.setPrompt' && !lease.confirmation && !lease.awaitingAnswer) lease.drafts.bindPrompt(params)
   if (isDramaDraftThread(lease.scope.threadId) && !['canvas.skill', 'models.list', 'canvas.read', 'canvas.attachment', VIDEO_ASSET_CATALOG_METHOD].includes(method)) {
     throw new Error('当前拆解任务仅提交总表工作稿，资产操作由入库预览执行。')
   }
@@ -668,6 +665,9 @@ export function assertCanvasAssistantAction(params: Record<string, unknown>, met
     const command = canvasChoiceAnswer(lease.intentRequest ?? lease.userRequest)
     const policies = [turnPurpose(command)]
     if (lease.intentRequest) policies.push(turnPurpose(canvasChoiceAnswer(lease.userRequest)))
+    if (policies.some(policy => policy.noEditExisting) && effects.some(effect => effect !== 'navigate') &&
+        !lease.drafts.onlyNew(method, params))
+      throw new CanvasOperationRejected('用户要求保留原有节点。请继续新建草稿，或仅修改本次新建的节点。', 'action_not_requested')
     if (policies.some(policy => policy.noMedia && effects.includes('generate') ||
         policy.noDelete && effects.includes('delete') || policy.noCreate && effects.includes('create')))
       throw new CanvasOperationRejected(lease.scope.assetFeedback === 'cardDraft' ? '本轮仅咨询资产提示词，未生成媒体。' : '本轮没有授权这项操作，已按用户要求停止。', 'action_not_requested')
@@ -741,6 +741,8 @@ export function askCanvasUser(params: Record<string, unknown>) {
       const catalog = shotModelQuestion(spec, lease.userRequest)
       return recordQuestion(lease,'choice',catalog)
     }
+    if (!lease.scope.assetFeedback && !lease.awaitingAnswer && isUnrequestedDiagramOffer(lease.userRequest, params.question, values))
+      return { status: 'not_requested', question: undefined, instruction: '未展示可选配图邀请。不要追问或制图。完成原视频任务，核对后简报结果。' }
   }
   return recordQuestion(lease,'choice',{prompt:params.question,options:params.options})
 }

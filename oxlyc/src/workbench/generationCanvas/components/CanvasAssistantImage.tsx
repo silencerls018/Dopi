@@ -1,3 +1,4 @@
+import { chatText } from '../../../../electron/shared/canvasChatCopy'
 import { useEffect, useState } from 'react'
 import { getDesktopBridge } from '../../../desktop/bridge'
 import { CanvasAssistantFile } from './CanvasAssistantFile'
@@ -23,12 +24,12 @@ export function CanvasAssistantImage({ projectId, path, alt, linked }: {
     void resolve()
     return () => { current = false }
   }, [projectId, path, attempt])
-  const label = alt || path.split(/[\\/]/).pop() || '图片'
+  const label = alt || path.split(/[\\/]/).pop() || chatText('图片', 'Image')
   if (failed) return <span className="canvas-chat__image-fallback">
-    <span>{label} · 图片预览不可用</span>
-    {!linked && <><button type="button" onClick={() => { setUrl(undefined); setFailed(false); setAttempt(n => n + 1) }}>重试预览</button>
+    <span>{label}{chatText(' · 图片预览不可用', ' · Image preview unavailable')}</span>
+    {!linked && <><button type="button" onClick={() => { setUrl(undefined); setFailed(false); setAttempt(n => n + 1) }}>{chatText('重试预览', 'Retry preview')}</button>
       <CanvasAssistantFile projectId={projectId} path={path} /></>}
   </span>
   return url ? <img className="canvas-chat__inline-image" src={url} alt={label} loading="lazy" decoding="async" onError={() => setFailed(true)} />
-    : <span className="canvas-chat__image-loading">{label} · 正在加载图片…</span>
+    : <span className="canvas-chat__image-loading">{label}{chatText(' · 正在加载图片…', ' · Loading image…')}</span>
 }

@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
+import { checkProjectApiShortcut, openLegacyAccounts } from './helpers/projectRoleApis.mjs'
 const require = createRequire(import.meta.url)
 const root = process.cwd(), temp = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-codex-desktop-'))
 const userData = path.join(temp, 'user-data'), output = path.join(root, '.artifacts', 'codex-backend-desktop')
@@ -56,13 +57,12 @@ try {
   })
   await page.reload()
   await page.getByRole('button', { name: '设置', exact: true }).click()
-  await page.getByRole('tab', { name: 'AI 与模型', exact: true }).click()
-  const accounts = page.locator('[data-account-login-settings]')
+  const accounts = await openLegacyAccounts(page)
   await accounts.getByRole('tab', { name: 'Codex', exact: true }).click()
   const card = accounts.locator('[data-account-panel="codex"]'), select = card.locator('#codex-model-select')
   await card.getByText('登录可用，未开启', { exact: true }).waitFor()
   assert.equal(await select.isDisabled(), true, 'Fast login appears while model inventory is still loading')
-  await accounts.getByRole('progressbar').waitFor()
+  await card.locator('[data-account-actions] .animate-spin').waitFor()
   await page.waitForFunction(() => !document.getElementById('codex-model-select').disabled)
   const models = await select.locator('option').evaluateAll(items => items.map(item => ({ id: item.value, name: item.textContent })))
   assert(models.some(model => model.id === 'gpt-6-luna'))
@@ -77,7 +77,8 @@ try {
   await effort.selectOption('low')
   await page.waitForFunction(() => !document.getElementById('codex-reasoning-select').disabled)
   assert.equal(JSON.parse(fs.readFileSync(path.join(userData, 'codex-agent.json'), 'utf8')).reasoningEffort, 'low')
-  await card.locator('.mantine-Switch-track').click()
+  const enabled = card.getByRole('switch', { name: '启用 Codex', exact: true })
+  await enabled.press('Space')
   await card.getByText('已开启并监听', { exact: true }).waitFor()
   assert.deepEqual((await page.evaluate(() => window.oxlycDesktop.roleProfiles.textApis())).selected, before)
   await card.getByRole('button', { name: '设为通用文本默认', exact: true }).click()
@@ -114,12 +115,10 @@ try {
   for (const name of ['Qoder', 'WorkBuddy', 'Codex']) {
     await accounts.getByRole('tab', { name, exact: true }).click()
     const actions = accounts.locator('[data-account-actions]:visible')
-    const refresh = actions.getByRole('button').first(), roles = actions.getByRole('button', { name: '前往角色设置', exact: true })
+    const refresh = actions.getByRole('button').first(), roles = actions.getByRole('button', { name: '项目角色 API', exact: true })
     const row = await actions.boundingBox(), a = await refresh.boundingBox(), b = await roles.boundingBox()
     assert(row.height < 45 && Math.abs(a.y - b.y) < 4, 'Provider actions share one compact row')
-    await roles.click()
-    assert.equal(await page.getByRole('tab', { name: '剧组角色', exact: true }).getAttribute('aria-selected'), 'true')
-    await page.getByRole('tab', { name: 'AI 与模型', exact: true }).click()
+    await checkProjectApiShortcut(page, actions)
   }
   await accounts.getByRole('tab', { name: 'Codex', exact: true }).click()
   await card.getByText('已开启并监听', { exact: true }).waitFor()
@@ -133,7 +132,7 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: -12000, y: -12000, width: 1100, height: 1000 }))
   assert.equal(await accounts.evaluate(element => element.scrollWidth > element.clientWidth), false)
   await accounts.screenshot({ path: path.join(output, 'settings-narrow.png') })
-  await card.locator('.mantine-Switch-track').click()
+  await enabled.press('Space')
   await card.getByText('登录可用，未开启', { exact: true }).waitFor()
   await assert.rejects(fetch(status.baseUrl + '/models', { headers }))
   const after = await page.evaluate(() => window.oxlycDesktop.roleProfiles.textApis())

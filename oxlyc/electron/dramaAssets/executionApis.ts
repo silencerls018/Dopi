@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import { generateText, type CoreUserMessage } from 'ai'
+import type { CoreUserMessage } from 'ai'
 import { modelProviderKind } from '../ai/astraPolicy'
-import { buildAiSdkModel, type BuildAiSdkModelInput } from '../ai/buildAiSdkModel'
+import type { BuildAiSdkModelInput } from '../ai/buildAiSdkModel'
 import { sniffMediaContentType } from '../assets/sniffMediaContentType'
 import { readCatalog } from '../catalog/catalogStore'
 import { configuredCatalogVendor, textApiSelection } from '../catalog/generalApiRuntime'
@@ -116,6 +116,7 @@ export async function runPrivateDramaApi(projectId: string, root: string, id: st
     if (!mimeType?.startsWith('image/') || mimeType === 'image/svg+xml') throw new Error('参考图格式不支持')
     content.push({ type: 'image', image: bytes, mimeType })
   }
+  const [{ generateText }, { buildAiSdkModel }] = await Promise.all([import('ai'), import('../ai/buildAiSdkModel')])
   signal.throwIfAborted()
   const model = buildAiSdkModel({ baseURL: row.endpoint, modelId: row.model, apiKey: row.credentials(),
     kind: row.protocol as BuildAiSdkModelInput['kind'] })

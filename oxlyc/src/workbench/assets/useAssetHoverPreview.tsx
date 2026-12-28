@@ -35,7 +35,7 @@ export function assetHoverPreviewBounds(
 export function useAssetHoverPreview(media: PreviewMedia, context: HoverContext = 'tile') {
   const { renderUrl, kind, thumbUrl } = media
   const [position, setPosition] = React.useState<{ host: HTMLElement; bounds: ReturnType<typeof assetHoverPreviewBounds> } | null>(null)
-  const cleanup = React.useRef<() => void>()
+  const cleanup = React.useRef<() => void>(undefined)
   const hide = React.useCallback(() => {
     cleanup.current?.()
     cleanup.current = undefined

@@ -29,7 +29,7 @@ function sameEndpoints(left: unknown, right: unknown) {
 
 /** Consume the drawing's intent and edit its video in one document transaction. */
 export function resumeDeferredShotBlocking<T extends Node>(nodes: T[]) {
-  const resumed = new Set<string>()
+  const resumed = new Map<string, ShotBlockingCue | undefined>()
   let updated = nodes
   if (!nodes.some(isDeferredShotDrawing)) return { nodes, resumed }
   const byId = new Map(nodes.map((node, index) => [node.id, index]))
@@ -56,7 +56,7 @@ export function resumeDeferredShotBlocking<T extends Node>(nodes: T[]) {
       if (!lines?.some(text => text === intent.baseCueLine || text === line)) continue
     }
     let prompt: string
-    try { prompt = intent.preserveVideoPrompt ? before : applyShotBlockingCue(before, cue, oldLine ?? undefined) }
+    try { prompt = intent.preserveVideoPrompt ? before : applyShotBlockingCue(before, cue, oldLine ?? undefined, video.meta?.shotBlockingContinuity) }
     catch { continue } // A user edited the managed paragraph. Keep both their text and the draft available.
     const oldRefs = intent.preserveVideoPrompt ? [] : legacyShotDiagramRefs(before)
     const previous = Array.isArray(video.meta?.shotBlockingDiagramRefs) ? video.meta.shotBlockingDiagramRefs : []
@@ -69,7 +69,7 @@ export function resumeDeferredShotBlocking<T extends Node>(nodes: T[]) {
     const meta = { ...image.meta }
     delete meta.shotBlockingDeferredVideoSync
     updated[index] = { ...image, meta }
-    resumed.add(video.id)
+    resumed.set(video.id, intent.preserveVideoPrompt ? undefined : cue)
   }
   return { nodes: updated, resumed }
 }

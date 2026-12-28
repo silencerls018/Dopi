@@ -69,11 +69,16 @@ function serialize<T>(action: () => Promise<T>): Promise<T> {
 function probe(entry: WorkBuddyEntry | null, force: boolean, check = checkWorkBuddyLogin, snapshot = false): Promise<WorkBuddyLoginState> {
   return loginProbe.read(JSON.stringify([entry, nativeAccountNetworkKey('workbuddy')]), check, () => check(entry), force, snapshot);
 }
+function modelEfforts(login: WorkBuddyLoginState, model: string) {
+  return (model === 'auto' ? login.reasoningEfforts : login.modelOptions?.find(option => option.id === model)?.reasoningEfforts) ?? [];
+}
+const unsupportedEffort = '当前 WorkBuddy 模型不支持这个推理强度，请刷新模型列表或选择自动。';
 export async function getWorkBuddyAgentStatus(force = false, options: Options = {}, snapshot = false): Promise<WorkBuddyAgentStatus> {
   const entry = options.resolveEntry ? options.resolveEntry() : await discoverConfiguredWorkBuddyEntry(force);
   const settings = readWorkBuddySettings();
   if (!options.resolveEntry && !settings.executablePath) rememberWorkBuddyInstallation(getSettingsRoot(), entry);
-  return { ...await probe(entry, force, options.probe, snapshot), enabled: isNativeTextBridgeEnabled() && settings.enabled, running: isNativeTextBridgeEnabled() && !!handle,
+  const login = await probe(entry, force, options.probe, snapshot);
+  return { ...login, reasoningEfforts: modelEfforts(login, settings.model), enabled: isNativeTextBridgeEnabled() && settings.enabled, running: isNativeTextBridgeEnabled() && !!handle,
     baseUrl: isNativeTextBridgeEnabled() ? handle?.baseUrl || '' : '', executablePath: settings.executablePath, resolvedPath: entry?.runtimeScript || entry?.hostExe || '', model: settings.model, reasoningEffort: settings.reasoningEffort };
 }
 /** Account refresh is also used by native canvas; it must never start a text bridge. */
@@ -107,8 +112,12 @@ async function start(options: Options = {}) {
   if (!isNativeTextBridgeEnabled()) return { ok: false as const, error: nativeTextCompatibilityMessage() };
   const result = await startQoderAgentServer({ ...options, isAvailable: isNativeTextBridgeEnabled, port: options.port ?? WORKBUDDY_AGENT_FIXED_PORT,
     token, backendName: 'WorkBuddy', modelKey: WORKBUDDY_AGENT_MODEL_KEY, allowHermesPlaceholder: false,
-    runAgent: options.runAgent || ((entry, prompt, system, onText, signal, timeout, selection, model, messages = [], effort, observer) =>
-      sessions.run(entry, nativeDecisionPrompt(messages, prompt), system, onText, signal, timeout, selection, model, messages, effort, observer)),
+    runAgent: options.runAgent || (async (entry, prompt, system, onText, signal, timeout, selection, model, messages = [], effort, observer) => {
+      if (effort && !modelEfforts(await probe(entry, false, options.probe, true), model || 'auto').includes(effort)) {
+        throw new Error(unsupportedEffort);
+      }
+      return sessions.run(entry, nativeDecisionPrompt(messages, prompt), system, onText, signal, timeout, selection, model, messages, effort, observer);
+    }),
     onClose: async () => { await sessions.close(); await options.onClose?.(); },
     resolveEntry: options.resolveEntry || resolveConfiguredWorkBuddyEntry,
     getModel: options.getModel || (() => readWorkBuddySettings().model),
@@ -167,7 +176,11 @@ export function configureWorkBuddyAgent(input: { executablePath?: string; model?
     if (!pathOnly && (input.model !== undefined || next.reasoningEffort)) {
       const login = await probe(entry, false, options.probe, true);
       if (!login.loggedIn || !login.models?.includes(next.model)) return { ok: false as const, error: login.message || 'CLI 模型列表中没有这个模型，请刷新。' };
-      if (next.reasoningEffort && !login.reasoningEfforts?.includes(next.reasoningEffort)) return { ok: false as const, error: '当前 WorkBuddy 入口不支持这个推理强度，请更新客户端或选择自动。' };
+      if (next.reasoningEffort && !modelEfforts(login, next.model).includes(next.reasoningEffort)) {
+        if (input.reasoningEffort !== undefined || next.model === current.model) return { ok: false as const, error: unsupportedEffort };
+        // A model-only change cannot carry an unsupported preference across models.
+        next.reasoningEffort = '';
+      }
     }
     writeSettings(next);
     if (input.executablePath !== undefined) {

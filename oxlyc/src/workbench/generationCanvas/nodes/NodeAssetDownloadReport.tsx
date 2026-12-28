@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { IconDownload, IconRefresh } from '@tabler/icons-react'
 import { cn } from '../../../utils/cn'
 
-export function NodeAssetDownloadReport({ onRetry }: { onRetry: () => Promise<unknown> }): JSX.Element {
+export function NodeAssetDownloadReport({ onRetry }: { onRetry: () => Promise<unknown> }): React.JSX.Element {
   const { t } = useTranslation()
   const [retrying, setRetrying] = React.useState(false)
   const handleRetry = React.useCallback(async () => {

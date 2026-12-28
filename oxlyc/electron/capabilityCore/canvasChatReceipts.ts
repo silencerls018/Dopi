@@ -3,7 +3,7 @@ import { CANVAS_CREATIVE_SKILLS, CANVAS_CREATIVE_SKILL_TOOL } from '../shared/ca
 import { CANVAS_CHAT_ATTACHMENT_TOOL } from '../shared/canvasAttachments'
 import { WORKSPACE_METHOD, WORKSPACE_TOOL } from '../shared/canvasWorkspace'
 import { isCanvasArchiveName, CANVAS_PROCESS_VIDEO_METHOD, CANVAS_PROCESS_VIDEO_TOOL, isCanvasVideoFileName, CANVAS_DELIVER_FILE_METHOD, CANVAS_DELIVER_FILE_TOOL, CANVAS_FILE_PREFIX, isCanvasDeliveryFileName } from '../shared/assistantFiles'
-import { DRAMA_ANALYSIS_METHOD, DRAMA_ANALYSIS_TOOL, isDramaTaskId } from '../shared/dramaAnalysisTool'
+import { DRAMA_ANALYSIS_METHOD, DRAMA_ANALYSIS_TOOL, dramaMissingPreviewLink, isDramaTaskId } from '../shared/dramaAnalysisTool'
 import { analysisDeliveryStatus } from '../shared/drama/projectAnalysis'
 import { ASSET_PROMPT_REWRITE_METHOD, ASSET_PROMPT_REWRITE_TOOL } from '../shared/assetPromptRewriteTool'
 import { type CanvasOperationRejected, readCanvasOperationRejection } from '../shared/canvasOperationRejected'
@@ -119,6 +119,7 @@ export function canvasChatOperation(method: string, params: Row): Pick<CanvasCha
   if (method === DRAMA_ANALYSIS_METHOD) {
     if (params.action === 'start') return { toolName, label: '启动剧本资产拆解' }
     if (params.action === 'publish') return { toolName, label: '将拆解清单加入全剧资产库' }
+    if (params.action === 'missing_images') return { toolName, label: '核对全剧资产缺图' }
     if (params.action === 'status') return { toolName, label: '查询拆解进度' }
     if (params.action === 'next') return { toolName, label: '读取待拆分段' }
     if (params.action === 'material') {
@@ -259,7 +260,7 @@ export function canvasFailureMessage(method: string, reason: unknown) {
 }
 
 /** Known application receipts only. Model prose, raw paths and read-only inventories never become outputs. */
-export function canvasChatReceipt(scope: Scope, method: string, params: Row, value: unknown): Pick<CanvasChatActivity, 'status' | 'mutation' | 'references' | 'resultIds' | 'pendingGeneration' | 'message' | 'kind' | 'question' | 'dramaTaskId' | 'dramaPublished' | 'promptPreview' | 'cardPromptSaved' | 'promptReceipts' | 'deliveredFile' | 'targetCanvasId' | 'blockingForVideoNodeId'> {
+export function canvasChatReceipt(scope: Scope, method: string, params: Row, value: unknown): Pick<CanvasChatActivity, 'status' | 'mutation' | 'references' | 'resultIds' | 'pendingGeneration' | 'message' | 'kind' | 'question' | 'dramaTaskId' | 'dramaPublished' | 'dramaMissingProjectId' | 'promptPreview' | 'cardPromptSaved' | 'promptReceipts' | 'deliveredFile' | 'targetCanvasId' | 'blockingForVideoNodeId'> {
   const result = row(value)
   if (result.cancelled === true || result.status === 'cancelled' || result.status === 'canceled') return { status: 'cancelled', message: '操作已取消' }
   if (method === CANVAS_PROCESS_VIDEO_METHOD) {
@@ -364,6 +365,14 @@ export function canvasChatReceipt(scope: Scope, method: string, params: Row, val
   if (method === DRAMA_ANALYSIS_METHOD) {
     const target = row(result.openAction)
     const publication = params.action === 'publish' || result.added !== undefined
+    const count = result.missingCount
+    const missing = typeof count === 'number' && Number.isSafeInteger(count) && count > 0 &&
+      result.missingPreviewLink === '[预览缺图批次](' + dramaMissingPreviewLink(scope.projectId) + ')'
+    if (params.action === 'missing_images') {
+      if (!missing && count !== 0) return { status: 'error', message: '未收到当前项目的缺图清单，请在资产库核对。' }
+      return { status: 'done', message: '需补图 ' + count + ' 项，尚未提交生成。',
+        ...(missing && { dramaMissingProjectId: scope.projectId }) }
+    }
     if (publication && (result.status !== 'published' || (params.action !== 'start' && result.taskId !== params.taskId)
       || target.type !== 'openDramaAssets' || target.projectId !== scope.projectId || target.taskId !== result.taskId
       || !isDramaTaskId(target.taskId) || typeof result.added !== 'number' || !Number.isSafeInteger(result.added) || result.added < 0
@@ -375,12 +384,19 @@ export function canvasChatReceipt(scope: Scope, method: string, params: Row, val
       const progress = typeof result.completed === 'number' && typeof result.total === 'number'
         ? `已交稿 ${result.completed} / ${result.total} 段` : undefined
       const review = typeof result.reviewCount === 'number' && result.reviewCount > 0 ? `其中 ${result.reviewCount} 项身份待核对。` : ''
-      const delivery = result.publicationError ? '清单已保存，尚未入库。请在全剧资产库核对。'
+      const replacement = result.publicationMode === 'replace' || result.publicationMode === 'replace-keep-images'
+      const conflict = /^场号「([\dA-Za-z－-]+)」已有其他场景/u.exec(String(result.publicationError))
+      const delivery = result.publicationError ? '清单已保存，尚未入库。' + (conflict
+        ? '第 ' + conflict[1] + ' 场同号异名，请在资产库核对替换方式。' : '请在全剧资产库核对。')
         : !publication ? analysisDeliveryStatus(result.status)
         : result.alreadyPublished ? '这份清单已入库，未重复添加。'
+          : replacement ? '已替换全剧资产，共 ' + result.totalAssets + ' 项。保留 ' + result.preservedImages + ' 张图。'
+            + (result.unmatchedCards ? result.unmatchedCards + ' 项未匹配，图片保留在备份。' : '')
           : `已入库，新增 ${result.added} 项，全剧资产库共 ${result.totalAssets} 项。` + review
       const message = [progress, delivery].filter(Boolean).join(' · ') || undefined
-      return { status: 'done', dramaTaskId: target.taskId, message, ...(result.status === 'published' && { dramaPublished: true as const }) }
+      return { status: 'done', dramaTaskId: target.taskId, message,
+        ...(publication && result.status === 'published' && { dramaPublished: true as const,
+          ...(missing && { dramaMissingProjectId: scope.projectId }) }) }
     }
   }
   const references: CanvasChatReference[] = []

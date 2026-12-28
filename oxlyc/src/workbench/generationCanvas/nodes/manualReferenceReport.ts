@@ -13,7 +13,7 @@ export function manualLinkCandidate(intent: MagicReferenceIntent) {
 }
 
 export function offersReferenceChoice(intent: MagicReferenceIntent): boolean {
-  return intent.candidates.length > 1 || (intent.candidates.length === 1 && !manualLinkCandidate(intent))
+  return !!intent.extraVersion || intent.candidates.length > 1 || (intent.candidates.length === 1 && !manualLinkCandidate(intent))
 }
 
 /** Only offer a swap for an unmentioned frame linked by the old name matcher.

@@ -161,7 +161,8 @@ try {
     const project = await window.oxlycDesktop.projects.readAsync(id)
     const canvas = project?.payload?.generationCanvases?.find(c => c.id === 'canvas-qa')
     const prompt = canvas?.snapshot.nodes.find(node => node.id === 'shot-one')?.prompt ?? ''
-    return prompt.includes('本镜站位（场次引用）：') && prompt.includes('图中的人物线色、姓名、手绘线条和箭头均为辅助标记，不属于真实场景，最终视频中不得出现。')
+    return prompt.includes('本镜站位（场次引用）：') && prompt.includes('严禁在视频的任何一帧中展示本图或其局部，包括首帧、尾帧和转场。') &&
+      prompt.includes('图中的人物线色、姓名、手绘线条和箭头均为辅助标记，不属于真实场景，最终视频中不得出现。')
   },projectId), async () => 'The shot saved without the staging diagram instruction.')
   const root = await app.evaluate(()=>global.testProjectRoot())
   const file=path.resolve(root,saved.record.A.image.mediaKey)

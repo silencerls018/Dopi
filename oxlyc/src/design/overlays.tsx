@@ -6,7 +6,7 @@ import './feedback.css'
 export type DesignModalProps = ModalProps
 export type DesignDrawerProps = DrawerProps
 
-export function DesignModal({ className, classNames, closeButtonProps, radius = 'md', ...props }: DesignModalProps): JSX.Element {
+export function DesignModal({ className, classNames, closeButtonProps, radius = 'md', ...props }: DesignModalProps): React.JSX.Element {
   const rootClassName = cn('tc-design-modal', 'font-oxlyc-sans text-oxlyc-ink', className)
 
   return <Modal
@@ -26,7 +26,7 @@ export function DesignModal({ className, classNames, closeButtonProps, radius = 
   />
 }
 
-export function DesignDrawer({ className, ...props }: DesignDrawerProps): JSX.Element {
+export function DesignDrawer({ className, ...props }: DesignDrawerProps): React.JSX.Element {
   const rootClassName = cn('tc-design-drawer', 'font-oxlyc-sans text-oxlyc-ink', className)
 
   return <Drawer {...props} className={rootClassName} />

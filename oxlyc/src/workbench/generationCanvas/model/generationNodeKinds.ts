@@ -11,6 +11,7 @@ import { inlineComposerFootprintHeight } from '../nodes/inlineComposerLayout'
 import { mediaPreviewSize, type MediaGeometryNode } from '../nodes/mediaPreviewSize'
 import { AUDIO_NODE_SIZE } from '../../../media/audioLayout'
 import { NODE_RENDER_SAFETY } from '../../../../electron/shared/canvasInsertionGeometry'
+import { isRetiredCanvasKind } from '../../../../electron/shared/canvasControl'
 
 export { GENERATION_NODE_KINDS }
 export type { GenerationNodeExecutionKind, GenerationNodeKind }
@@ -78,11 +79,13 @@ export function getGenerationNodeFootprintSize(
 }
 
 export function getGenerationNodeDefaultTitle(kind: GenerationNodeKind): string {
-  return i18n.t(`runtime.nodeRegistry.${kind}.title` as 'runtime.nodeRegistry.text.title')
+  const labelKind = isRetiredCanvasKind(kind) ? 'asset' : kind
+  return i18n.t(`runtime.nodeRegistry.${labelKind}.title` as 'runtime.nodeRegistry.text.title')
 }
 
 export function getGenerationNodePromptPlaceholder(kind: GenerationNodeKind): string {
-  const key = `runtime.nodeRegistry.${kind}.placeholder` as 'runtime.nodeRegistry.text.placeholder'
+  const labelKind = isRetiredCanvasKind(kind) ? 'asset' : kind
+  const key = `runtime.nodeRegistry.${labelKind}.placeholder` as 'runtime.nodeRegistry.text.placeholder'
   return i18n.exists(key) ? i18n.t(key) : i18n.t('runtime.nodeRegistry.fallbackPlaceholder')
 }
 
@@ -109,15 +112,9 @@ export function isAudioLikeGenerationNodeKind(kind: GenerationNodeKind): boolean
   return getGenerationNodeExecutionKind(kind) === 'audio'
 }
 
-/**
- * 选中后显示左右大范围磁吸连线按钮的节点。文本与音频同图片一样是高频引用源，
- * 不应该让用户去瞄准旧的小锚点；全景有自己的全屏交互，继续排除。
- */
+/** 文本、音视频和可引用的图片都使用大范围磁吸连线按钮。 */
 export function usesMagneticConnectionHandles(kind: GenerationNodeKind): boolean {
-  return (
-    kind !== 'panorama' &&
-    (kind === 'text' || kind === 'audio' || kind === 'video' || kind === 'image' || kind === 'asset' || isImageLikeGenerationNodeKind(kind))
-  )
+  return kind === 'text' || kind === 'audio' || kind === 'video' || kind === 'image' || kind === 'asset' || isImageLikeGenerationNodeKind(kind)
 }
 
 // kind→分类映射的实现已下沉到 generationCanvasTypes（纯模型层，迁移与创建共用，

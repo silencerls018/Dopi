@@ -1,6 +1,7 @@
 import { toUrlList } from './dreaminaInputFiles'
 import type { MediaCliControl } from './mediaCliContract'
 import { updreamModel, type UpdreamModel } from './updreamSchema'
+import { isRequestedRatioControl } from './requestedImageRatio'
 
 type Params = Record<string, unknown>
 export type UpdreamReferences = { image: string[]; video: string[]; audio: string[] }
@@ -102,7 +103,8 @@ export function prepareUpdreamGeneration(modelKey: string, meta: unknown, prompt
   const { mode, refs } = readReferences(model, input)
   const params: Params = {}
   for (const control of mode.params) {
-    const value = scalar(control, input[control.key])
+    const raw = input[control.key]
+    const value = isRequestedRatioControl(model.type, control, raw) ? raw : scalar(control, raw)
     if (value === undefined) continue
     const key = model.type === 'image' && control.key === 'resolution' ? 'image_resolution'
       : model.type === 'image' && control.key === 'aspect_ratio' ? 'ratio' : control.key

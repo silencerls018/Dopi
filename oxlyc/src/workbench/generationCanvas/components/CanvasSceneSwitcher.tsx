@@ -6,6 +6,9 @@ import { switchProjectCanvas, useProjectCanvasStore } from '../../project/projec
 import { canvasEpisodeLabel, canvasSceneNumber, groupCanvasEpisodes, type CanvasEpisode } from '../../project/canvasEpisodes'
 import { SceneCreate } from './episodeNavigation/SceneCreate'
 import { ScenePicker } from './episodeNavigation/ScenePicker'
+import { SceneGenerationMark } from './episodeNavigation/SceneGenerationMark'
+import { generationDescription, generationMark } from './episodeNavigation/generationLabels'
+import { useSceneGeneration } from './episodeNavigation/useSceneGeneration'
 import { dockLayout, pickerLayout, revealOffset, sceneChoices, type Choice, type Panel } from './episodeNavigation/navigationModel'
 import { useNewCanvases, useSceneDock, useSceneFolder } from './episodeNavigation/useSceneDock'
 import './canvasSceneSwitcher.css'
@@ -21,6 +24,7 @@ function SceneDock({ availableWidth, projectId }: { availableWidth: number; proj
   const activeId = useProjectCanvasStore(s => s.activeCanvasId)
   const canvases = useProjectCanvasStore(s => s.canvases)
   const groups = useMemo(() => groupCanvasEpisodes(canvases), [canvases])
+  const generation = useSceneGeneration(projectId, activeId, groups)
   const active = canvases.find(entry => entry.id === activeId)
   const current = active ? groups.findIndex(g => g.scenes.includes(active)) : -1
   const currentKey = groups[current]?.key
@@ -28,7 +32,7 @@ function SceneDock({ availableWidth, projectId }: { availableWidth: number; proj
   const [offset, setOffset] = useState(0)
   const root = useRef<HTMLDivElement>(null)
   const wheelAt = useRef(-500)
-  const touchX = useRef<number>()
+  const touchX = useRef<number>(undefined)
   const viaDirectory = panel?.kind === 'directory' || !!panel?.viaDirectory
   const key = panel?.kind === 'directory' ? undefined : panel?.key
   const group = groups.find(g => g.key === key)
@@ -159,11 +163,16 @@ function SceneDock({ availableWidth, projectId }: { availableWidth: number; proj
         const selected = currentKey === episode.key
         const expanded = anchor === episode.key
         const label = labelFor(episode)
-        return <button type="button" key={episode.key} data-episode={episode.key} title={label}
+        const status = generation.episodes.get(episode.key)
+        const mark = generationMark(status)
+        const detail = generationDescription(t, status)
+        return <button type="button" key={episode.key} data-episode={episode.key} title={detail ? label + ' · ' + detail : label}
+          data-generation={mark} aria-description={detail}
           style={{ width: tabWidth }} aria-label={label} aria-current={selected || undefined}
           aria-haspopup="dialog" aria-expanded={expanded}
           onClick={() => expanded ? dismiss() : openEpisode(episode.key)}>
-          <span>{label}</span>{(expanded || selected) && tabWidth >= 72 && label.length < 5 && <IconChevronUp size={12} />}
+          <span>{label}</span>{!mark && (expanded || selected) && tabWidth >= 72 && label.length < 5 && <IconChevronUp size={12} />}
+          <SceneGenerationMark phase={mark} />
         </button>
       })}
       {arrows && <button type="button" className="scene-dock-page" disabled={start + visible >= groups.length} style={{ width: arrowWidth }}
@@ -177,6 +186,7 @@ function SceneDock({ availableWidth, projectId }: { availableWidth: number; proj
       {panel && <div className="canvas-scene-menu" style={{ '--picker-width': menuWidth + 'px' } as React.CSSProperties}>
         {panel.kind === 'create' ? <SceneCreate group={group ?? null} onDismiss={dismiss} onCreated={() => setPanel(undefined)} /> :
           <ScenePicker key={key ?? 'directory'} directory={!key} label={group ? labelFor(group) : t('generationCommon.canvas.scene.episodes')}
+            generation={key ? generation.scenes : generation.episodes}
             choices={choices} width={width} touch={touch} currentKey={key ? activeId : currentKey}
             initialKey={panel.kind === 'directory' ? panel.pageKey : panel.revealId}
             onPick={pick} onCreate={() => setPanel({ kind: 'create', key, viaDirectory })}

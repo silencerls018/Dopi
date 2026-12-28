@@ -79,7 +79,8 @@ function isAbortError(error: unknown): boolean {
 export async function runHermesAgentTurn(
   client: HermesRuntimeClient,
   input: HermesAgentTurnInput,
-  hooks: { emit: (event: HermesAgentTurnEvent) => void; abortSignal?: AbortSignal; onRunStart?: (runId: string) => void;
+  hooks: { emit: (event: HermesAgentTurnEvent) => void; abortSignal?: AbortSignal; onRunStart?: (runId: string, status: string) => void;
+    onRunEnd?: (runId: string, pendingSteer?: string) => void;
     onApproval?: (request: Record<string, unknown>) => Promise<boolean> },
 ): Promise<HermesAgentTurnResult> {
   let runId = "";
@@ -121,10 +122,14 @@ export async function runHermesAgentTurn(
       toolMode: input.toolMode || "disabled",
     }, hooks.abortSignal);
     runId = started.runId;
-    hooks.onRunStart?.(runId);
+    hooks.onRunStart?.(runId, started.status);
     if (hooks.abortSignal?.aborted) stop();
 
     const status = await client.streamRun(runId, async (event) => {
+      if (event.runId && event.runId !== runId) return;
+      if (event.type === 'completed' || event.type === 'failed' || event.type === 'cancelled') {
+        hooks.onRunEnd?.(runId, event.pendingSteer);
+      }
       switch (event.type) {
         case "content":
           // A local preflight response may arrive as several SSE chunks. It is
@@ -162,6 +167,8 @@ export async function runHermesAgentTurn(
       }
     }, hooks.abortSignal);
 
+    if (status.runId !== runId) throw new HermesClientError('invalid-response', 'Hermes 返回了另一个任务的状态。');
+    hooks.onRunEnd?.(runId, status.pendingSteer);
     if (approvalBlocked) {
       throw new HermesClientError(
         "incompatible",
@@ -189,6 +196,7 @@ export async function runHermesAgentTurn(
     if (hooks.abortSignal?.aborted && !isAbortError(error)) throw new DOMException("Aborted", "AbortError");
     throw error;
   } finally {
+    if (runId) hooks.onRunEnd?.(runId);
     guard?.dispose();
     hooks.abortSignal?.removeEventListener("abort", onAbort);
   }

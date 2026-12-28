@@ -32,7 +32,11 @@ export const CANVAS_QUEUE_LIMIT = 20
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && !!value.trim() && value.length <= max && !value.includes('\0')
 
 /** Task reference per conversation and canvas. Older links have a port but no referenceId. */
-export type CanvasAssistantWire = { canvasId: string; nodeId: string; wireSide?: 'left' | 'right'; referenceId?: string }
+export type CanvasAssistantWire = {
+  canvasId: string; nodeId: string; wireSide?: 'left' | 'right'; referenceId?: string
+  /** Only menu handoffs use the chosen pet effect. Direct wires always have an antenna. */
+  petMenu?: true
+}
 
 export function sanitizeCanvasWires(value: unknown): CanvasAssistantWire[] {
   const wires = new Map<string, CanvasAssistantWire>()
@@ -41,13 +45,32 @@ export function sanitizeCanvasWires(value: unknown): CanvasAssistantWire[] {
     const { canvasId, nodeId, wireSide, referenceId } = item
     if (!text(canvasId, 200) || !text(nodeId, 200)) continue
     if (wireSide === undefined ? !text(referenceId, 80) : wireSide !== 'left' && wireSide !== 'right') continue
-    wires.set(canvasId, { canvasId, nodeId, ...(wireSide && { wireSide }), ...(text(referenceId, 80) && { referenceId }) })
+    wires.set(canvasId, { canvasId, nodeId, ...(wireSide && { wireSide }), ...(text(referenceId, 80) && { referenceId }),
+      ...(wireSide && item.petMenu === true && { petMenu: true }) })
   }
   return [...wires.values()]
 }
 
 export function sanitizeCanvasSelection(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((id): id is string => text(id, 200)).slice(0, 20_000) : []
+}
+
+/** Keep only the newest explicitly flagged reply per originating canvas. Old
+ * histories without a flag must never acquire a notification on upgrade. */
+export function sanitizeCanvasUnread(value: unknown, messages: readonly {
+  id: string; role: string; status?: string; canvasRequest?: { canvasId: string }
+}[]): string[] {
+  if (!Array.isArray(value) || !value.length) return []
+  const ids = new Set(value.filter(id => text(id, 200)))
+  const byCanvas = new Map<string, string>()
+  for (let i = 1; i < messages.length; i++) {
+    const request = messages[i - 1], reply = messages[i]
+    const origin = request.role === 'user' && request.canvasRequest?.canvasId
+    if (!origin || reply.role !== 'assistant') continue
+    if (ids.has(reply.id) && (reply.status === 'done' || reply.status === 'error')) byCanvas.set(origin, reply.id)
+    else byCanvas.delete(origin)
+  }
+  return [...byCanvas.values()]
 }
 
 export type BlockingShotTarget = { canvasId: string; nodeId: string }
@@ -161,7 +184,7 @@ function restoreQueueRow(state: CanvasQueuedMessage['state'], error: string | un
       return { state: 'queued' }
     }
   }
-  return { state: 'held', error: error || '已恢复排队消息，点击立刻发送继续。' }
+  return { state: 'held', error: error || '已恢复排队消息，点击立即发送继续。' }
 }
 
 export function sanitizeCanvasQueue(value: unknown, restoring = false, messages: readonly QueueHistoryMessage[] = []): CanvasQueuedMessage[] {

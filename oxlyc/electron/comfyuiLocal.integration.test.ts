@@ -10,7 +10,7 @@
  * 本测证的是**传输契约**（提交格式 + 轮询 + 取产物 URL 的构造），不是模型质量。
  */
 import http from "node:http";
-import type { AddressInfo } from "node:net";
+import { listenCanvasRelay } from "./ai/nativeCanvas/listenCanvasRelay";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -92,13 +92,17 @@ beforeAll(async () => {
     res.writeHead(404);
     res.end();
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const port = await listenCanvasRelay(server, new AbortController().signal);
+  baseUrl = `http://127.0.0.1:${port}`;
 });
 
-afterAll(() => {
-  server?.close();
-  if (mockedUserDataRoot) fs.rmSync(mockedUserDataRoot, { recursive: true, force: true });
+afterAll(async () => {
+  if (server?.listening) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  // Windows may retain a short-lived image handle after a successful download.
+  // Let pending I/O finish between attempts and fail if the handle stays open.
+  if (mockedUserDataRoot) await fs.promises.rm(mockedUserDataRoot, {
+    recursive: true, force: true, maxRetries: 5, retryDelay: 100,
+  });
 });
 
 describe("本地 ComfyUI 传输链（真 HTTP 端到端）", () => {

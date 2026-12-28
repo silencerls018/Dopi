@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { enqueueCanvasPreview, useCanvasPerformanceStore } from './canvasPerformanceStore'
 import { CanvasBitmapImage } from '../workbench/generationCanvas/nodes/CanvasBitmapImage'
 
-export function PerformanceVideoCover({ url, duration, onDimensions }: { url: string; duration?: number; onDimensions: (width: number, height: number, duration?: number) => void }): JSX.Element {
+export function PerformanceVideoCover({ url, duration, onDimensions }: { url: string; duration?: number; onDimensions: (width: number, height: number, duration?: number) => void }): React.JSX.Element {
   const { t } = useTranslation()
   const preview = useCanvasPerformanceStore((state) => state.entries[url])
   React.useEffect(() => enqueueCanvasPreview(url, 'video', true), [url])

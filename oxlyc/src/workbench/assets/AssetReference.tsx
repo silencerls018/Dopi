@@ -88,7 +88,7 @@ export default function AssetReference({
   slots, valuesByKey, occupiedByKey, projectId, videoReferences, openSlotKey, uploadingSlotKey, audioNameForUrl,
   onTogglePicker, onPick, onUpload, onRemove, onInsertMention, onReorder, browseAllRequest = 0,
   compact = false, onEmptyAdd, readOnly = false, onReferenceActivate,
-}: AssetReferenceProps): JSX.Element {
+}: AssetReferenceProps): React.JSX.Element {
   const { t } = useTranslation()
   const dragRef = React.useRef<{ key: string; index: number } | null>(null)
   const pickerAnchorRef = React.useRef<HTMLButtonElement | null>(null)

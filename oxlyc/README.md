@@ -3,8 +3,7 @@
 <p align="center"><strong>Dopi is a desktop app for AI filmmaking. Storyboard, compare takes and add sound on one canvas.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/silencerls018/Dopi/releases/download/v1.0.0/Dopi-win-x64.exe"><strong>Download Dopi 1.0.0 · Windows x64</strong></a> · <a href="https://github.com/silencerls018/Dopi/releases/tag/v1.0.0">Release notes and checksum</a><br>
-  <sub>The installer and app show build 0.19.26. If you already have this build, you can skip the download.</sub><br>
+  <a href="https://github.com/silencerls018/Dopi/releases/download/v1.0.9/Dopi-win-x64.exe"><strong>Download Dopi 1.0.9 · Windows x64</strong></a> · <a href="https://github.com/silencerls018/Dopi/releases/tag/v1.0.9">Release notes and checksum</a><br>
   <a href="#quick-start">Quick start</a> · <a href="#inside-the-canvas">Examples</a> · <a href="#agents-and-platforms">Integrations</a> · <a href="#usage-and-licensing">License</a> · <a href="#feedback-and-contact">Contact</a> · <a href="../README.md">中文</a>
 </p>
 
@@ -16,7 +15,7 @@
   </tr>
 </table>
 
-**New in 1.0.0**　Right-click and drag across the waveform in the local player to loop a section. When trimming audio on the canvas or in the sound library, compare your selection with the original before saving a copy.
+**New in 1.0.9**　Import multiple candidate images at once, switch between outfits and character stages, and edit prompts by skill. Video nodes now leave more room for the prompt.
 
 ![Yilan’s character reference and five connected shots in The Tide Gate](docs/screenshots/canvas-en.jpg)
 
@@ -142,7 +141,7 @@ Open Settings → Models and services. Choose local agents and accounts for apps
 **Images, video and sound.** Make the first frame in RunningHub, animate it in TapNow and record a voiceover with ElevenLabs.
 
 <p align="center">
-  <img src="docs/media/integrations/media-1-en.png" width="276" alt="RunningHub Images, video and 3D · TapNow Images, video and audio · OiiOii Images, video and music · LibTV Image and video generation">
+  <img src="docs/media/integrations/media-1-en.png" width="276" alt="RunningHub Images and video · TapNow Images, video and audio · OiiOii Images, video and music · LibTV Image and video generation">
   <img src="docs/media/integrations/media-2-en.png" width="276" alt="Jimeng AI Video for eligible plans · 6home Images and video · Xiaoyunque Images and videos for comics · Nadou Pro Personal and team workspaces">
   <img src="docs/media/integrations/media-3-en.png" width="276" alt="Flova Text to image and video · Seko Review a plan, then render · Skywork Generate and edit images · ElevenLabs Voiceovers and music">
 </p>

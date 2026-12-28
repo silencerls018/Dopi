@@ -34,6 +34,10 @@ it('distinguishes a missing installation, signed-out account, and failed online 
   expect(network.message).toContain('网络');
   respond(0, '检测到保存的会话，但尚未进行在线验证；当前无法确认登录状态。');
   expect((await probeDoubaoCli()).authenticated).toBe(false);
+  respond(0, 'AUTH_UNAVAILABLE: verification failed');
+  expect((await probeDoubaoCli()).authenticated).toBe(false);
+  respond(0, '登录状态已失效');
+  expect((await probeDoubaoCli()).message).toContain('扫码');
 });
 
 it('verifies the account without returning its identifiers', async () => {
@@ -57,6 +61,8 @@ it('extracts the account-specific model inventory and rejects malformed and sign
   expect(execute.mock.calls[0][2].env).toEqual({ TEST_PROVIDER: 'doubaocli' });
   respond(0, '[]');
   await expect(listDoubaoCliModels()).rejects.toThrow('无法识别');
+  respond(0, JSON.stringify({ is_error: true, error: 'login_required' }));
+  await expect(listDoubaoCliModels()).rejects.toThrow('扫码登录');
   respond(4, '', 'login_required');
   await expect(listDoubaoCliModels()).rejects.toThrow('扫码登录');
 });

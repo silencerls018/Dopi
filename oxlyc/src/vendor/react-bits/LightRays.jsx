@@ -496,6 +496,7 @@ const LightRays = ({
     };
     const onLeave = () => {
       pointer.inside = false;
+      pointer.seen = false;
       wake();
     };
     const onPointerUp = event => {

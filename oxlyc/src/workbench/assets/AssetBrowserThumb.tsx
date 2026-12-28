@@ -11,7 +11,7 @@ import { assetBrowserPreviewProfile } from './assetBrowserPreviewProfile'
 import type { PreviewResult } from '../../../electron/media/previewCacheContract'
 
 /** Both modes reuse existing preview caches; remote sources keep their compatible renderer. */
-export function AssetBrowserThumb({ asset, playSize, active, tileSize = 160 }: { asset: AssetRef; playSize: number; active: boolean; tileSize?: number }): JSX.Element {
+export function AssetBrowserThumb({ asset, playSize, active, tileSize = 160 }: { asset: AssetRef; playSize: number; active: boolean; tileSize?: number }): React.JSX.Element {
   const enabled = useCanvasPerformanceStore((state) => state.enabled)
   if (asset.kind !== 'audio' && parseOxlycLocalAssetUrl(asset.renderUrl)) {
     return <LocalBrowserPreview key={asset.renderUrl} asset={asset} active={active} playSize={playSize} tileSize={tileSize} />
@@ -23,7 +23,7 @@ export function AssetBrowserThumb({ asset, playSize, active, tileSize = 160 }: {
 }
 
 /** Both modes share the reference/hover cache. VirtualAssetGrid bounds mounted tiles. */
-function LocalBrowserPreview({ asset, active, playSize, tileSize }: { asset: AssetRef; active: boolean; playSize: number; tileSize: number }): JSX.Element {
+function LocalBrowserPreview({ asset, active, playSize, tileSize }: { asset: AssetRef; active: boolean; playSize: number; tileSize: number }): React.JSX.Element {
   const { t } = useTranslation()
   const ref = React.useRef<HTMLDivElement>(null)
   const [nearby, setNearby] = React.useState(false)
@@ -51,7 +51,7 @@ function LocalBrowserPreview({ asset, active, playSize, tileSize }: { asset: Ass
   </div>
 }
 
-function BrowserPreview({ asset, playSize, active }: { asset: AssetRef; playSize: number; active: boolean }): JSX.Element {
+function BrowserPreview({ asset, playSize, active }: { asset: AssetRef; playSize: number; active: boolean }): React.JSX.Element {
   const { t } = useTranslation()
   const ref = React.useRef<HTMLDivElement>(null)
   const preview = useCanvasPerformanceStore((state) => state.entries[asset.renderUrl])

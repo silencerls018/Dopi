@@ -7,9 +7,13 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron as electron } from 'playwright'
 import { imageParameterModels } from './drama-generation-parameters.mjs'
+import { seedLibraryLayout, verifyLibraryLayout } from './drama-library-layout.mjs'
+import { seedPickerDirectory, verifyWritingPickerLayout } from './drama-writing-picker-layout.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const require = createRequire(import.meta.url)
+const pickerLayout = process.argv.includes('--skill-layout')
+const layout = pickerLayout || process.argv.includes('--layout')
 const temp = mkdtempSync(path.join(tmpdir(), 'dopi-dossier-'))
 const userData = path.join(temp, 'user')
 const projectId = 'dossier-test'
@@ -19,6 +23,7 @@ const entry = path.join(temp, 'main.cjs')
 const button = (scope, label) => scope.getByRole('button', { name: label, exact: true })
 const errors = []
 mkdirSync(userData)
+if (pickerLayout) seedPickerDirectory(userData)
 const { CURRENT_CATALOG_VERSION } = require(path.join(root, 'dist-electron/catalog/types.js'))
 const stamp = Date.now()
 const vendor = { key: 'drama-fixture-a', name: '离线验收', enabled: true, authType: 'bearer',
@@ -38,6 +43,16 @@ function offlineHarness({ app, ipcMain }, profile) {
   ])
   const handle = ipcMain.handle.bind(ipcMain)
   ipcMain.handle = (channel, handler) => handle(channel, (event, ...args) => {
+    const retry = globalThis.modelRetryFixture
+    if (retry && channel === 'oxlyc:tasks:grant-spend') return { grantId: 'offline-' + ++retry.grants }
+    if (retry && channel === 'oxlyc:tasks:run' && args[0]?.vendor === 'drama-fixture-a' &&
+        args[0].request.kind === 'text_to_image') {
+      const { kind, prompt, extras } = args[0].request
+      retry.requests.push({ model: extras.modelKey, prompt })
+      if (retry.requests.length === 1) return { id: 'denied', kind, status: 'failed',
+        error: 'API 业务失败 [1200000136]: 算力不足', assets: [], raw: {} }
+      return { id: 'complete', kind, status: 'succeeded', assets: [{ type: 'image', url: retry.url }], raw: {} }
+    }
     if (blocked.has(channel)) {
       globalThis.dossierCalls.push(channel)
       throw Error('Offline test blocked ' + channel)
@@ -82,9 +97,13 @@ const watch = page => {
   page.setDefaultTimeout(20000)
   page.on('pageerror', error => errors.push(error.message))
 }
-async function capture(file) {
+async function capture(file, rect) {
   const win = await app.browserWindow(current)
-  const image = await win.evaluate(async w => (await w.capturePage()).toPNG().toString('base64'))
+  const image = await win.evaluate(async (w, region) => {
+    const scale = w.webContents.getZoomFactor()
+    const area = region && Object.fromEntries(Object.entries(region).map(([key, value]) => [key, Math.round(value * scale)]))
+    return (await w.capturePage(area)).toPNG().toString('base64')
+  }, rect)
   writeFileSync(path.join(temp, file + '.png'), Buffer.from(image, 'base64'))
 }
 
@@ -130,7 +149,9 @@ async function openLibrary() {
     for (const key of ['oxlyc:splash:v1', 'oxlyc:journey-tour:v1']) localStorage.setItem(key, 'seen')
     location.hash = '/studio'
   }, { id: projectId, samples })
+  if (layout) await page.evaluate(scheme => localStorage.setItem('oxlyc-color-scheme', scheme), process.argv.includes('--light') ? 'light' : 'dark')
   await page.reload()
+  if (layout) await seedLibraryLayout(page, projectId, root, pickerLayout)
   await page.locator('[data-project-card] .library-project-cover').click()
   await page.locator('.workbench-shell__body[aria-busy="false"]').waitFor()
   await button(page, '画布').click()
@@ -140,7 +161,7 @@ async function openLibrary() {
   const lib = child.locator('dialog.drama-workspace')
   await lib.waitFor()
   const read = () => page.evaluate(async id => (await window.oxlycDesktop.dramaAssets.read(id)).document, projectId)
-  assert.equal(await read(), null)
+  if (!layout) assert.equal(await read(), null)
   return { child, lib, read }
 }
 
@@ -186,10 +207,12 @@ async function verifySkills(lib) {
   const skill = saved => choices.locator('button').filter({ has: lib.page().locator('span[data-saved="' + saved + '"]') }).first()
   const output = body.locator('.drama-studio-text')
   const text = output.filter({ hasText: prompt })
-  await skill(true).filter({ hasText: '已有提示词' }).waitFor()
-  await skill(false).filter({ hasText: '暂无提示词' }).waitFor()
-  if (!await chosen(true).isVisible()) await skill(true).click()
   await text.waitFor()
+  await body.getByText('手动编辑的提示词', { exact: true }).waitFor()
+  assert.equal(await choices.getByRole('button', { name: /直接用资产词|沿用当前提示词/ }).count(), 0)
+  assert.equal(await choices.locator('button[aria-pressed=true]').count(), 0)
+  await skill(false).filter({ hasText: '暂无提示词' }).waitFor()
+  assert.equal(await skill(false).locator('.writing-prompt-status svg').count(), 0)
   await skill(false).click()
   await chosen(false).waitFor()
   await text.waitFor({ state: 'hidden' })
@@ -203,8 +226,22 @@ async function verifySkills(lib) {
   await button(edit, '保存提示词').click()
   await output.getByText('User authored, plain text.', { exact: true }).waitFor()
   assert.equal(await body.locator('.dp-palette-quick').count(), 0)
-  await choices.getByRole('button', { name: /直接用资产词/ }).click()
-  await chosen(true).waitFor()
+  await chosen(true).filter({ hasText: '已有提示词' }).locator('svg').waitFor()
+  await button(body, '查看原提示词').click()
+  await text.waitFor()
+  await skill(true).locator('.writing-prompt-status svg').waitFor()
+  assert.equal(await choices.locator('button[aria-pressed=true]').count(), 0)
+  assert.ok(await skill(true).locator('.writing-prompt-status').evaluate(el => {
+    const probe = document.createElement('span')
+    probe.style.color = 'var(--oxlyc-media-success)'
+    el.append(probe)
+    const ok = getComputedStyle(el).color === getComputedStyle(probe).color && Number(getComputedStyle(el).fontWeight) >= 600
+    probe.remove()
+    return ok
+  }), 'Saved prompts must remain green and bold when not selected')
+  await skill(true).click()
+  await output.getByText('User authored, plain text.', { exact: true }).waitFor()
+  await button(body, '查看原提示词').click()
   await text.waitFor()
   console.log('PASS saved text, empty Skill and restoration')
 }
@@ -363,23 +400,49 @@ async function verifyReferencePicker(lib, read) {
 }
 
 async function verifyViews(child, lib, read) {
-  await button(lib, '资产列表').click()
+  assert.deepEqual(await lib.locator('.drama-view-switch button').allTextContents(), ['资产档案', '按场制作', '人物关系'])
+  await lib.locator('.dd-search input').fill(name)
+  await button(lib, '总览').click()
+  assert.equal(await lib.getByLabel('搜索资产', { exact: true }).inputValue(), name)
+  await button(lib, '批量制作').click()
+  await button(lib, '全选筛选结果').click()
+  assert.equal(await lib.locator('.drama-writing-target input:checked').count(), 1)
+  await button(lib, '批量写词').click()
+  await lib.locator('.rewrite-bar').getByText('开始写词（1）').waitFor()
+  assert.equal(await lib.locator('.rewrite-bar').getByText('全选筛选结果').count(), 0)
+  await button(lib, '返回选择').click()
+  await button(lib, '退出批量').click()
+  await lib.locator('.character-wardrobe').getByText(name).first().waitFor()
+  await button(lib, '按造型').click()
   await lib.locator('.drama-asset-list').getByText(name, { exact: false }).first().waitFor()
   const before = await read()
   const first = before.library.assets[0].id
   await lib.locator('.drama-asset-list .drama-name').filter({ hasText: name }).first().click()
-  const details = lib.locator('.drama-inspector')
-  await button(details, '添加候选图').click()
-  const picker = details.locator('.drama-asset-gallery')
+  await lib.locator('.dd-header h2').filter({ hasText: name }).waitFor()
+  assert.equal(await lib.locator('.dd-search input').inputValue(), name)
+  await lib.locator('.dd-search input').fill('')
+  await button(lib, '从项目素材选择').click()
+  const picker = lib.locator('.drama-asset-gallery')
   for (const item of ['项目参考图 B.jpg', '次场造型']) await picker.locator('[data-asset-picker-item]').filter({ hasText: item }).click()
   await button(picker, '添加 2 张候选图').click()
   await picker.waitFor({ state: 'detached' })
   const after = (await read()).generation[first]
   assert.deepEqual(after.selected, before.generation[first].selected)
   assert.deepEqual(after.history.slice(0, 2).map(item => item.name), ['次场造型', '项目参考图 B.jpg'])
+  const hero = lib.locator('.drama-studio-hero')
+  await hero.getByText('候选图').waitFor()
+  const thumbnail = await hero.locator('img').getAttribute('src')
+  await button(lib, '管理资产').click()
+  const details = lib.locator('.drama-inspector')
+  await details.getByLabel('资产名称').waitFor()
+  assert.equal(await details.getByRole('button', { name: /添加候选图|编辑用词|生成图片|再生成候选图|选为定稿/ }).count(), 0)
   await button(details, '关闭资产详情').click()
-  console.log('PASS shared project picker in manual entry and list inspector')
-  await button(lib, '资产档案').click()
+  assert.equal(await hero.locator('img').getAttribute('src'), thumbnail)
+  const approved = lib.locator('.drama-studio-thumbs button:has(svg)')
+  assert.equal(await approved.count(), 1)
+  assert.equal(await approved.locator('img').getAttribute('src'), after.selected.url)
+  await approved.click()
+  console.log('PASS overview, batch selection and shared project picker in the dossier')
   await lib.locator('.drama-studio-hero').getByText(/已定稿/).waitFor()
   await button(lib, '全剧视觉设定').click()
   const profile = child.getByRole('dialog', { name: '全剧视觉设定', exact: true })
@@ -441,8 +504,8 @@ async function verifyEditing(child, lib, read) {
   await capture('advanced')
   await button(advanced, '关闭').first().click()
   await advanced.waitFor({ state: 'detached' })
-  await button(lib, '资产列表').click()
-  await button(lib, '资产档案').click()
+  await button(lib, '总览').click()
+  await button(lib, '详情').click()
   await output.filter({ hasText: body }).waitFor()
   await button(current, '三视图').click()
   const sheet = lib.locator('.drama-batch-sheet')
@@ -489,15 +552,78 @@ async function verifyEditing(child, lib, read) {
   console.log('PASS compact independent library window')
 }
 
-try {
-  const { child, lib, read } = await openLibrary()
-  const id = await addAsset(lib, read)
+async function verifyModelRetry(lib, read, id, advanced) {
+  const body = lib.locator('.drama-dossier-content')
+  const output = body.locator('.drama-studio-output')
+  const generate = button(output, '生成图片')
+  const select = async name => {
+    await output.locator('.node-inline-composer__model').click()
+    await lib.locator('.drama-parameter-popovers').getByRole('option', { name }).click()
+  }
+  const url = await app.firstWindow().then(page => page.evaluate(async ({ projectId, bytes }) =>
+    (await window.oxlycDesktop.dramaAssets.image(projectId, '换模型重试.png', Uint8Array.from(bytes).buffer)).url,
+  { projectId, bytes: Array.from(readFileSync(path.join(root, 'resources/window-icons/drama-library.png'))) }))
+  await app.evaluate((_, url) => { globalThis.modelRetryFixture = { url, requests: [], grants: 0 } }, url)
+  const fixture = () => app.evaluate(() => globalThis.modelRetryFixture)
+  await select(/参数验收单图/)
+  const position = await body.evaluate(el => el.getBoundingClientRect().top)
+  await generate.click()
+  await body.getByRole('alert').filter({ hasText: '算力不足' }).waitFor()
+  assert.equal(await body.evaluate(el => el.getBoundingClientRect().top), position, 'Batch feedback should not push down the dossier')
+  const doc = await read()
+  const failed = doc.generation[id]
+  assert.equal(failed.status, 'failed')
+  assert.deepEqual(doc.generationBatches[failed.batchId].remaining, [id])
+  await select(/参数验收 Lib Image/)
+  await generate.waitFor()
+  await generate.scrollIntoViewIfNeeded()
+  await capture('retry-model')
+  const before = await fixture()
+  assert.equal(before.requests.length, 1, 'Changing the model must never submit a task')
+  assert.equal(await generate.isDisabled(), false, 'Retry is blocked: ' + await generate.getAttribute('title'))
+  if (advanced) {
+    await button(body, '换装与高级生成').click()
+    const sheet = lib.locator('.drama-batch-sheet')
+    const direct = sheet.locator('[data-direct-generation]')
+    await direct.waitFor()
+    await capture('retry-advanced')
+    await direct.click()
+    await sheet.waitFor({ state: 'detached' })
+    await lib.getByText(/本批已出图 1 项/).first().waitFor()
+  } else {
+    await generate.click()
+    await body.getByText('生成完成，图片已保存在当前资产。', { exact: true }).waitFor()
+  }
+  const done = await read()
+  const result = await fixture()
+  assert.equal(result.grants, 2)
+  assert.deepEqual(result.requests.map(r => r.model), ['drama-flat-image', 'lib-image-2.5-s'])
+  assert.ok(result.requests.every(r => r.prompt.includes(prompt)))
+  assert.equal(done.generation[id].history.length, 1)
+  assert.ok(!done.generation[id].error)
+  assert.deepEqual(done.generationBatches, {})
+  console.log('PASS rejected image → change model → single successful retry', result.requests.map(r => r.model))
+}
+
+async function verifyDossier(child, lib, read, id) {
   await verifySkills(lib)
   await verifyGallery(lib, read, id)
   await verifyProjectGallery(lib, read, id)
   await verifyReferencePicker(lib, read)
   await verifyViews(child, lib, read)
   await verifyEditing(child, lib, read)
+}
+
+try {
+  const { child, lib, read } = await openLibrary()
+  if (pickerLayout) await verifyWritingPickerLayout({ app, child, lib, capture, projectId, userData })
+  else if (layout) await verifyLibraryLayout({ app, child, lib, capture })
+  else {
+    const id = await addAsset(lib, read)
+    const advanced = process.argv.includes('--advanced-retry')
+    if (advanced || process.argv.includes('--model-retry')) await verifyModelRetry(lib, read, id, advanced)
+    else await verifyDossier(child, lib, read, id)
+  }
   assert.deepEqual(errors, [])
   assert.deepEqual(await app.evaluate(() => globalThis.dossierCalls), [], 'No paid operations allowed')
   console.log('PASS offline dossier desktop test')

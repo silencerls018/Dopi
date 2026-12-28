@@ -27,6 +27,7 @@ await withProductionFixture('tests/ux/canvas-foliage.fixture.tsx', 'canvas-light
   const open = async () => {
     await page.locator('[data-canvas-appearance-trigger]').click()
     await menu.waitFor()
+    await menu.locator('[data-appearance-tab=light]').click()
   }
   const close = async () => {
     await page.getByRole('button', { name: '关闭画布设置' }).click()
@@ -189,8 +190,12 @@ await withProductionFixture('tests/ux/canvas-foliage.fixture.tsx', 'canvas-light
   await poster.evaluate(img => img.decode())
   assert.equal(await scene.locator('canvas').count(), 0)
   await choose('silk')
+  await menu.locator('[data-appearance-tab=motion]').click()
+  assert.equal(await scene.getAttribute('data-light-scene'), 'silk')
   await menu.getByRole('radio', { name: '关闭', exact: true }).click()
   await scene.waitFor({ state: 'detached' })
+  await menu.locator('[data-appearance-tab=light]').click()
+  assert.equal(await menu.locator('[data-light-option]').count(), scenes.length)
   assert.equal(await slider.count(), 0)
   assert.equal(await page.evaluate(() => interactionTest.audit.generationRequests), 0)
   console.log('PASS 10 light scenes: switching, shader tracking on blank space only, per-effect preferences, reset, drag, connect, marquee, pan, still, performance mode, GPU fallback')

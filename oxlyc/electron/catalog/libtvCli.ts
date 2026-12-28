@@ -139,9 +139,9 @@ export function mapLibtvParamsToSchema(
   const settingsValues: Record<string, LibtvParamValue> = {};
   const advancedValues: Record<string, LibtvParamValue> = {};
   const resolved = { ...params };
-  if (nodeType === "image") {
-    const sizing = libtvImageSizing(schema, resolved.ratio, resolved.output_format);
-    if ((isImagePortraitRatio(resolved.ratio) || resolved.ratio === "auto") && !sizing.native) {
+  const sizing = nodeType === "image" ? libtvImageSizing(schema, resolved.ratio, resolved.output_format) : undefined;
+  if (sizing) {
+    if ((isImagePortraitRatio(resolved.ratio) || resolved.ratio === "auto") && !sizing.native && !sizing.passThroughRatio) {
       throw new Error(`LibTV 当前模型不支持所选比例 ${resolved.ratio}，请重新选择比例后再生成。`);
     }
     if (sizing.lockResolution) delete resolved.resolution;
@@ -165,8 +165,8 @@ export function mapLibtvParamsToSchema(
     if (!rawProperty) continue;
     const property = Array.isArray(rawProperty) ? { enum: rawProperty } : rawProperty;
     const allowed = schemaEnumValues(property.enum);
-    // 老节点可能保存着上一个模型的枚举值。当前 schema 不接受时丢弃，让 LibTV 使用当前模型默认值。
-    if (allowed && !allowed.has(value)) continue;
+    // 指定的图片比例交给 LibTV 校验，其余字段仍过滤老节点遗留的无效枚举值。
+    if (allowed && !allowed.has(value) && !(key === "ratio" && sizing?.passThroughRatio)) continue;
     const wireKey = String(property.originalField ?? key);
     if (settings.has(key)) settingsValues[wireKey] = value;
     else if (advancedSettings.has(key)) advancedValues[wireKey] = value;

@@ -1,7 +1,7 @@
 // 生成画布控件辨识与比例连续性 R13 走查。
 //
 // 真 Electron + 真构建产物，隔离 userData / projects，不触发任何生成请求（零额度）。
-// 验证：8 个节点入口及 tooltip、自动比例本地化、面积守恒、composer/触发器/浮层不漂移、
+// 验证：画布右键创建菜单及无障碍名称、自动比例本地化、面积守恒、composer/触发器/浮层不漂移、
 //       1–4 张显式选择、任务/辅助/配置/主动作分组，以及深浅色与紧凑宽度截图。
 //
 // 用法：pnpm run build && node tests/ux/canvas-control-clarity.walk.mjs
@@ -94,7 +94,7 @@ async function ensureGenerationWorkspace() {
   const generation = getWin().getByRole('button', { name: '画布', exact: true }).first()
   await generation.waitFor({ timeout: 8000 })
   await generation.click()
-  await getWin().locator('.generation-canvas-v2-toolbar').waitFor({ timeout: 8000 })
+  await getWin().locator('.canvas-loading-boundary[aria-busy="false"]').waitFor({ timeout: 8000 })
 }
 
 async function ensureParameterPanel(composer) {
@@ -186,27 +186,23 @@ try {
   await resize(1600, 1000)
   await ensureGenerationWorkspace()
 
-  // ① 左侧栏：8 个入口直接可见，没有省略号，悬浮名称完整。
-  const toolbar = getWin().locator('.generation-canvas-v2-toolbar').first()
+  // ① 分镜画布右键菜单只提供当前可创建的节点，显示名称与无障碍名称一致。
+  const stage = getWin().locator('.generation-canvas-v2__stage')
+  await stage.click({ button: 'right', position: { x: 180, y: 210 } })
+  const toolbar = getWin().locator('.generation-canvas-v2__context-node-menu')
+  await toolbar.waitFor({ timeout: 5000 })
   const expectedTools = [
-    ['text', '文本节点'],
-    ['image', '图片节点'],
-    ['video', '视频节点'],
-    ['audio', '声音节点'],
-    ['model3d', '3D 模型节点'],
-    ['whiteboard', '画板节点'],
-    ['panorama', '全景图节点'],
+    ['text', '文本'], ['image', '图片'], ['video', '视频'], ['audio', '声音'], ['whiteboard', '画板'],
+    ['cthink', '创建 C-Think AI'], ['comfyui', 'ComfyUI 工作流'],
   ]
   const toolButtons = toolbar.locator('[data-node-kind]')
-  assert((await toolButtons.count()) === expectedTools.length, '左侧 8 个节点入口全部直接可见')
-  assert((await toolbar.locator('[aria-label*="更多"], [aria-label*="省略"]').count()) === 0, '左侧栏没有省略号创建入口')
-  for (const [kind, tooltipText] of expectedTools) {
+  assert((await toolButtons.count()) === expectedTools.length, '创建菜单只包含受支持的节点')
+  for (const [kind, label] of expectedTools) {
     const button = toolbar.locator(`[data-node-kind="${kind}"]`)
-    assert(await button.isVisible(), `${tooltipText}入口可见`)
+    assert(await button.isVisible(), `${label}入口可见`)
     await button.focus()
-    const tooltip = getWin().locator('[role="tooltip"]', { hasText: tooltipText }).last()
-    await tooltip.waitFor({ timeout: 2400 })
-    assert((await tooltip.textContent())?.trim() === tooltipText, `${tooltipText}悬浮/聚焦名称正确`)
+    assert((await button.textContent())?.trim() === label, `${label}名称正确`)
+    assert((await button.getAttribute('aria-label')) === `添加${label}节点`, `${label}无障碍名称正确`)
   }
 
   // ② 新建图像节点并打开真实参数面板。

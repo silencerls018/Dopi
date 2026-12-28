@@ -35,7 +35,7 @@ export function CustomVendorManage({
   authType,
   modelCount,
   onChanged,
-}: CustomVendorManageProps): JSX.Element {
+}: CustomVendorManageProps): React.JSX.Element {
   const { t } = useTranslation()
   const [keyEditing, setKeyEditing] = React.useState(!hasApiKey)
   const [keyDraft, setKeyDraft] = React.useState('')

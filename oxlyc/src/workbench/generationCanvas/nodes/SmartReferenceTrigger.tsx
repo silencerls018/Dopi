@@ -13,12 +13,13 @@ type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
   compact?: boolean
   busy?: boolean
   animated?: boolean
+  expanded?: boolean
 }
 
-export function SmartReferenceTrigger({ node, buttonRef, compact = false, busy = false, animated = false, onClick, ...props }: Props): JSX.Element {
+export function SmartReferenceTrigger({ node, buttonRef, compact = false, busy = false, animated = false, expanded, onClick, ...props }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const enabled = useCanvasComposerPreference(state => state.automaticReferences)
-  const timer = useRef<ReturnType<typeof setTimeout>>()
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const toggled = useRef(false)
   const cancel = () => clearTimeout(timer.current)
   useEffect(() => cancel, [node.id])
@@ -38,7 +39,7 @@ export function SmartReferenceTrigger({ node, buttonRef, compact = false, busy =
     }, 3000)
   }
   return <button type="button" ref={buttonRef} {...props}
-    data-smart-reference-trigger data-automatic={enabled} aria-pressed={enabled}
+    data-smart-reference-trigger data-automatic={enabled} aria-pressed={enabled} aria-busy={busy}
     aria-label={t('generationCommon.composer.magicReference')}
     title={t('generationCommon.composer.magicReferenceHint')}
     disabled={props.disabled || node.locked}
@@ -54,5 +55,6 @@ export function SmartReferenceTrigger({ node, buttonRef, compact = false, busy =
     }}
     className={cn(compact ? 'node-inline-composer__smart' : 'generation-canvas-v2-node__magic-reference-button', busy && 'is-busy')}>
     <SemanticDotIcon kind="lightning" size={compact ? 14 : 18} active={animated && !busy && !props.disabled} />
+    {expanded && <span className="expanded-prompt__action-label">{t('generationCommon.composer.magicReference')}</span>}
   </button>
 }

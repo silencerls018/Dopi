@@ -4,6 +4,10 @@ import { observeLightPointer } from './pointer'
 
 const COVER = '[data-canvas-orb-board], [role="dialog"][aria-modal="true"], .workbench-generation[data-media-preview-open="true"]'
 const INPUT = 'input, textarea, select, [contenteditable="true"]'
+// Allow for rAF timestamp rounding at 60/120 Hz. Keep the gesture interval
+// within the 50 ms simulation step used by most of the effects.
+const NORMAL_INTERVAL = 31
+const GESTURE_INTERVAL = 48
 
 export type Playback = { follow: boolean; paused: boolean }
 
@@ -18,7 +22,7 @@ export function createRuntime(
   ready: () => void,
   fail: (error: unknown) => void,
 ) {
-  const pointer = observeLightPointer(stage, mode, () => playback.follow && !playback.paused, signal)
+  const pointer = observeLightPointer(stage, mode, () => playback.follow && !playback.paused, signal, wake)
   let pending: FrameRequestCallback | undefined
   let frame = 0, timer = 0, ticket = 0, last = 0, nextCheck = 0
   let covered = false, painted = false
@@ -30,7 +34,7 @@ export function createRuntime(
   }
 
   function wake() {
-    if (signal.aborted || !pending || frame || timer || document.hidden) return
+    if (signal.aborted || (!pending && !pointer.moving()) || frame || timer || document.hidden) return
     if (painted && (!document.hasFocus() || playback.paused)) return
     frame = requestAnimationFrame(draw)
   }
@@ -44,18 +48,24 @@ export function createRuntime(
 
   function draw(now: number) {
     frame = 0
-    if (!pending || signal.aborted || document.hidden) return
+    if (signal.aborted || document.hidden) return
     if (now >= nextCheck) {
       covered = !!document.querySelector(COVER)
       nextCheck = now + 240
     }
-    const focused = document.activeElement
-    const editing = focused?.matches(INPUT) && stage.contains(focused)
-    if (painted && (covered || editing || pointer.blocked())) {
-      timer = window.setTimeout(() => { timer = 0; wake() }, covered ? 250 : 80)
+    if (painted && covered) {
+      pointer.leave()
+      timer = window.setTimeout(() => { timer = 0; wake() }, 250)
       return
     }
-    if (last && now - last < 31) return wake()
+    const focused = document.activeElement
+    const editing = focused?.matches(INPUT) && stage.contains(focused)
+    const busy = pointer.gestureActive() || editing
+    if (editing) pointer.leave()
+    if (last && now - last < (busy ? GESTURE_INTERVAL : NORMAL_INTERVAL)) return wake()
+    // Advancing the pointer can wake a sleeping effect such as Dot Grid.
+    pointer.step(now)
+    if (!pending) return wake()
     last = now
     const callback = pending
     pending = undefined

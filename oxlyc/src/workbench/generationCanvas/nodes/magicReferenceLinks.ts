@@ -21,6 +21,8 @@ type TemplateSource = { id: string; canvasId: string; nodeId: string; names: str
 export type ProjectReferenceCandidate = {
   projectId?: string
   publishedCardId?: string
+  /** Stable owner for a numbered historical file in the library. */
+  sourceAssetId?: string
   /** A library base card whose published reference file is also its approved image. */
   approvedBaseCardId?: string
   /** Present only in the explicit role picker. The file's physical location can differ from its scene. */
@@ -70,6 +72,8 @@ export type MagicReferenceIntent = {
   sceneLook?: 'unique' | 'choose'
   /** The effective source shown as connected in the manual picker. */
   connectedKey?: string
+  /** Older upload without a chip, alongside this card's explicitly referenced final. */
+  extraVersion?: { cardId: string; index: number }
   /** 音色参考行只把 @名称替换成引用 Chip，角色名已在行首，不再重复。 */
   retainName?: boolean
 }
@@ -115,7 +119,7 @@ function candidatesFromNodes(
     if (typeof referenceTag === 'string' && referenceTag.startsWith('@') && referenceTag.length > 1) aliases.push(referenceTag.slice(1))
     return [{
       key: `${canvasId}:${node.id}:${url}`,
-      ...(match && { publishedCardId: match.card.id, publishedImageVersionId: match.card.imageVersionId }),
+      ...(match && { publishedCardId: match.card.id, sourceAssetId: match.card.sourceAssetId, publishedImageVersionId: match.card.imageVersionId }),
       ...(match && !match.card.sourceAssetId && match.card.finalImageUrl === url && !node.meta?.canvasTitleOverride && {
         approvedBaseCardId: match.card.id,
       }),
@@ -197,7 +201,7 @@ export function buildProjectReferenceCandidates(input: {
       return [{
         key: `project-assets:${card?.id || asset.id}:${url}`,
         canvasId: 'project-assets',
-        ...(card && { publishedCardId: card.id, publishedImageVersionId: card.imageVersionId }),
+        ...(card && { publishedCardId: card.id, sourceAssetId: card.sourceAssetId, publishedImageVersionId: card.imageVersionId }),
         ...(card && !card.sourceAssetId && card.finalImageUrl === url && { approvedBaseCardId: card.id }),
         canvasName: sceneName || input.projectAssetsLabel || 'Project assets',
         nodeId: synthetic.id,
@@ -309,9 +313,15 @@ export function choicesForReferenceUrl(url: string, candidates: readonly Project
   const anchor = sameUrl.find(row => row.nodeId === bound?.nodeId && row.canvasId === bound.canvasId) || sameUrl[0]
   const name = bound?.name || anchor?.title || ''
   const normalized = normalizeName(name)
+  // Untitled outputs share their media type, not their identity.
+  if (isDefaultImageName(name) && (!anchor || anchor.assetKind === 'image')) return { name, candidates: sameUrl }
   const choices = normalized ? candidates.filter(candidate => candidate === anchor ||
     [candidate.title, ...(candidate.aliases || [])].some(alias => normalizeName(alias) === normalized)) : sameUrl
   return { name, candidates: choices }
+}
+
+export function isDefaultImageName(name: string): boolean {
+  return /^(?:图片|图像|image|photo|picture)$/iu.test(name.normalize('NFKC').trim())
 }
 
 /**
@@ -457,6 +467,11 @@ export function findMagicReferenceIntents(
   if (targetKind === 'video') for (const referenceBlock of referenceBlocks) {
     // Explicit shot materials and authored "@name name: description" rows can precede their files.
     const section = prompt.slice(referenceBlock.start, referenceBlock.end)
+    // A former direct file can be restored as "@图片 <caption>" after its source changes.
+    // Keep it addressable even if the last untitled node has since been deleted.
+    for (const match of section.matchAll(/^[ \t]*(?:[-*+][ \t]+)?@([^\s@]+)[ \t]+/gmu)) {
+      if (isDefaultImageName(match[1]) && !byName.has(match[1])) byName.set(match[1], [])
+    }
     const declarations = section.matchAll(/^[\t ]*(?:[-*+][\t ]+)?@([^\r\n@：:]+?)[\t ]+\1[\t ]*[：:]/gmu)
     for (const name of ['分镜', '分镜图', '站位', '站位图', ...Array.from(declarations, match => match[1])]) {
       if (!byName.has(name)) byName.set(name, [])

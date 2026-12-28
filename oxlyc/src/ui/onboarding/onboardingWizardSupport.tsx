@@ -7,7 +7,7 @@
 import React from 'react'
 import { Stack, Text } from '@mantine/core'
 
-export function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }): JSX.Element {
+export function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }): React.JSX.Element {
   return (
     <Stack gap={4}>
       <Text size="sm" c="var(--oxlyc-ink)">{label}</Text>

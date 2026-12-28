@@ -8,20 +8,18 @@ describe('canvas toolbar node model', () => {
       'image',
       'video',
       'audio',
-      'model3d',
       'whiteboard',
-      'panorama',
       'cthink',
       'comfyui',
     ])
   })
 
-  it('separates C-Think, core media and spatial tools without an overflow group', () => {
-    expect(CANVAS_TOOLBAR_NODE_GROUPS).toHaveLength(3)
-    expect(CANVAS_TOOLBAR_NODE_GROUPS[2]).toEqual(['cthink', 'comfyui'])
-    expect(CANVAS_TOOLBAR_NODE_GROUPS[0]).toEqual(['text', 'image', 'video', 'audio'])
-    expect(CANVAS_TOOLBAR_NODE_GROUPS[1]).toEqual(['model3d', 'whiteboard', 'panorama'])
-    expect(canvasToolbarNodeKinds()).not.toContain('scene3d')
+  it('separates common tools from workflows and leaves out legacy nodes', () => {
+    expect(CANVAS_TOOLBAR_NODE_GROUPS).toEqual([
+      ['text', 'image', 'video', 'audio', 'whiteboard'],
+      ['cthink', 'comfyui'],
+    ])
+    for (const kind of ['panorama', 'scene3d', 'model3d']) expect(canvasToolbarNodeKinds()).not.toContain(kind)
     expect(canvasToolbarNodeKinds()).not.toContain('more')
   })
 })

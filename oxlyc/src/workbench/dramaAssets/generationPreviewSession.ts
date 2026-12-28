@@ -11,10 +11,12 @@ import { buildCharacterGroups } from './characterLooks'
 import { dramaReferenceInputs, type DramaReferenceOverrides } from './generationReferences'
 import { cleanSkillWriting } from './writingReport'
 import { imagePromptBody } from './imagePromptBody'
-import { matchesPreviewTarget, type PreviewTarget } from './generationPreviewTarget'
+import { matchesPreviewTarget, withinPreviewSelection, type PreviewTarget } from './generationPreviewTarget'
 import { mapPendingImageWritings, pendingImageWritings, removePendingImageWriting, startPendingImageWriting } from './generationPreviewStore'
 
 export type DramaGenerationReview = {
+  aspectByAsset?: import('./assetImageAspect').AssetAspectPatches
+  aspectMessage?: string
   stale?: boolean
   projectPlan?: DramaGenerationPlan
   imagesPerAsset?: number
@@ -88,6 +90,7 @@ function sameSavedValue(left: unknown, right: unknown) {
 export type DramaGenerationPreviewContext = {
   imagePromptLanguage?: DramaPromptLanguage
   projectMissing?: boolean
+  selectionOnly?: boolean
   overview?: boolean
   referenceOverrides?: DramaReferenceOverrides
   outfitReferences?: DramaReferenceOverrides
@@ -107,6 +110,7 @@ export type DramaGenerationPreviewContext = {
   writer?: DramaExecutionSelection
   projectDefault?: string
   imageMeta?: Record<string, unknown>
+  manualAspect?: boolean
   versionPrompt?: StoredImagePrompt
   versionDraft?: ImagePromptText
   target: DramaGenerationReview['target']
@@ -148,6 +152,7 @@ const idle: PreviewState = { status: 'idle', progress: '' }
 
 export function previewForTarget(state: PreviewState, target?: PreviewTarget): PreviewState {
   if (!state.context || !target || !matchesPreviewTarget(state.context, target)) return idle
+  if (!withinPreviewSelection(state.context, state.review?.writing.keys())) return idle
   // A single-asset studio cannot restore another asset through a stale selection.
   if (!target.projectMissing && target.initialIds.length === 1 &&
       (state.context.ids.length !== 1 || state.context.ids[0] !== target.initialIds[0])) return idle
@@ -168,6 +173,12 @@ class DramaGenerationPreviewSession {
   restore(saved: PendingImageWriting, doc: LibraryDocument) {
     if (!this.pendingId && this.state.status === 'idle') {
       this.pendingId = saved.id
+      if (!withinPreviewSelection(saved.context, saved.ready?.prompts.map(([id]) => id))) {
+        const ids = saved.context.ids.filter(id => saved.context.initialIds.includes(id))
+        const context = { ...saved.context, ids: ids.length ? ids : saved.context.initialIds }
+        this.publish({ status: 'failed', context, progress: '', error: '资产范围已变化，请重新预览提示词。' })
+        return
+      }
       this.publish({ status: 'failed', context: saved.context, progress: '',
         error: '上次预览已中断，继续时会复用已保存且设置相同的提示词。' })
       if (saved.ready) void this.restoreReview(saved, doc).catch(() => {
@@ -215,7 +226,7 @@ class DramaGenerationPreviewSession {
   start = (context: DramaGenerationPreviewContext, write: WritePreview): boolean => {
     if (this.state.status === 'running' || this.state.status === 'ready') return false
     const existing = this.owner.activeForTarget(context)
-    if (!matchesPreviewTarget(this.target, context) || (existing && existing !== this)) return false
+    if (!matchesPreviewTarget(this.target, context) || !withinPreviewSelection(context) || (existing && existing !== this)) return false
     const run = new AbortController()
     this.active = run
     const onStatus = (progress: string) => {
@@ -246,6 +257,7 @@ class DramaGenerationPreviewSession {
       run.signal.throwIfAborted()
       const review = await write(run.signal, onStatus)
       run.signal.throwIfAborted()
+      if (!withinPreviewSelection(context, review.writing.keys())) throw new Error('资产范围已变化，请重新预览提示词。')
       if (this.library) {
         const { document, writing, ...options } = review
         const ready = { ...options, basis: await reviewBasis(document, new Set(writing.keys()), options), prompts: [...writing] }

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  CANVAS_BACKGROUND_COLORS,
   CANVAS_BACKGROUND_COLOR_VALUES,
   DEFAULT_CANVAS_APPEARANCE,
   normalizeCanvasAppearance,
@@ -8,12 +9,36 @@ import {
   isStarfieldActive,
   setCanvasEndTimeBackground,
   vesperCloudBrightness,
+  vesperFlight,
 } from './canvasAppearancePreference'
 
 describe('canvasAppearancePreference', () => {
   it.each(['nebula', 'vesper', 'vesperCloud'])('restores %s as a distinct background after an upgrade', starfieldStyle => {
     const saved = { style: 'grid', color: 'coolGray', starfield: true, starfieldStyle }
     expect(normalizeCanvasAppearance(saved)).toEqual(saved)
+  })
+  it('enables deep space flight only after opting in and keeps brightness independent', () => {
+    const key = 'oxlyc.canvas-light.v1.vesperCloud.flight'
+    const data = new Map([['oxlyc.canvas-light.v1.vesperCloud.brightness', '74']])
+    vi.stubGlobal('window', { localStorage: {
+      getItem: (name: string) => data.get(name) ?? null,
+      setItem: (name: string, value: string) => data.set(name, value),
+    } })
+    try {
+      expect(vesperFlight.read()).toBe(false)
+      expect(data.has(key)).toBe(false)
+      data.set(key, 'invalid')
+      expect(vesperFlight.read()).toBe(false)
+      vesperFlight.set(true)
+      expect(data.get(key)).toBe('true')
+      expect(vesperFlight.read()).toBe(true)
+      expect(vesperCloudBrightness.read()).toBe(74)
+      vesperFlight.set(false)
+      expect(data.get(key)).toBe('false')
+      expect(vesperFlight.read()).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
   it('stores Vesper Nebula brightness separately and keeps the old canvas preference intact', () => {
     const appearanceKey = 'oxlyc.canvas-appearance.v1'
@@ -96,6 +121,12 @@ describe('canvasAppearancePreference', () => {
     expect(normalizeCanvasAppearance({ starfieldStyle: 'bad' }).starfieldStyle).toBe('stars')
   })
   it('keeps every semantic color bound to a theme-specific canvas token', () => {
+    expect(new Set(Object.values(CANVAS_BACKGROUND_COLOR_VALUES)).size).toBe(CANVAS_BACKGROUND_COLORS.length)
+    for (const color of CANVAS_BACKGROUND_COLORS) {
+      const saved = { ...DEFAULT_CANVAS_APPEARANCE, color, style: 'solid' }
+      expect(normalizeCanvasAppearance(saved)).toEqual(saved)
+      expect(CANVAS_BACKGROUND_COLOR_VALUES[color]).toMatch(/^var\(--generation-canvas-color-[a-z-]+\)$/)
+    }
     expect(CANVAS_BACKGROUND_COLOR_VALUES.default).toBe('var(--generation-canvas-color-default)')
     expect(CANVAS_BACKGROUND_COLOR_VALUES.paperWhite).toBe('var(--generation-canvas-color-paper-white)')
     expect(CANVAS_BACKGROUND_COLOR_VALUES.lightPurple).toBe('var(--generation-canvas-color-light-purple)')

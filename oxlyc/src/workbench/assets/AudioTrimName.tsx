@@ -26,7 +26,7 @@ export function AudioTrimName({ projectId, name, onChange, disabled }: {
   const [host, setHost] = React.useState<HTMLDivElement | null>(null)
   const [selection, select] = React.useState('')
   const [suggestion, suggest] = React.useState('')
-  const manual = React.useRef<string>()
+  const manual = React.useRef<string>(undefined)
   const options = React.useMemo(() => [
     { value: 'manual', label: t('assetLibrary.trim.manual') },
     ...characters.map(label => ({ value: 'role:' + label, label })),

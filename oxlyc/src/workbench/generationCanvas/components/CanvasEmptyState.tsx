@@ -9,7 +9,7 @@ type CanvasEmptyStateProps = {
   onCreate: () => void
 }
 
-export function CanvasEmptyState({ activeCategoryId, onCreate }: CanvasEmptyStateProps): JSX.Element {
+export function CanvasEmptyState({ activeCategoryId, onCreate }: CanvasEmptyStateProps): React.JSX.Element {
   const { t } = useTranslation()
   const supportedCategories = new Set(['shots', 'cast', 'scene', 'prop', 'audio'])
   const categoryKey = supportedCategories.has(activeCategoryId) ? activeCategoryId : 'fallback'

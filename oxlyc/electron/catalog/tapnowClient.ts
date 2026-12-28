@@ -1,11 +1,13 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
 
 type Connection = { resource: URL; signal: AbortSignal; token: (rejected?: string) => Promise<string> }
 
 /** No SDK auto-login or replay. Only a rejected initialization may refresh and retry. */
 export async function withTapnowClient<T>(connection: Connection, kind: 'read' | 'upload' | 'invoke', action: (client: Client) => Promise<T>): Promise<T> {
   const { resource, signal, token } = connection
+  const [{ Client }, { StreamableHTTPClientTransport }] = await Promise.all([
+    import('@modelcontextprotocol/sdk/client/index.js'), import('@modelcontextprotocol/sdk/client/streamableHttp.js'),
+  ])
   const client = new Client({ name: 'DOPI', version: '1.0.0' })
   let failure = ''
   let initialized = false

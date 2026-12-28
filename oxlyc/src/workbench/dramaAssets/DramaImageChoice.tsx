@@ -1,3 +1,4 @@
+import { assetText } from './assetText'
 import { useEffect, useId, useState } from 'react'
 import { IconColumns3, IconPhotoPlus, IconSearch, IconTrash } from '@tabler/icons-react'
 import { canRecoverOriginal, recoverOriginal, subscribeOriginalRecovery } from '../../media/recoverOriginal'
@@ -24,6 +25,8 @@ type Props = {
   onClearProvisional: (image: DramaImageRef) => void
   onRemove: (image: DramaImageRef) => Promise<void | boolean>
   action: string
+  managementOnly?: boolean
+  pendingPick?: boolean
   asset: DramaAsset
   session: LibrarySession
   canvasTarget?: DramaImageCanvasTarget
@@ -38,7 +41,7 @@ export function DramaImageChoice(props: Props) {
   return <ImageChoice key={JSON.stringify([props.session.projectId, props.choice.image.url])} {...props} />
 }
 
-function ImageChoice({ choice, pressed, disabled, choose, onClearProvisional, onRemove, action, asset, session, record, onUse, turnaround, canvasTarget }: Props) {
+function ImageChoice({ managementOnly, choice, pressed, disabled, choose, onClearProvisional, onRemove, action, pendingPick, asset, session, record, onUse, turnaround, canvasTarget }: Props) {
   const { image, name, role, current } = choice
   const [picture, setPicture] = useState<'loading' | 'ready' | 'missing' | 'searching' | 'not-found' | 'failed'>('loading')
   const file = parseOxlycLocalAssetUrl(image.url)
@@ -65,8 +68,8 @@ function ImageChoice({ choice, pressed, disabled, choose, onClearProvisional, on
   const [placement, setPlacement] = useState<{ canvasId: string; message: string; nodeId?: string } | null>(null)
   const receipt = placement?.canvasId === canvasTarget?.id ? placement : null
   const placedNodeId = receipt?.nodeId
-  const placementIssue = !canvasTarget ? '请先打开当前项目的画布'
-    : asset.archived ? '该资产已归档' : image.projectId !== session.projectId || !image.url ? '图片在当前项目中不可用' : undefined
+  const placementIssue = !canvasTarget ? assetText('请先打开当前项目的画布')
+    : asset.archived ? assetText('该资产已归档') : image.projectId !== session.projectId || !image.url ? assetText('图片在当前项目中不可用') : undefined
   const [placing, setPlacing] = useState(false)
   const placeImage = async () => {
     if (!canvasTarget || placing) return
@@ -76,7 +79,7 @@ function ImageChoice({ choice, pressed, disabled, choose, onClearProvisional, on
       const copies = await comparePlacedImages(request, session.snapshot().document)
       const result = addDramaImageToCurrentCanvas(request, session.snapshot().document, copies)
       setPlacement({ canvasId: canvasTarget.id, nodeId: result.nodeId, message: result.status === 'added'
-        ? '已添加到「' + result.canvasName + '」。' : '已定位「' + result.canvasName + '」中的已有节点。' })
+        ? assetText('已添加到「{0}」。', result.canvasName) : assetText('已定位「{0}」中的已有节点。', result.canvasName) })
     } catch (error) {
       setPlacement({ canvasId: canvasTarget.id, message: error instanceof Error ? error.message : String(error) })
     } finally {
@@ -86,7 +89,7 @@ function ImageChoice({ choice, pressed, disabled, choose, onClearProvisional, on
   const removalNoteId = useId()
   const removalIssue = role !== 'selected' ? dramaCandidateRemovalIssue(record, image) : undefined
   const removalNote = removalIssue || (role === 'provisional'
-    ? record?.selected ? '移除暂用图后，视频将恢复使用定稿图。' : '移除这张图也会取消暂用。' : undefined)
+    ? record?.selected ? assetText('移除暂用图后，视频将恢复使用定稿图。') : assetText('移除这张图也会取消暂用。') : undefined)
   const characterRecord = asset.category === 'character' ? record : undefined
   const sources = characterRecord?.turnaroundSources
   const isTurnaround = Boolean(sources?.[image.mediaKey])
@@ -94,19 +97,19 @@ function ImageChoice({ choice, pressed, disabled, choose, onClearProvisional, on
   const base = dramaTurnaroundBase(characterRecord)
   const isBase = !!base && base.mediaKey === image.mediaKey && base.projectId === image.projectId
   const canShowTurnaround = isBase && !!base.url && !!turnaround
-  const badge = isTurnaround ? role === 'selected' ? '正式三视图' : '候选三视图'
-    : isBase ? '定稿底图' : current ? (role === 'provisional' ? '视频暂用图' : '定稿图') : undefined
-  const choiceAction = action === '已选待保存' ? action : isTurnaround
-    ? (role === 'selected' ? '当前正式资产' : '用作正式资产')
-    : formal ? '改选为定稿底图' : action
+  const badge = isTurnaround ? role === 'selected' ? assetText('正式三视图') : assetText('候选三视图')
+    : isBase ? assetText('定稿底图') : current ? (role === 'provisional' ? assetText('视频暂用图') : assetText('定稿图')) : undefined
+  const choiceAction = pendingPick ? assetText('已选待保存') : isTurnaround
+    ? (role === 'selected' ? assetText('当前正式资产') : assetText('用作正式资产'))
+    : formal ? assetText('改选为定稿底图') : action
   return <div className="drama-preview-tile drama-image-choice" data-image-role={role} data-current={current || undefined}>
     {failed ? <div className="drama-choice-missing">
-      <span role="status">{picture === 'not-found' ? '本项目中没有找到完全相同的原图，请重新选图。'
-        : picture === 'failed' ? '暂时无法找回，请检查项目文件夹后重试。'
-        : searching ? '正在本项目中查找相同图片…' : '原图暂不可用'}</span>
+      <span role="status">{picture === 'not-found' ? assetText('本项目中没有找到完全相同的原图，请重新选图。')
+        : picture === 'failed' ? assetText('暂时无法找回，请检查项目文件夹后重试。')
+        : searching ? assetText('正在本项目中查找相同图片…') : assetText('原图暂不可用')}</span>
       {canSearch && <button type="button" disabled={searching || removing || disabled} aria-busy={searching}
-        title="仅在当前项目中查找内容完全一致的原图，不改变选图。" onClick={recover}>
-        <IconSearch size={15} aria-hidden="true" />{searching ? '正在查找…' : '找回原图'}
+        title={assetText('仅在当前项目中查找内容完全一致的原图，不改变选图。')} onClick={recover}>
+        <IconSearch size={15} aria-hidden="true" />{searching ? assetText('正在查找…') : assetText('找回原图')}
       </button>}
     </div> : <DramaPreviewImage src={image.url} label={name} assetId={asset.id}>
       <img className={role === 'selected' ? 'inspector-selected' : role === 'provisional' ? 'inspector-provisional' : undefined}
@@ -115,33 +118,33 @@ function ImageChoice({ choice, pressed, disabled, choose, onClearProvisional, on
     <div className="drama-choice-caption"><strong>{name}</strong>
       {badge && <small className="drama-choice-badge">{badge}</small>}
       {role === 'provisional' && <button type="button" className="drama-choice-restore" disabled={disabled}
-        onClick={() => onClearProvisional(image)} title="取消视频暂用，保留这张候选图">
-        {record?.selected ? '恢复用定稿' : '取消暂用'}
+        onClick={() => onClearProvisional(image)} title={assetText('取消视频暂用，保留这张候选图')}>
+        {record?.selected ? assetText('恢复用定稿') : assetText('取消暂用')}
       </button>}
     </div>
     <div className="drama-choice-actions">
-      <button type="button" className="drama-choice-select" disabled={disabled || (!ready && action !== '已选待保存')} onClick={choose}
+      {!managementOnly && <button type="button" className="drama-choice-select" disabled={disabled || (!ready && !pendingPick)} onClick={choose}
         data-drama-preview-src={failed ? undefined : image.url} data-drama-preview-label={name} data-drama-preview-asset={asset.id}
-        title={role === 'selected' ? '另选定稿后，可将这张图作为候选移除。' : undefined}
-        aria-pressed={pressed} aria-label={name + ' · ' + choiceAction}>{choiceAction}</button>
+        title={role === 'selected' ? assetText('另选定稿后，可将这张图作为候选移除。') : undefined}
+        aria-pressed={pressed} aria-label={name + ' · ' + choiceAction}>{choiceAction}</button>}
       {canShowTurnaround && <button type="button" className="primary drama-choice-turnaround"
-        disabled={disabled || !ready || !!turnaround.blockedReason} title={turnaround.blockedReason ?? '用这张定稿底图生成角色的正面、侧面和背面'}
-        onClick={() => turnaround.open(base)}><IconColumns3 size={15} aria-hidden="true" />生成三视图</button>}
+        disabled={disabled || !ready || !!turnaround.blockedReason} title={turnaround.blockedReason ?? assetText('用这张定稿底图生成角色的正面、侧面和背面')}
+        onClick={() => turnaround.open(base)}><IconColumns3 size={15} aria-hidden="true" />{assetText('生成三视图')}</button>}
       <button type="button" className="drama-choice-canvas" disabled={placing || removing || !ready || !!placementIssue}
-        aria-label={name + ' · 添加到当前画布'} title={placementIssue ?? ('目标画布：' + canvasTarget?.name)}
-        onClick={placeImage}><IconPhotoPlus size={15} aria-hidden="true" />添加到当前画布</button>
+        aria-label={name + assetText(' · 添加到当前画布')} title={placementIssue ?? (assetText('目标画布：') + canvasTarget?.name)}
+        onClick={placeImage}><IconPhotoPlus size={15} aria-hidden="true" />{assetText('添加到当前画布')}</button>
       {role !== 'selected' && <button type="button" className="drama-choice-remove" disabled={disabled || removing || searching || !!removalIssue}
-        aria-label={name + ' · 移除候选图'} aria-describedby={removalNote ? removalNoteId : undefined}
+        aria-label={name + assetText(' · 移除候选图')} aria-describedby={removalNote ? removalNoteId : undefined}
         title={removalNote} aria-busy={removing || undefined} onClick={() => {
           setRemoving(true)
           void onRemove(image).finally(() => setRemoving(false))
         }}>
-        <IconTrash size={14} aria-hidden="true" />{removing ? '正在移除…' : '移除候选图'}
+        <IconTrash size={14} aria-hidden="true" />{removing ? assetText('正在移除…') : assetText('移除候选图')}
       </button>}
     </div>
     {receipt && <div className="drama-choice-placement" role={receipt.nodeId ? 'status' : 'alert'}>
       <span>{receipt.message}</span>
-      {placedNodeId && canvasTarget && <button type="button" onClick={() => canvasTarget.reveal(placedNodeId)}>查看画布</button>}
+      {placedNodeId && canvasTarget && <button type="button" onClick={() => canvasTarget.reveal(placedNodeId)}>{assetText('查看画布')}</button>}
     </div>}
     {removalNote && <small id={removalNoteId} className="drama-choice-removal-note">{removalNote}</small>}
     <ImageVersionPrompt asset={asset} session={session} record={record} mediaKey={image.mediaKey} name={name} disabled={disabled} onUse={onUse} />

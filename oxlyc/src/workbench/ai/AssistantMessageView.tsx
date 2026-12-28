@@ -13,7 +13,7 @@ import type { ComposerAttachment } from './composer/composerAttachmentTypes'
 
 /** 一行轻身份：真 brand logo mark + 「oxlyc」名。两个助手共用，是「同一个 oxlyc」的锚。
  *  export 供恢复卡等同样「以 oxlyc 身份发言」的组件复用（统一 logo+文字规则，单一真相源 P1）。 */
-export function OxlycIdentityRow(): JSX.Element {
+export function OxlycIdentityRow(): React.JSX.Element {
   return (
     <div className={cn('flex items-center gap-1.5 mb-1')} data-assistant-identity="true">
       <OxlycLogoMark size={16} />
@@ -23,7 +23,7 @@ export function OxlycIdentityRow(): JSX.Element {
 }
 
 /** 流式吐字的三点动画（统一两面板）。 */
-function StreamingDots(): JSX.Element {
+function StreamingDots(): React.JSX.Element {
   return (
     <span className={cn('inline-flex gap-1 mt-1.5')} aria-hidden data-streaming-dots="true">
       {[0, 1, 2].map((i) => (
@@ -57,7 +57,7 @@ export const AssistantMessageView = React.memo(function AssistantMessageView({
   streaming = false,
   pendingLabel,
   cancelled = false,
-}: AssistantMessageViewProps): JSX.Element {
+}: AssistantMessageViewProps): React.JSX.Element {
   const { t } = useTranslation()
   const hasContent = content.trim().length > 0
   return (
@@ -97,7 +97,7 @@ export type UserMessageBubbleProps = {
 export const UserMessageBubble = React.memo(function UserMessageBubble({
   content,
   attachments,
-}: UserMessageBubbleProps): JSX.Element {
+}: UserMessageBubbleProps): React.JSX.Element {
   return (
     <div
       className={cn(

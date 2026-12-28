@@ -14,6 +14,8 @@ type ProjectCanvasState = {
   activeCanvasId: string
   /** Last canvas actually left in this open project. Never persisted or inferred from chat. */
   previousCanvasId: string | null
+  /** Latest background insertions in this open project. Never written into scene entries. */
+  transientSceneCreations?: { canvasId: string; nodeIds: string[] }[]
   canvases: ProjectGenerationCanvasEntry[]
   audioAssetNames: Record<string, string>
 }
@@ -50,7 +52,10 @@ export function hydrateProjectCanvases(projectId: string, payload: WorkbenchProj
   })
   const requested = payload.activeGenerationCanvasId
   const active = persisted.find((entry) => entry.id === requested) || persisted[0]
-  useProjectCanvasStore.setState({ projectId, activeCanvasId: active.id, previousCanvasId: null, canvases: persisted, audioAssetNames: payload.audioAssetNames || {} })
+  useProjectCanvasStore.setState({
+    projectId, activeCanvasId: active.id, previousCanvasId: null, transientSceneCreations: undefined,
+    canvases: persisted, audioAssetNames: payload.audioAssetNames || {},
+  })
   setActiveProjectCanvasIdentity({ id: active.id, name: active.name })
   return active.snapshot
 }
@@ -166,6 +171,9 @@ export function createProjectCanvas(name?: string, sceneSummary?: string): Proje
 }
 
 export function releaseProjectCanvases(): void {
-  useProjectCanvasStore.setState({ projectId: '', activeCanvasId: DEFAULT_CANVAS_ID, previousCanvasId: null, canvases: [], audioAssetNames: {} })
+  useProjectCanvasStore.setState({
+    projectId: '', activeCanvasId: DEFAULT_CANVAS_ID, previousCanvasId: null, transientSceneCreations: undefined,
+    canvases: [], audioAssetNames: {},
+  })
   setActiveProjectCanvasIdentity(null)
 }

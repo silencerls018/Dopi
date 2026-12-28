@@ -134,17 +134,16 @@ async function verifyUnpublishedLibraryHome(app, page, projectId, payload, previ
   }
   const home = async child => {
     const library = child.getByRole('dialog', { name: '全剧资产库' })
-    await library.getByRole('region', { name: '资产列表' }).waitFor({ timeout: 8000 })
-    const categories = library.getByRole('group', { name: '资产分类' })
-    for (const name of [/^全部\s*0/, /^角色\s*0/, /^场景\s*0/, /^道具\s*0/]) {
-      await categories.getByRole('button', { name }).waitFor()
+    const start = library.getByRole('region', { name: '资产档案', exact: true })
+    await start.getByRole('heading', { name: '建立全剧资产库' }).waitFor({ timeout: 8000 })
+    const views = library.getByRole('navigation', { name: '资产库视图' })
+    assert.equal(await views.getByRole('button').count(), 3)
+    await views.getByRole('button', { name: '资产档案', exact: true, pressed: true }).waitFor()
+    for (const name of ['分析剧本', '添加资产', '导入已有工作稿']) {
+      await start.getByRole('button', { name, exact: true }).waitFor()
     }
-    await categories.getByRole('button', { name: /^道具/ }).click()
-    assert.equal(await categories.getByRole('button', { name: /^道具/ }).getAttribute('aria-pressed'), 'true')
-    await categories.getByRole('button', { name: /^全部/ }).click()
-    await library.getByRole('searchbox', { name: '搜索资产' }).fill('候车室')
+    assert.equal(await library.getByRole('button', { name: '批量制作', exact: true }).count(), 0)
     assert.equal(await library.locator('.drama-card[id]').count(), 0)
-    await library.getByRole('searchbox', { name: '搜索资产' }).fill('')
     return library
   }
   const read = () => page.evaluate(id => window.oxlycDesktop.dramaAssets.read(id), projectId)
@@ -154,7 +153,7 @@ async function verifyUnpublishedLibraryHome(app, page, projectId, payload, previ
   let child = await open()
   const empty = await home(child)
   const views = empty.getByRole('navigation', { name: '资产库视图' })
-  for (const name of ['按场制作', '人物关系', '资产列表']) {
+  for (const name of ['按场制作', '人物关系', '资产档案']) {
     await views.getByRole('button', { name, exact: true }).click()
     assert.equal(await views.getByRole('button', { name, exact: true }).getAttribute('aria-pressed'), 'true')
   }
@@ -226,8 +225,21 @@ async function verifyUnpublishedLibraryHome(app, page, projectId, payload, previ
     await result().getByText('查看资产草稿', { exact: true }).click()
     await result().getByRole('button', { name: '铺入资产库', exact: true }).click()
     await result().waitFor({ state: 'detached' })
-    await library.getByRole('article', { name: propName, exact: true }).waitFor()
-    const tools = library.locator('details.drama-production-tools')
+    await library.getByRole('button', { name: '详情', exact: true, pressed: true }).waitFor()
+    await library.getByRole('button', { name: '总览', exact: true }).click()
+    const overview = library.getByRole('region', { name: '资产总览', exact: true })
+    const categories = library.getByRole('group', { name: '资产分类' })
+    for (const name of [/^全部\s*\d+/, /^角色\s*\d+/, /^场景\s*\d+/, /^道具\s*\d+/]) {
+      await categories.getByRole('button', { name }).waitFor()
+    }
+    await categories.getByRole('button', { name: /^道具/ }).click()
+    await categories.getByRole('button', { name: /^道具/, pressed: true }).waitFor()
+    const search = library.getByRole('searchbox', { name: '搜索资产' })
+    await search.fill(propName)
+    await overview.getByRole('article', { name: propName, exact: true }).waitFor()
+    await search.fill('')
+    await categories.getByRole('button', { name: /^全部/ }).click()
+    const tools = library.locator('details.drama-management')
     const trigger = tools.locator(':scope > summary')
     await trigger.click()
     await tools.getByRole('button', { name: '道具制作取舍' }).waitFor()
@@ -309,7 +321,7 @@ export async function verifyConversationHandoff(app, page, sample, script, { nat
       await result.getByRole('button', { name: '返回资产库' }).waitFor()
       await child.keyboard.press('Escape')
       await result.waitFor({ state: 'detached' })
-      await library.locator('.drama-asset-list').waitFor({ timeout: 5000 })
+      await library.getByRole('button', { name: '详情', exact: true, pressed: true }).waitFor({ timeout: 5000 })
       await trigger.and(child.locator(':focus')).waitFor()
       if (attempt === 0) {
         await trigger.press('Enter')
@@ -328,7 +340,9 @@ export async function verifyConversationHandoff(app, page, sample, script, { nat
   }
   await openTask(tasks.analysis)
   await panel.getByRole('button', { name: '人物关系图' }).click()
-  await panel.getByRole('button', { name: '周叔 → 林岚，交票' }).click()
+  await panel.getByRole('combobox', { name: '聚焦人物', exact: true }).selectOption('LIN')
+  await panel.getByRole('button', { name: '查看与周叔的关系依据 · 交票', exact: true }).click()
+  await panel.getByText('周叔 → 林岚', { exact: true }).waitFor()
   await panel.getByText('平静地把一张缺角的红车票递给她', { exact: true }).waitFor()
   assert.equal(await panel.getByRole('button', { name: '打开全屏总表' }).count(), 0)
   await panel.getByRole('button', { name: '补写缺失提示词' }).click()

@@ -20,7 +20,9 @@ await withProductionFixture('tests/ux/inline-node-composer.fixture.tsx', 'canvas
   })
   await page.waitForFunction(() => ['node-1', 'node-3', 'node-5', 'node-7', 'node-9'].every(id => {
     const node = window.inlineTest.canvas.getState().nodes.find(item => item.id === id)
-    return node?.meta?.imageWidth === 1 && node?.meta?.imageHeight === 1 && node?.size?.height === 520
+    // The 1:1 fixture has the same preview area as the default 292.5 × 520 portrait.
+    return node?.meta?.imageWidth === 1 && node?.meta?.imageHeight === 1 &&
+      node?.size?.width === 390 && node.size.height === 390
   }))
   await page.evaluate(() => window.inlineTest.zoom(0.5, { x: 30, y: 100 }))
   await page.waitForFunction(() => document.querySelectorAll('.node-inline-composer__idle').length === 38)

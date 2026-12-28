@@ -27,7 +27,7 @@ type ComfyuiPresetSectionProps = {
   onImported: () => void
 }
 
-export function ComfyuiPresetSection({ modelLabels, onImported }: ComfyuiPresetSectionProps): JSX.Element | null {
+export function ComfyuiPresetSection({ modelLabels, onImported }: ComfyuiPresetSectionProps): React.JSX.Element | null {
   const { t } = useTranslation()
   const catalog = getDesktopBridge()?.modelCatalog
   const presets = React.useMemo<Preset[]>(() => {

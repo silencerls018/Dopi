@@ -26,6 +26,8 @@ export function referenceAspectPatch(controls: DynamicModelControl[], ratio: num
       const value = typeof option === 'string' ? option : String(option.value)
       const aspect = parseAspectRatioValue(aspectControlChoice(control, value)) ?? pixelRatio(value)
       if (!aspect || !Number.isFinite(aspect)) continue
+      // Never replace a normal asset framing with a speculative preset just because it is nearest.
+      if (typeof option !== 'string' && 'requestedOnly' in option && option.requestedOnly && ratio !== aspect) continue
       const delta = Math.abs(Math.log(aspect / ratio))
       if (delta < distance || delta === distance && current === value) {
         best = value

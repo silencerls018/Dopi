@@ -140,7 +140,7 @@ export function registerComfyuiWorkflowIpc(canQuit?: () => boolean): void {
   handle('cancel', async (scope, runId: string) => { await runs.cancel(scope, runId); return snapshot(scope); });
   handle('refresh', async scope => { await editors.capture(scope); await runs.refresh(scope); return snapshot(scope); });
   handle('import', async scope => {
-    const result = await dialog.showOpenDialog({ title: uiText('importToMyWorkflowsMultipleSelection'), filters: [{ name: 'ComfyUI workflow', extensions: ['json'] }], properties: ['openFile', 'multiSelections'] });
+    const result = await dialog.showOpenDialog({ title: uiText('importToMyWorkflowsMultipleSelection'), filters: [{ name: uiText('comfyuiWorkflow'), extensions: ['json'] }], properties: ['openFile', 'multiSelections'] });
     if (result.canceled || !result.filePaths.length) return snapshot(scope);
     const importedFiles = personal.import(result.filePaths);
     if (importedFiles.length === 1) await editors.useTemplate(scope, validateWorkflowGraph(JSON.parse(personal.read(importedFiles[0]).toString('utf8').replace(/^\uFEFF/, ''))), importedFiles[0]);
@@ -158,7 +158,7 @@ export function registerComfyuiWorkflowIpc(canQuit?: () => boolean): void {
   });
   handle('export-personal-workflow', async (_scope, name: string) => {
     const bytes = personal.read(name);
-    const result = await dialog.showSaveDialog({ title: uiText('downloadAPersonalWorkflow'), defaultPath: name, filters: [{ name: 'ComfyUI workflow', extensions: ['json'] }] });
+    const result = await dialog.showSaveDialog({ title: uiText('downloadAPersonalWorkflow'), defaultPath: name, filters: [{ name: uiText('comfyuiWorkflow'), extensions: ['json'] }] });
     if (result.canceled || !result.filePath) return false;
     fs.writeFileSync(result.filePath, bytes); return true;
   });
@@ -168,7 +168,7 @@ export function registerComfyuiWorkflowIpc(canQuit?: () => boolean): void {
     if (!graph) throw new Error('尚未创建工作流');
     const title = document.editorSession?.tabs.find(tab => tab.path === document.editorSession?.activePath)?.title || 'workflow';
     const filename = path.basename(title.replace(invalidFilenameCharacters, '_')).replace(/\.json$/i, '') + '.json';
-    const result = await dialog.showSaveDialog({ title: uiText('exportCurrentWorkflow'), defaultPath: filename, filters: [{ name: 'ComfyUI workflow', extensions: ['json'] }] });
+    const result = await dialog.showSaveDialog({ title: uiText('exportCurrentWorkflow'), defaultPath: filename, filters: [{ name: uiText('comfyuiWorkflow'), extensions: ['json'] }] });
     if (result.canceled || !result.filePath) return false;
     writeJsonFileAtomic(result.filePath, graph); return true;
   });

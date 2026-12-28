@@ -12,7 +12,7 @@ import { applyBuiltinSeeds, applySixhomeSeeds } from "./seedBuiltins";
 import { catalogPath, defaultCatalog, migrateCatalogForward, writeCatalog } from "./catalogPersistence";
 import { extractLegacyStages, normalizeEnabled, normalizeProviderKind } from "./catalogNormalization";
 import type { AiSdkProviderKind, BillingModelKind, CatalogState, HttpOperation, Mapping, Model, ProfileKind, Vendor } from "./types";
-import { CURRENT_CATALOG_VERSION } from "./types";
+import { CURRENT_CATALOG_VERSION, isRetiredModelTask } from "./types";
 import { applyModelEnabledChanges, type ModelEnabledChange } from './modelEnabledChanges';
 import { projectRunningHubModelAccess } from './runninghubAccess';
 import { resolveCatalogTextApi, textApiSelection } from './generalApiRuntime';
@@ -133,16 +133,25 @@ export function listModelCatalogVendors(): Vendor[] {
   return readCatalog().vendors;
 }
 
+// Project active products at the boundary. Keep the stored catalog intact across upgrades.
+function activeModels(state: CatalogState): Model[] {
+  return projectRunningHubModelAccess(state).filter(model => model.kind !== "model3d");
+}
+
+function activeMappings(state: CatalogState): Mapping[] {
+  return state.mappings.filter(mapping => !isRetiredModelTask(mapping.taskKind));
+}
+
 export function listModelCatalogModels(params?: unknown): Array<Model & {imageTaskKinds?:ImageTaskKind[]}> {
   const state=readCatalog();
-  const models=filterByParams(projectRunningHubModelAccess(state), params);
+  const models=filterByParams(activeModels(state), params);
   if (!isJsonRecord(params) || params.includeImageTaskKinds!==true) return models;
   const vendors=new Set(state.vendors.filter(isCatalogVendorConnected).map(v=>v.key));
   return filterLibtvImageDirectory(models,state).map(model=>model.kind==='image' ? {...model,imageTaskKinds:vendors.has(model.vendorKey) ? imageTaskKindsForModel(model,state.mappings) : []} : model);
 }
 
 export function listModelCatalogMappings(params?: unknown): Mapping[] {
-  return filterByParams(readCatalog().mappings, params);
+  return filterByParams(activeMappings(readCatalog()), params);
 }
 
 /**
@@ -185,7 +194,9 @@ export function resolveOnboardingAgentFromCatalog():
 export function getModelCatalogHealth(): unknown {
   const state = readCatalog();
   const enabledVendors = state.vendors.filter((vendor) => vendor.enabled);
-  const enabledModels = projectRunningHubModelAccess(state).filter((model) => model.enabled);
+  const models = activeModels(state);
+  const mappings = activeMappings(state);
+  const enabledModels = models.filter((model) => model.enabled);
   const enabledApiKeys = Object.values(state.apiKeysByVendor).filter((key) => key.enabled && key.apiKey).length;
   const executableModels = enabledModels.filter((model) => {
     const vendor = state.vendors.find((item) => item.key === model.vendorKey);
@@ -199,7 +210,7 @@ export function getModelCatalogHealth(): unknown {
     executableModels: executableModels.filter((model) => model.kind === kind).length,
   }));
   const issues = [];
-  if (state.vendors.length === 0 || state.models.length === 0) {
+  if (state.vendors.length === 0 || models.length === 0) {
     issues.push({ code: "catalog_empty", severity: "error", message: "Local model catalog is empty" });
   }
   for (const model of enabledModels) {
@@ -218,10 +229,10 @@ export function getModelCatalogHealth(): unknown {
     counts: {
       vendors: state.vendors.length,
       enabledVendors: enabledVendors.length,
-      models: state.models.length,
+      models: models.length,
       enabledModels: enabledModels.length,
-      mappings: state.mappings.length,
-      enabledMappings: state.mappings.filter((mapping) => mapping.enabled).length,
+      mappings: mappings.length,
+      enabledMappings: mappings.filter((mapping) => mapping.enabled).length,
       enabledApiKeys,
     },
     byKind,
@@ -367,6 +378,7 @@ function applyModelUpsert(state: CatalogState, payload: unknown): Model {
   const vendorKey = String(raw.vendorKey || "").trim();
   if (!modelKey || !vendorKey) throw new Error("modelKey and vendorKey are required");
   const existing = state.models.find((model) => model.vendorKey === vendorKey && model.modelKey === modelKey);
+  if (existing?.kind === "model3d" && raw.kind !== "model3d") throw new Error("旧版模型记录已保留，请使用其他模型标识。");
   const t = nowIso();
   const customCall = normalizeCustomCall(raw.customCall, existing?.customCall);
   const model: Model = {
@@ -391,6 +403,7 @@ function applyModelUpsert(state: CatalogState, payload: unknown): Model {
 }
 
 export function upsertModelCatalogModel(payload: unknown): Model {
+  if (isJsonRecord(payload) && payload.kind === "model3d") throw new Error("不支持此模型类型。");
   const state = readCatalog();
   const model = applyModelUpsert(state, payload);
   writeCatalog(state);
@@ -469,6 +482,7 @@ function applyMappingUpsert(state: CatalogState, payload: unknown): Mapping {
 }
 
 export function upsertModelCatalogMapping(payload: unknown): Mapping {
+  if (isJsonRecord(payload) && isRetiredModelTask(payload.taskKind)) throw new Error("不支持此任务类型。");
   const state = readCatalog();
   const mapping = applyMappingUpsert(state, payload);
   writeCatalog(state);

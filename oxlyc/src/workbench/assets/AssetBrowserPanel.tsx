@@ -38,7 +38,7 @@ const SINGLE_CLICK_PREVIEW_DELAY_MS = 500
 const scrollPositions = new Map<string, number>()
 
 /** 左栏与素材选择器共用数据源。声音在卡片内播放，图片和视频可放大预览。 */
-export default function AssetBrowserPanel({ projectId, active = true }: { projectId: string | null; active?: boolean }): JSX.Element {
+export default function AssetBrowserPanel({ projectId, active = true }: { projectId: string | null; active?: boolean }): React.JSX.Element {
   const { t } = useTranslation()
   const { assets, canvasAssets, canvasName, projectAssets, loading, refresh } = useAssetBrowserPool(projectId)
   const deleteAssets = useAssetDeletion(projectId, refresh)

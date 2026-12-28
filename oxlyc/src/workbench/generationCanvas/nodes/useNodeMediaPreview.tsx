@@ -14,8 +14,8 @@ export function useNodeMediaPreview(
 ): {
   openMediaPreview: () => void
   mediaPreviewHoverRef: React.RefCallback<HTMLElement>
-  mediaPreviewControls: JSX.Element
-  /** 摊给媒体区的双击放大 props（只对图/视频生效；3D/全景有自己的交互，给了会打架）。 */
+  mediaPreviewControls: React.JSX.Element
+  /** 双击放大只对图片和视频生效。 */
   mediaPreviewDoubleClick: { onDoubleClick?: (event: React.MouseEvent) => void }
 } {
   const { t } = useTranslation()
@@ -34,7 +34,7 @@ export function useNodeMediaPreview(
     return openMediaPreview
   }, [openMediaPreview, result?.type])
   const mediaPreviewHoverRef = useHoverMediaPreview<HTMLElement>(
-    (canQuickPreview || (result?.type === 'audio' && Boolean(result.url))) && !open && node.kind !== 'panorama' && node.kind !== 'scene3d' ? hoverPreview : null,
+    (canQuickPreview || (result?.type === 'audio' && Boolean(result.url))) && !open && node.kind !== 'scene3d' ? hoverPreview : null,
   )
   const mediaPreviewDoubleClick = React.useMemo(
     () =>
@@ -54,7 +54,9 @@ export function useNodeMediaPreview(
     mediaPreviewDoubleClick,
     mediaPreviewControls: (
       <>
-        <NodeResultDownloadButton node={node} selected={resultActionsSelected} onOpenProvenance={onOpenProvenance} />
+        {result?.url && result.type !== 'image' && result.type !== 'text' ? (
+          <NodeResultDownloadButton node={node} selected={resultActionsSelected} onOpenProvenance={onOpenProvenance} />
+        ) : null}
         {open && result?.url && (result.type === 'image' || result.type === 'video') ? (
           <NodeMediaPreviewDialog
             node={node}

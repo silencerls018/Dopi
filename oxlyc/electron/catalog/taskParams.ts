@@ -8,9 +8,11 @@ import { firstString, type JsonRecord } from "../jsonUtils";
 import { referenceInputParams } from "./archetypeInput";
 import { ARCHETYPE_WIRE_DEFAULTS } from "./archetypeWireDefaults.generated";
 import { bodyReferencedParamKeys } from "./paramTranslate";
+import { applyImageRatioDefaults, requestedImageRatio } from "./requestedImageRatio";
 
 /** taskTemplateParams 实际用到的 TaskRequest 子集（结构化，避免与 runtime 的 TaskRequest 循环依赖）。 */
 export type TaskParamsInput = {
+  kind?: string;
   extras?: Record<string, unknown>;
   width?: number;
   height?: number;
@@ -60,12 +62,14 @@ export function applyHeadlessParamDefaults(
 ): Record<string, unknown> | undefined {
   const perKind = archetypeId ? ARCHETYPE_WIRE_DEFAULTS[archetypeId]?.[taskKind] : undefined;
   const archetypeDefaults = perKind ? (perKind[vendorKey] ?? perKind["*"]) : undefined;
-  return applyWireDefaults(applyWireDefaults(extras, archetypeDefaults), mappingDefaults);
+  const defaults = applyWireDefaults(archetypeDefaults, mappingDefaults);
+  return applyWireDefaults(applyImageRatioDefaults(taskKind, extras, defaults), defaults);
 }
 
 export function taskTemplateParams(request: TaskParamsInput): JsonRecord {
   const extras = request.extras || {};
-  const size = firstString(extras.size, extras.aspectRatio) || (request.width && request.height ? `${request.width}x${request.height}` : undefined);
+  const ratio = requestedImageRatio(request.kind, extras);
+  const size = firstString(extras.size, extras.aspectRatio, ratio) || (request.width && request.height ? `${request.width}x${request.height}` : undefined);
   // duration 可能是数字（节点「5s」标量参数存的就是 number 5）——firstString 只认字符串会把它吞成 ""，
   // 导致 body 的 duration 为空（实测）。数字原样保留，字符串走 trim，缺省 ""。
   const durationRaw = extras.duration ?? extras.durationSeconds ?? extras.videoDuration;
@@ -78,6 +82,7 @@ export function taskTemplateParams(request: TaskParamsInput): JsonRecord {
   const refInput = referenceInputParams(extras);
   const jsonEditInput = jsonImageEditInput(refInput.reference_images);
   return {
+    ...(ratio && { aspect_ratio: ratio, aspectRatio: ratio, ratio }),
     ...extras,
     size,
     // n 强制数字（OpenAI images 要 int；UI number 参数可能存成字符串 "1"，整 token 会原样发 → 严格端点 400）。
@@ -104,8 +109,8 @@ export function taskTemplateParams(request: TaskParamsInput): JsonRecord {
     // 丢 undefined，条件造型在这里一次完成。官方最多 3 张，超出的参考图不误发给严格端点。
     json_edit_image: jsonEditInput.image,
     json_edit_images: jsonEditInput.images,
-    // xAI 单图编辑固定沿用输入图比例；只有多图编辑才允许显式 aspect_ratio。
-    json_edit_aspect_ratio: jsonEditInput.images ? firstString(extras.aspect_ratio, extras.aspectRatio) || undefined : undefined,
+    // 单图编辑通常沿用输入比例，两个明确指定的竖幅仍提交给上游决定。
+    json_edit_aspect_ratio: jsonEditInput.images ? firstString(extras.aspect_ratio, extras.aspectRatio, ratio) || undefined : ratio,
     max_tokens: extras.maxTokens ?? extras.max_tokens,
   };
 }

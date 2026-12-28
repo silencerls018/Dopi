@@ -82,7 +82,7 @@ function DoubaoProjectChatSwitch({ preference }: { preference: (enabled?: boolea
 
 export function NativeMediaSettings({ provider, loggedIn, savedOnly = false }: {
   provider: NativeMediaProvider; loggedIn: boolean; savedOnly?: boolean
-}): JSX.Element | null {
+}): React.JSX.Element | null {
   const { t } = useTranslation()
   const api = getDesktopBridge()?.nativeMedia
   const [status, setStatus] = React.useState<NativeMediaStatus | null>(null)
@@ -92,7 +92,7 @@ export function NativeMediaSettings({ provider, loggedIn, savedOnly = false }: {
   const [error, setError] = React.useState('')
   const alive = React.useRef(true)
   const locked = React.useRef(false)
-  const refreshId = React.useRef<symbol>()
+  const refreshId = React.useRef<symbol>(undefined)
   const writeId = React.useRef(0)
   const refresh = React.useCallback(async (force = false) => {
     if (!api || locked.current) return

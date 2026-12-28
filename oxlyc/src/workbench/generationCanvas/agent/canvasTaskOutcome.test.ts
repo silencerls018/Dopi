@@ -14,6 +14,13 @@ const viewed = receipt('oxlyc_read_canvas')
 const switched = receipt('oxlyc_canvas_control', { label: '切换画布分类' })
 const replyFor = (request: string, reply: string, ...events: CanvasChatActivity[]) => verifiedTaskReply({ request, reply, events })
 
+it('入库按钮中的问句不能跳过对实际提交结果的验证', () => {
+  const request = '关于“是否将新版加入资产库？”：请把新版加入全剧资产库，弃用此前的拆解结果，保留原图。'
+  const stale = receipt('oxlyc_drama_analysis', { dramaTaskId: 'a'.repeat(64) })
+  expect(replyFor(request, '新版已入库。', stale)).not.toBe('新版已入库。')
+  expect(replyFor(request, '新版未入库。', stale)).toBe('新版未入库。')
+})
+
 it.each([
   ['整理画布', '已经整理好了。', receipt('oxlyc_organize_canvas')],
   ['整理画布', '已整理画布，原有连线保持不变。', receipt('oxlyc_organize_canvas')],

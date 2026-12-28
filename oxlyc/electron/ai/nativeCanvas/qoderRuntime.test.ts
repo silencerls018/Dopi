@@ -162,7 +162,7 @@ describe('native Qoder canvas lifecycle', () => {
     expect(result.text).toBe('完成。');
     expect(data.onEvent.mock.calls.flatMap(([event]) => event.type === 'content-delta' ? [event.delta] : [])).toEqual(['完成。']);
   });
-  it.each(['started', 'discarded', 'stalled', 'unconfirmed', 'write-error'] as const)('uses non-interrupting input and waits for its matching %s receipt', async state => {
+  it.each(['started', 'discarded', 'cancelled', 'stalled', 'unconfirmed', 'write-error', 'timeout'] as const)('uses non-interrupting input and waits for its matching %s receipt', async state => {
     const f = fixture(), ready = vi.fn<NonNullable<NativeCanvasTurnInput['onSteerReady']>>(), submitted = vi.fn();
     let post!: (message: SDKUserMessage) => void, release!: () => void;
     const incoming = new Promise<SDKUserMessage>(resolve => { post = resolve; });
@@ -171,17 +171,23 @@ describe('native Qoder canvas lifecycle', () => {
       const original = f.createQuery(options);
       const iterator = (async function* () {
         for await (const frame of original) {
-          yield frame.type === 'system' && frame.subtype === 'init' ? { ...frame, capabilities: ['msg_lifecycle_v1'] } : frame;
+          yield frame.type === 'system' && frame.subtype === 'init' && state !== 'stalled' ? { ...frame, capabilities: ['msg_lifecycle_v1'] } : frame;
           if (frame.type !== 'system' || frame.subtype !== 'init') continue;
+          expect(ready).not.toHaveBeenCalled();
+          yield { type: 'command_lifecycle' as const, uuid: 'initial', session_id: frame.session_id,
+            command_uuid: f.message!.uuid!, state: 'started' as const };
           const message = await incoming;
           const receipt = { type: 'command_lifecycle' as const, uuid: 'event', session_id: frame.session_id, command_uuid: message.uuid! };
           yield { ...receipt, state: 'queued' as const };
           yield { ...receipt, command_uuid: 'another-command', state: 'completed' as const };
+          yield { ...receipt, session_id: 'other-session', state: 'completed' as const };
           await releaseReceipt;
-          if (state !== 'unconfirmed' && state !== 'write-error') yield { ...receipt, state: state === 'stalled' ? 'completed' as const : state };
+          if (state !== 'unconfirmed' && state !== 'write-error') yield { ...receipt, state: state === 'stalled' || state === 'timeout' ? 'completed' as const : state };
         }
       })();
-      return Object.assign(iterator, { close: original.close, initializationResult: original.initializationResult,
+      return Object.assign(iterator, { close: original.close, initializationResult: async () => ({
+        ...await original.initializationResult(), capabilities: state === 'stalled' ? ['msg_lifecycle_v1'] : undefined,
+      }),
         streamInput: async (source: AsyncIterable<SDKUserMessage>) => {
           for await (const item of source) post(item);
           if (state === 'stalled' || state === 'unconfirmed') await new Promise<void>(() => {});
@@ -190,7 +196,8 @@ describe('native Qoder canvas lifecycle', () => {
       }) as ReturnType<QoderQueryFactory>;
     };
     const pending = runQoderCanvasTurn({ ...input(), onSteerReady: ready, onPromptSubmitted: submitted },
-      { resolveEntry: () => entry, createQuery, createMcpClient: () => ({ listTools: async () => tools, callTool: vi.fn() }) });
+      { resolveEntry: () => entry, createQuery, steerTimeoutMs: state === 'timeout' ? 150 : undefined,
+        createMcpClient: () => ({ listTools: async () => tools, callTool: vi.fn() }) });
     await vi.waitFor(() => expect(ready.mock.calls.some(([handler]) => !!handler)).toBe(true));
     const steer = ready.mock.calls.find(([handler]) => handler)![0]!;
     const outcome = vi.fn();
@@ -199,10 +206,13 @@ describe('native Qoder canvas lifecycle', () => {
       session_id: f.options.sessionId, message: { role: 'user', content: '保留道具' } });
     await new Promise(resolve => setImmediate(resolve));
     expect(outcome).not.toHaveBeenCalled();
+    await expect(steer('queued-1', '保留道具')).rejects.toThrow('等待');
+    if (state === 'timeout') await delivered;
     release();
     await pending;
     await vi.waitFor(() => expect(outcome).toHaveBeenCalledWith(state === 'started' || state === 'stalled'));
     await delivered;
+    expect(outcome).toHaveBeenCalledOnce();
     expect(submitted).toHaveBeenCalledOnce();
     expect(ready).toHaveBeenLastCalledWith(null);
     await expect(steer('late', '补充')).rejects.toThrow();
@@ -266,6 +276,19 @@ describe('native Qoder canvas lifecycle', () => {
     });
     await runQoderCanvasTurn(data, { resolveEntry: () => entry, createQuery: f.createQuery });
     execution.assertWritingEntryRead();
+  });
+  it('passes daemon context tiers and explicit disable together even when maxInputTokens only describes the base tier', async () => {
+    const data = input(), native = { ...model, supportsDisabled: true, availableContextWindows: [200_000, 400_000, 1_000_000],
+      defaultContextWindow: 200_000, maxInputTokens: 180_000 };
+    const f = fixture(async options => {
+      const context = { purpose: 'main' as const, sessionId: options.sessionId!, turnIndex: 0, availableModels: [native] };
+      expect(await options.resolveModel!(context)).toEqual({ model: model.value, parameters: { reasoningEffort: 'none', contextWindow: 400_000 } });
+      expect(() => options.resolveModel!({ ...context, availableModels: [{ ...native, supportsDisabled: false }] })).toThrow('不支持');
+      expect(() => options.resolveModel!({ ...context, availableModels: [{ ...native, availableContextWindows: undefined }] })).toThrow('本轮未发送');
+    }, true, false, [native]);
+    await runQoderCanvasTurn({ ...data, contextWindow: 400_000, reasoningEffort: 'none' }, {
+      resolveEntry: () => entry, createQuery: f.createQuery, createMcpClient: () => ({ listTools: async () => tools, callTool: async () => ({}) }),
+    });
   });
   it('applies the chosen context on resume and returns to the declared default for automatic', async () => {
     const data = input(), native = { ...model, context_config: { base: { token_count: 512_000, is_default: true }, extended: { token_count: 1_000_000 } } };

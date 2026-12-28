@@ -111,7 +111,7 @@ export function AgentWorkBanner({ onOpenBot, onOpenSession, actions }: {
   onOpenBot?: (profile: string) => void
   onOpenSession?: (profile: string, sessionId: string) => void
   actions?: React.ReactNode
-} = {}): JSX.Element | null {
+} = {}): React.JSX.Element | null {
   const { i18n, t } = useTranslation()
   const [agents, setAgents] = React.useState<AgentWorkStatusItem[]>([])
   const [runUsage, setRunUsage] = React.useState<CrewRunUsageHistory>({})
@@ -181,10 +181,13 @@ export function AgentWorkBanner({ onOpenBot, onOpenSession, actions }: {
     })
 
     void poll()
-    const id = window.setInterval(poll, POLL_MS)
+    const refreshVisible = () => { if (!document.hidden) void poll() }
+    const id = window.setInterval(refreshVisible, POLL_MS)
+    document.addEventListener('visibilitychange', refreshVisible)
     return () => {
       cancelled = true
       window.clearInterval(id)
+      document.removeEventListener('visibilitychange', refreshVisible)
       window.clearTimeout(eventTimer)
       unsubscribeBot?.()
     }
@@ -326,7 +329,7 @@ export function AgentWorkBanner({ onOpenBot, onOpenSession, actions }: {
                 <span className="inline-flex h-1.5 w-1.5 rounded-full bg-workbench-border-strong" aria-hidden="true" />
               )}
               <span className="agent-banner__name font-medium">{item.displayName}</span>
-              {showState ? <span className="agent-banner__state">{stateLabel}</span> : null}
+              {showState ? <span className={cn("agent-banner__state", state === "idle" && "sr-only")}>{stateLabel}</span> : null}
               {(animatedWork || (usageAvailable && tokenCount > 0)) ? (
                 <span className="agent-banner__tokens font-mono text-micro opacity-75">
                   {usageAvailable ? formatTokens(tokenCount) : '—'}
@@ -367,10 +370,10 @@ export function AgentWorkBanner({ onOpenBot, onOpenSession, actions }: {
         )
       })}
       </div>
-      <span className="agent-banner__total agent-banner__tokens inline-flex shrink-0 items-center gap-1 px-2 py-0.5 font-mono text-micro text-workbench-muted"
+      {(totalAvailable || botUsage || runUsage.previous) && <span className="agent-banner__total agent-banner__tokens inline-flex shrink-0 items-center gap-1 px-2 py-0.5 font-mono text-micro text-workbench-muted"
         title={uiText('tokens', { value1: usageLabel, value2: totalAvailable ? totalUsage.toLocaleString() : '—', value3: usageHint ? ` · ${usageHint}` : '', value4: !botUsage && runUsage.previous ? ` · ${t('agentBanner.tokens.previousRun')}: ${formatTokens(runUsage.previous.totalTokens)}` : '', value5: totalDelta > 0 ? ` · +${formatTokens(totalDelta)}` : '' })}>
         {usageLabel}: {totalAvailable ? formatTokens(totalUsage) : '—'}
-      </span>
+      </span>}
       {actions ? <div className="ml-auto flex shrink-0 items-center border-l border-workbench-border px-2">{actions}</div> : null}
       </div>
       <div ref={setDetailsHost} className="agent-banner__details-anchor" />

@@ -178,7 +178,7 @@ try {
   }
   const closePalette = async () => {
     await page.getByRole('button', { name: '关闭画布设置', exact: true }).click()
-    await themeButton('flow').waitFor({ state: 'hidden' })
+    await page.locator('[data-canvas-appearance]').waitFor({ state: 'hidden' })
     await page.mouse.click(850, 160) // dismiss the keyboard tooltip after focus returns to the palette
   }
   const selectTheme = async next => {
@@ -189,6 +189,7 @@ try {
   }
   const change = async (next, screenshot) => {
     await palette.click()
+    await page.locator('[data-appearance-tab=theme]').click()
     assert.ok(await themeButton(await canvas.getAttribute('data-canvas-theme')).isChecked())
     await selectTheme(next)
     if (screenshot) await photo(screenshot)
@@ -239,6 +240,7 @@ try {
   await reload('flow', 'dark')
   await verifyRibbon(false)
   await palette.click()
+  await page.locator('[data-appearance-tab=theme]').click()
   await toggleMotion(true)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.locator('.canvas-theme-motion small').waitFor()
@@ -258,9 +260,18 @@ try {
   const track = audio.getByRole('slider')
   await track.hover()
   assert.equal(await glow.isVisible(), false)
+  // A click on the canvas waveform seeks and plays. Only a drag stays paused.
+  const seeks = await media.evaluateHandle(a => {
+    const times = []
+    a.addEventListener('seeking', () => times.push(a.currentTime), { once: true })
+    return times
+  })
   await track.click()
-  await page.waitForFunction(a => Math.abs(a.currentTime - 4) < .1, await media.elementHandle())
-  assert.ok(await media.evaluate(a => a.paused))
+  await page.waitForFunction(a => !a.paused && a.currentTime > 4, await media.elementHandle())
+  assert.ok(Math.abs(await seeks.evaluate(times => times[0]) - 4) < .1)
+  await seeks.dispose()
+  await audio.locator('.audio-waveform-toggle').click()
+  await page.waitForFunction(a => a.paused, await media.elementHandle())
   await nav.getByRole('button', { name: '声音', exact: true }).click()
   await canvas.locator('[data-canvas-orb-board="audio"] [data-kind="audio"] [data-waveform-status=ready]').waitFor()
   await verifyRibbon(true)

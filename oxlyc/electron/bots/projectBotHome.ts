@@ -340,7 +340,7 @@ async function prepare(scope: BotProjectScope, active: string, profiles: string[
 }
 
 export async function ensureProjectBotHome(scope: BotProjectScope): Promise<string> {
-  await waitForDesktopStartup();
+  await waitForDesktopStartup('bot');
   await waitForPortableRuntimeReady();
   const home = projectBotHome(scope);
   const readyHome = () => {

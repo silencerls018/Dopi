@@ -29,7 +29,7 @@ import { useCanvasChatFocus } from '../../src/workbench/generationCanvas/compone
 import type { GenerationCanvasNode, GenerationNodeResult, NodeGroup } from '../../src/workbench/generationCanvas/model/generationCanvasTypes'
 import { useDragToConnect } from '../../src/workbench/generationCanvas/components/useDragToConnect'
 import { CanvasNodeCreationMenus, type CanvasConnectionCreateMenu } from '../../src/workbench/generationCanvas/components/CanvasNodeCreationMenus'
-import { queueCanvasNodeForChat } from '../../src/workbench/generationCanvas/components/canvasChatConnectionTarget'
+import { connectCanvasNodeToChat } from '../../src/workbench/generationCanvas/components/canvasChatConnectionTarget'
 
 const theme = new URLSearchParams(location.search).get('theme') === 'dark' ? 'dark' : 'light'
 const receiptFixture = new URLSearchParams(location.search).has('receipts')
@@ -157,7 +157,7 @@ window.oxlycDesktop = {
   agents: { seedSession: async (input: unknown) => { audit.seeded.push(input); return { ok: true } },
     chatV2Start: async (payload: unknown) => { audit.hermesRequests.push(payload); return { sessionId: `hermes-${audit.hermesRequests.length}` } },
     onChatV2Event: (id: string, listener: (event: Record<string, unknown>) => void) => { hermesEvents.set(id, listener); return () => hermesEvents.delete(id) },
-    steerChatV2: async (sessionId: string, text: string) => { audit.steers.push({ sessionId, messageId: '', text }); return { ok: true } },
+    steerChatV2: async (sessionId: string, text: string, messageId = '') => { audit.steers.push({ sessionId, messageId, text }); return { ok: true } },
     cancelChatV2: async () => ({ ok: true }) },
   nativeCanvas: {
     directApi: new URLSearchParams(location.search).has('direct'),
@@ -273,8 +273,8 @@ window.oxlycDesktop = {
     },
     onEvent: (id: string, listener: (event: NativeCanvasEvent) => void) => { events.set(id, listener); return () => { events.delete(id) } },
     cancel: async (id: string) => { audit.cancelled.push(id) },
-    steer: async (sessionId: string, messageId: string, text: string) => {
-      audit.steers.push({ sessionId, messageId, text })
+    steer: async (sessionId: string, messageId: string, text: string, mode?: 'interrupt') => {
+      audit.steers.push({ sessionId, messageId, text, ...(mode && { mode }) })
       if (audit.rejectNextSteer) { audit.rejectNextSteer = false; throw new Error('客户端拒绝追加，原文保留') }
     },
     approve: async (id: string, approvalId: string, approved: boolean) => {
@@ -361,23 +361,24 @@ Object.assign(window, { nativeCanvasAudit: audit, nativeCanvasFixture: {
 } })
 
 /** Exercises the production document-pointerup hook with a real sibling composer target. */
-function AttachmentCanvasFixture(): JSX.Element {
+function AttachmentCanvasFixture(): React.JSX.Element {
   const [connectionMenu, setConnectionMenu] = React.useState<CanvasConnectionCreateMenu | null>(null)
   const stageRef = React.useRef<HTMLDivElement>(null), offsetRef = React.useRef({ x: 0, y: 0 }), zoomRef = React.useRef(1)
   const source = useGenerationCanvasStore(state => state.pendingConnectionSourceId)
+  const origin = useGenerationCanvasStore(state => state.nodes[0]?.id)
   const cancelConnection = useGenerationCanvasStore(state => state.cancelConnection)
   useDragToConnect({ readOnly: false, pendingConnectionSourceId: source, pendingConnectionSourceSide: 'right', stageRef, offsetRef, zoomRef,
     cancelConnection, onDropOnEmpty: input => { audit.emptyDrops++; setConnectionMenu({ sourceNodeId: input.sourceNodeId, sourceSide: input.sourceSide,
       stageX: input.stagePoint.x, stageY: input.stagePoint.y, canvasX: input.canvasPoint.x, canvasY: input.canvasPoint.y }); cancelConnection() } })
   return <div ref={stageRef} className="studio-grid" style={{ height: '100%', padding: 30, position: 'relative' }}>
-    <button type="button" aria-label="拖出节点引用线" onPointerDown={() => useGenerationCanvasStore.getState().startConnection('script-node', 'right')}>剧本节点 · 拖线</button>
+    <button type="button" aria-label="拖出节点引用线" disabled={!origin} onPointerDown={() => { if (origin) useGenerationCanvasStore.getState().startConnection(origin, 'right') }}>节点 · 拖线</button>
     <CanvasNodeCreationMenus activeCategoryId="" contextMenu={null} connectionMenu={connectionMenu} connectionKinds={['text']}
       onAddContextNode={() => {}} onUpload={() => {}} onAddConnectedNode={() => {}}
-      onOpenConnectedChatAi={() => { if (connectionMenu) queueCanvasNodeForChat(connectionMenu.sourceNodeId); setConnectionMenu(null) }} />
+      onOpenConnectedChatAi={() => { if (connectionMenu) connectCanvasNodeToChat(connectionMenu.sourceNodeId, connectionMenu.sourceSide); setConnectionMenu(null) }} />
   </div>
 }
 
-function FocusFixture(): JSX.Element {
+function FocusFixture(): React.JSX.Element {
   const activeCategoryId = useWorkbenchStore(state => state.activeCategoryId)
   const stageSizeRef = React.useRef({ width: 760, height: 600 }), zoomRef = React.useRef(1)
   const animateViewportTo = React.useCallback((zoom: number, offset: { x: number; y: number }) => { audit.viewports.push({ zoom, offset }); zoomRef.current = zoom }, [])

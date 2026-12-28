@@ -6,7 +6,7 @@ import { onOutsideAssetPicker, positionAssetPicker } from './assetPickerPlacemen
 // (规范 §5:选择器绝不能被裁;之前 absolute 在卡内被切掉一大半、上传按钮看不见)。
 // 下方空间不够则向上翻转;左右 clamp 进视口;外部点击 / Esc 关闭。
 
-export default function AssetPickerPopover({ anchorRef, onClose, children }: { anchorRef: React.RefObject<HTMLElement>; onClose: () => void; children: React.ReactNode }): JSX.Element {
+export default function AssetPickerPopover({ anchorRef, onClose, children }: { anchorRef: React.RefObject<HTMLElement | null>; onClose: () => void; children: React.ReactNode }): React.JSX.Element {
   const popRef = React.useRef<HTMLDivElement>(null)
   React.useLayoutEffect(() => {
     const anchor = anchorRef.current

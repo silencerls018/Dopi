@@ -1,31 +1,22 @@
 import { decodePromptMentionUrl } from './cardReference'
-import { videoAssetReferenceRange } from '../assetReferenceName'
-
-const header = /^[ \t]*(?:#{1,6}[ \t]+)?(?:\[参考图锚定\]|【参考图锚定】|参考图锚定[：:])[ \t]*\r?$/mu
-const endOfSection =
-  /^[ \t]*(?:#{1,6}\s|(?:固定文字|剧本原文|素材引用)[：:]|(?:\[|【)[^@\r\n]{1,80}(?:\]|】)[ \t]*\r?$|~~~|`{3})/mu
+import { videoReferenceSections } from '../videoReferenceSections'
 
 export function sceneAnchorReferenceRange(prompt: string) {
-  const match = header.exec(prompt)
-  if (!match) return
-  const start = match.index + match[0].length
-  const next = endOfSection.exec(prompt.slice(start))
-  return { start, end: next ? start + next.index : prompt.length }
+  const anchor = videoReferenceSections(prompt).find(section => section.kind === 'anchor')
+  if (anchor) return { start: anchor.start, end: anchor.diagram ?? anchor.end }
 }
 
 export function materialReferenceListRange(prompt: string) {
-  const material = videoAssetReferenceRange(prompt)
-  if (!material) return
-  const anchor = header.exec(prompt)
-  if (anchor && material.start < anchor.index && anchor.index < material.end)
-    return { start: material.start, end: anchor.index }
-  return material
+  const material = videoReferenceSections(prompt).find(section => section.kind === 'asset' || section.kind === 'image')
+  if (material) return { start: material.start, end: material.diagram ?? material.end }
 }
 
 export function videoReferenceListRanges(prompt: string) {
-  return [materialReferenceListRange(prompt), sceneAnchorReferenceRange(prompt)]
-    .filter((range) => range !== undefined)
-    .sort((left, right) => left.start - right.start)
+  return videoReferenceSections(prompt).flatMap(({ start, end, kind, diagramBody }) => {
+    // Crew shots bind files to explicit model slots. Auto-submitting the whole block bypasses that validation.
+    if (kind === 'crew') return diagramBody === undefined ? [] : [{ start: diagramBody, end }]
+    return [{ start, end }]
+  })
 }
 
 /** The location declaration has a scene name and the explicit role “场景总图”. Other anchor rows stay separate. */

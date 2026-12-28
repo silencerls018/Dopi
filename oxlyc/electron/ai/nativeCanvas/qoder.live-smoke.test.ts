@@ -4,7 +4,7 @@ import path from 'node:path';
 import { expect, it } from 'vitest';
 import { createQoderCanvasModelInventory } from './qoderModelInventory';
 import { resolveConfiguredQoderEntry } from '../qoderAgent/service';
-import { query } from '@qoder-ai/qoder-agent-sdk';
+import { openQoderSession } from '../qoderAgent/sdkSession';
 import type { QoderQueryFactory } from '../qoderAgent/workerLaunch';
 import { runQoderCanvasTurn } from './qoderRuntime';
 import { nativeCanvasSessionStore } from './sessionStore';
@@ -52,17 +52,17 @@ it.skipIf(process.env.OXLYC_NATIVE_QODER_SMOKE !== '1')('uses only scoped canvas
   } };
   const createQuery: QoderQueryFactory = value => {
     const options = value.options!, resolveModel = options.resolveModel!;
-    const session = query({ ...value, options: { ...options, resolveModel: async context => {
+    const opened = openQoderSession(resolveConfiguredQoderEntry()!, { ...value, options: { ...options, resolveModel: async context => {
       const selected = await resolveModel(context); policies.push({ purpose: context.purpose, selected }); return selected;
     } } });
     const iterator = (async function* () {
-      for await (const frame of session) {
+      for await (const frame of (await opened).session) {
         if (frame.type === 'system' && frame.subtype === 'init') frames.push({ version: frame.qodercli_version,
           sessionId: frame.session_id, tools: frame.tools, mcpServers: frame.mcp_servers, skills: frame.skills, plugins: frame.plugins });
         yield frame;
       }
     })();
-    return Object.assign(iterator, { initializationResult: () => session.initializationResult(), close: () => session.close() }) as ReturnType<QoderQueryFactory>;
+    return Object.assign(iterator, { initializationResult: async () => (await opened).session.initializationResult(), close: async () => (await opened).close() }) as ReturnType<QoderQueryFactory>;
   };
   const input = { agent: 'qoder' as const, projectRoot, projectId: 'isolated-qoder', canvasId: 'fixture-canvas', threadId: 'native-chat',
     model: 'qfmodel', reasoningEffort: 'low', message: '这是隔离测试。先读取画布，然后把fixture-node移动到坐标(300,200)，再读取验证。遵循所选Skill引用文件指令。不要生成媒体、不要调用shell。',
@@ -102,12 +102,12 @@ it.skipIf(process.env.OXLYC_NATIVE_QODER_OFFICIAL_CONTROL !== '1')('checks the s
   const phases: unknown[] = [], started = performance.now();
   let output = '', failure: string | undefined;
   const timeout = setTimeout(() => controller.abort(new Error('Official text control exceeded 60 seconds')), 60_000);
-  const session = query({ prompt: '只回复 OK。', options: { ...buildQoderSdkOptions(entry!, { prompt: '', model: 'qfmodel', reasoningEffort: 'low' }, controller,
+  const opened = await openQoderSession(entry!, { prompt: '只回复 OK。', options: { ...buildQoderSdkOptions(entry!, { prompt: '', model: 'qfmodel', reasoningEffort: 'low' }, controller,
     child => { children.push(child as ChildProcessWithoutNullStreams); closed.push(new Promise(resolve => child.once('close', () => resolve()))); }),
     cwd: root, systemPrompt: 'Reply to the user directly. No tools are available.' } });
   try {
     for (;;) {
-      const item = await Promise.race([session.next(), new Promise<never>((_resolve, reject) => {
+      const item = await Promise.race([opened.session.next(), new Promise<never>((_resolve, reject) => {
         if (controller.signal.aborted) reject(controller.signal.reason);
         else controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
       })]);
@@ -124,7 +124,7 @@ it.skipIf(process.env.OXLYC_NATIVE_QODER_OFFICIAL_CONTROL !== '1')('checks the s
   finally {
     clearTimeout(timeout); controller.abort();
     await Promise.all(children.map(child => stopNativeCanvasProcess(child)));
-    await session.close();
+    await opened.close();
     await Promise.all(closed);
     fs.writeFileSync(path.join(root, 'control.json'), JSON.stringify({ elapsedMs: Math.round(performance.now() - started), output, failure,
       allChildrenExited: children.every(child => child.exitCode !== null || child.signalCode !== null), phases }, null, 2));
@@ -151,14 +151,14 @@ it.skipIf(process.env.OXLYC_NATIVE_QODER_DFMODEL_READ !== '1')('checks dfmodel l
   const timeout = setTimeout(() => controller.abort(new Error('dfmodel read-only validation exceeded 90 seconds')), 90_000);
   const createQuery: QoderQueryFactory = value => {
     const options = value.options!, originalPolicy = options.resolveModel!, originalSpawn = options.spawnQoderCLIProcess!;
-    const session = query({ ...value, options: { ...options,
+    const opened = openQoderSession(resolveConfiguredQoderEntry()!, { ...value, options: { ...options,
       resolveModel: async context => { const selected = await originalPolicy(context); policies.push({ purpose: context.purpose, selected }); return selected; },
       spawnQoderCLIProcess: request => {
         const child = originalSpawn(request), process = { pid: child.pid, closed: false }; processes.push(process);
         child.on('close', () => { process.closed = true; }); return child;
       } } });
     const iterator = (async function* () {
-      for await (const frame of session) {
+      for await (const frame of (await opened).session) {
         if (frame.type === 'system' && frame.subtype === 'init') {
           init.push({ nativeId: frame.session_id, version: frame.qodercli_version, tools: frame.tools,
             mcpServers: frame.mcp_servers, skills: frame.skills, plugins: frame.plugins });
@@ -166,7 +166,7 @@ it.skipIf(process.env.OXLYC_NATIVE_QODER_DFMODEL_READ !== '1')('checks dfmodel l
         yield frame;
       }
     })();
-    return Object.assign(iterator, { initializationResult: () => session.initializationResult(), close: () => session.close() }) as ReturnType<QoderQueryFactory>;
+    return Object.assign(iterator, { initializationResult: async () => (await opened).session.initializationResult(), close: async () => (await opened).close() }) as ReturnType<QoderQueryFactory>;
   };
   let text = '', failure: string | undefined;
   try {

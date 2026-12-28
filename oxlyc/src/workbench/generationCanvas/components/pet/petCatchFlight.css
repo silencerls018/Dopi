@@ -17,6 +17,7 @@
   z-index: 1;
   box-shadow: 0 0 0 1.1px #fff9f0, 0 0 0 1.5px #b28cbe, 0 1.6px 3px #391b4c40;
 }
+.canvas-pet-layer[data-tossing] { z-index: 33; }
 .pet-print-wings {
   position: absolute;
   inset: 0;
@@ -30,9 +31,25 @@
   [data-pet-palms] g:nth-child(2) { animation-delay: .08s; }
   [data-pet-palms] g:nth-child(3) { animation: pet-palm-hello .63s ease-out both; }
   [data-pet-flight] { animation: pet-print-arrival var(--catch-ms) both; }
+  [data-pet-flight="toss"] { animation: pet-menu-toss var(--catch-ms) linear both; }
   .pet-print-wings { animation: pet-print-fold var(--catch-ms) ease-in both; }
   .pet-print-wing { transform-origin: 0 24px; animation: pet-print-flap calc(var(--catch-ms) * .42) ease-in-out 2; }
   [data-pet-catching][data-pet-pose="caught"] .pet-character { animation: pet-print-weight .2s ease-out both; }
+}
+/* Distance remains linear while height follows a parabola. All offsets
+   are fractions of the print, so the final frame fits the drawn palms. */
+@keyframes pet-menu-toss {
+  from {
+    transform: translate(var(--catch-x), var(--catch-y)) rotate(var(--catch-tip)) scale(1.9);
+  }
+  12.5% { transform: translate(calc(var(--catch-x) * .875), calc(var(--catch-y) * .875 - var(--toss-height) * .4375)) rotate(var(--catch-tip)) scale(1.87); }
+  25% { transform: translate(calc(var(--catch-x) * .75), calc(var(--catch-y) * .75 - var(--toss-height) * .75)) rotate(calc(var(--catch-tip) * .7)) scale(1.83); }
+  37.5% { transform: translate(calc(var(--catch-x) * .625), calc(var(--catch-y) * .625 - var(--toss-height) * .9375)) rotate(0deg) scale(1.76); }
+  50% { transform: translate(calc(var(--catch-x) * .5), calc(var(--catch-y) * .5 - var(--toss-height))) rotate(var(--catch-turn)) scale(1.65); }
+  62.5% { transform: translate(calc(var(--catch-x) * .375), calc(var(--catch-y) * .375 - var(--toss-height) * .9375)) rotate(var(--catch-turn)) scale(1.51); }
+  75% { transform: translate(calc(var(--catch-x) * .25), calc(var(--catch-y) * .25 - var(--toss-height) * .75)) rotate(calc(var(--catch-turn) * .7)) scale(1.35); }
+  87.5% { transform: translate(calc(var(--catch-x) * .125), calc(var(--catch-y) * .125 - var(--toss-height) * .4375)) rotate(calc(var(--catch-turn) * .35)) scale(1.17); }
+  to { transform: translate(0, 0) rotate(0deg) scale(1); }
 }
 @keyframes pet-palm-welcome {
   from { opacity: .84; transform: scale(.91); }

@@ -50,7 +50,7 @@ export function PromptLibraryContent({
   showHeader = true,
   onClose,
   className,
-}: PromptLibraryContentProps): JSX.Element {
+}: PromptLibraryContentProps): React.JSX.Element {
   const { t } = useTranslation()
   const [category, setCategory] = React.useState<PromptCategory>('all')
   const categoryId = React.useId()

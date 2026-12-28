@@ -13,7 +13,7 @@ type Props = {
   preview?: boolean
   // The film brush paints its own light. Drive the existing raster from
   // the same visibility-aware clock without allocating a second surface.
-  rasterRef?: RefObject<HTMLCanvasElement>
+  rasterRef?: RefObject<HTMLCanvasElement | null>
 }
 
 // The stage and the miniature preview share a single renderer. Neither has an

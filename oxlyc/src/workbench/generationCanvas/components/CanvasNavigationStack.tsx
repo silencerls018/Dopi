@@ -21,6 +21,7 @@ type CanvasNavigationStackProps = {
   readOnly: boolean
   nodes: GenerationCanvasNode[]
   selectedIds: Set<string>
+  newNodeIds?: ReadonlySet<string>
   zoom: number
   zoomPercent: number
   offset: { x: number; y: number }
@@ -36,13 +37,12 @@ type CanvasNavigationStackProps = {
   onZoomTo: (nextZoom: number) => void
   batchGenerateDock?: React.ReactNode
   stickerControl?: React.ReactNode
-  batchPlanOverlay?: React.ReactNode
   canvasAppearance: CanvasAppearance
   onCanvasAppearanceChange: (next: CanvasAppearance) => void
   onAdjustBackgroundView?: () => void
 }
 
-function CanvasTidyMenu({ onTidy }: { onTidy: (mode: TidyLayoutMode) => void }): JSX.Element {
+function CanvasTidyMenu({ onTidy }: { onTidy: (mode: TidyLayoutMode) => void }): React.JSX.Element {
   const { t } = useTranslation()
   const [open, setOpen] = React.useState(false)
   const rootRef = React.useRef<HTMLDivElement>(null)
@@ -136,6 +136,7 @@ export function CanvasNavigationStack({
   readOnly,
   nodes,
   selectedIds,
+  newNodeIds,
   zoom,
   zoomPercent,
   offset,
@@ -151,11 +152,10 @@ export function CanvasNavigationStack({
   onZoomTo,
   batchGenerateDock,
   stickerControl,
-  batchPlanOverlay,
   canvasAppearance,
   onCanvasAppearanceChange,
   onAdjustBackgroundView,
-}: CanvasNavigationStackProps): JSX.Element {
+}: CanvasNavigationStackProps): React.JSX.Element {
   const { t } = useTranslation()
   const hasMinimapContent = nodes.length >= MINIMAP_MIN_NODES
   const showMinimap = minimapVisible && hasMinimapContent
@@ -208,13 +208,13 @@ export function CanvasNavigationStack({
           <CanvasMinimap
             nodes={nodes}
             selectedIds={selectedIds}
+            newNodeIds={newNodeIds}
             zoom={zoom}
             offset={offset}
             stageSize={stageSize}
             onJumpToCanvasPoint={onJumpToCanvasPoint}
           />
         ) : null}
-        {batchPlanOverlay}
         <div
           className={cn(
             'generation-canvas-v2__zoom-bar',

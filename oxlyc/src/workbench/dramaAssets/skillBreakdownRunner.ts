@@ -1,3 +1,4 @@
+import { flowLabel } from './assetFlowLabels'
 import { getDesktopBridge } from '../../desktop/bridge'
 import type { LibraryDocument } from './librarySession'
 import { importDramaMasterTable } from './model'
@@ -41,7 +42,7 @@ export async function runSkillBreakdown(
   events: { onProgress: (text: string, phase?: BreakdownPhase, replyCharacters?: number) => void; onCheckpoint: (saved: SavedRun, revision: number) => void },
 ): Promise<SkillPreview> {
   const bridge = getDesktopBridge()?.dramaAssets
-  if (!bridge?.renderSkill) throw new Error('请重新启动包含全场次总表 Skill 的桌面端。')
+  if (!bridge?.renderSkill) throw new Error(flowLabel('请重新启动包含全场次总表 Skill 的桌面端。'))
   const { preferences, skillId, saved, script, rules, supplement, engine } = input
   let { execution, model } = input
   if (!execution && engine === 'assistant') execution = canvasExecutionChoice(preferences)
@@ -55,7 +56,7 @@ export async function runSkillBreakdown(
   }
   let directApiId: string | undefined
   const base = await baseDigest(document)
-  if (saved && saved.base !== base) throw new Error('暂存期间项目已导入另一份总表。请另起拆解，以当前工作稿为准。')
+  if (saved && saved.base !== base) throw new Error(flowLabel('暂存期间项目已导入另一份总表。请另起拆解，以当前工作稿为准。'))
   const promptSkillId = input.promptSkillId || ''
   const snapshot = saved?.writingSnapshot
   const restored = snapshot?.bound ?? (needsModel && snapshot && !snapshot.fromPackage && promptSkillId && !rules.trim()
@@ -73,8 +74,8 @@ export async function runSkillBreakdown(
   const continuity = saved?.continuity ?? (previous ? continuityNotes(document) : '')
   const materials = { ...selection.materials, continuity }
   if (needsModel && execution?.kind === 'native' && (execution.agent === 'doubao' || execution.agent === 'doubaocli') && materials.promptAttachments?.length) {
-    const name = execution.agent === 'doubao' ? '豆包桌面' : '豆包官方 CLI'
-    throw new Error(name + '支持文字拆解。本次写词规则含参考图，请选择支持读图的智能体或 API。')
+    const name = execution.agent === 'doubao' ? flowLabel('豆包桌面') : flowLabel('豆包官方 CLI')
+    throw new Error(name + flowLabel('支持文字拆解。本次写词规则含参考图，请选择支持读图的智能体或 API。'))
   }
   const restoredDraft =
     (saved && restored && !snapshot?.bound ? { ...saved.draft, promptRules: '', promptSkillFingerprint: restored.fingerprint } : saved?.draft) ??
@@ -117,7 +118,7 @@ export async function runSkillBreakdown(
   if (needsModel && execution?.kind === 'api') {
     const id = execution.id
     const choice = (await bridge.listExecutionApis(projectId, token)).find(item => item.id === id)
-    if (!choice?.available) throw new Error(choice?.reason || '所选 API 连接已不可用，请重新选择。')
+    if (!choice?.available) throw new Error(choice?.reason || flowLabel('所选 API 连接已不可用，请重新选择。'))
     if (choice.source === 'catalog' && choice.vendorKey && choice.modelKey) {
       model = { vendor: choice.vendorKey, value: choice.modelKey, modelKey: choice.modelKey, modelAlias: choice.modelAlias, label: choice.label }
     } else directApiId = id
@@ -125,11 +126,11 @@ export async function runSkillBreakdown(
     const inventory = await listNativeCanvasModels(execution.agent)
     const options = inventory.models.filter(option => !option.unavailableReason)
     const selected = options.find(option => option.isDefault) || options[0]
-    if (!inventory.loggedIn || !selected) throw new Error(inventory.message || '所选智能体没有可用模型。')
+    if (!inventory.loggedIn || !selected) throw new Error(inventory.message || flowLabel('所选智能体没有可用模型。'))
     execution = { ...execution, model: selected.id }
   } else if (needsModel && execution?.kind === 'hermes' && !execution.model) {
     const status = await getDesktopBridge()?.roleProfiles?.canvasTextApi?.()
-    if (!status?.effective) throw new Error('请在模型设置中选择可供 Hermes 使用的文本模型。')
+    if (!status?.effective) throw new Error(flowLabel('请在模型设置中选择可供 Hermes 使用的文本模型。'))
     execution = { ...execution, model: status.effective }
   }
   if (unresolved !== execution) {
@@ -200,6 +201,6 @@ export async function runSkillBreakdown(
     },
   })
   signal.throwIfAborted()
-  if (!preview) throw new Error('未收到总表校核结果。')
+  if (!preview) throw new Error(flowLabel('未收到总表校核结果。'))
   return preview
 }

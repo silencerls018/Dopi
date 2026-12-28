@@ -1,7 +1,7 @@
 import { videoAssetReferenceRange } from '../../../../electron/shared/assetReferenceName'
 import { blockingDiagramUrls } from '../../../../electron/shared/blockingVideoReferences'
 import { shotBlockingMentionRows } from '../../../../electron/shared/shotBlockingMentions'
-import { isBoundShotBlockingImage } from '../../../../electron/shared/shotBlockingLinks'
+import { isBoundShotBlockingImage, shotDrawingTitle } from '../../../../electron/shared/shotBlockingLinks'
 import { encodeMention } from '../../assets/promptMentions'
 import type { GenerationCanvasEdge, GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { resolveReferenceNumbering } from './referenceNumbering'
@@ -20,10 +20,13 @@ export function shotDiagramMentionChoices(target:GenerationCanvasNode,nodes:read
   const roles = { start:'起始站位图', end:'结束站位图', both:'起止站位图', moment:'镜中站位图' }
   for (const row of shotBlockingMentionRows(target,nodes))
     add(row.url,'本镜'+roles[row.role]+' · '+row.title,row.imageId)
+  const videos = new Map(nodes.filter(node => node.kind === 'video').map(node => [node.id, node]))
   for (const node of nodes) {
     if (node.kind !== 'image' || node.result?.type !== 'image' || !node.result.url) continue
     if (!isBoundShotBlockingImage(node) && !(node.meta?.sceneBlockingSceneId && ['A','B'].includes(String(node.meta.sceneBlockingSlot)))) continue
-    add(node.result.url,'同场站位图 · '+(node.title || node.id),node.id,node.result.thumbnailUrl)
+    const shot = videos.get(String(node.meta?.blockingForVideoNodeId))
+    const title = shot && !node.meta?.canvasTitleOverride ? shotDrawingTitle(shot, node.title) : node.title
+    add(node.result.url,'同场站位图 · '+(title || node.id),node.id,node.result.thumbnailUrl)
   }
   return [...candidates.values()]
 }

@@ -23,7 +23,7 @@ export function OrbAssetMenu({ menu, onClose, onPreview, onEdit, onDelete, delet
   onTrimAudio?: (asset: AssetRef) => void
   onClone: (asset: AssetRef) => void
   onModelDraft?: (nodeId: string) => void
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const theme = canvasTheme.useValue()
   const ref = React.useRef<HTMLDivElement>(null)

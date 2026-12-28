@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { applyWorkBuddyReasoning } from './workbuddyReasoning';
 
-const config = (levels: string[], currentValue = 'enabled') => ({ configOptions: [{ id: 'thought_level', currentValue,
+const config = (levels: string[], currentValue = 'enabled') => ({ configOptions: [
+  { id: 'model', currentValue: 'new-model' }, { id: 'thought_level', currentValue,
   options: [...levels.map(value => ({ value })), { value: 'enabled' }] }] });
 describe('WorkBuddy per-session explicit reasoning', () => {
   it('rejects low for a high-only native model before the permissive ACP setter can silently accept it', async () => {
@@ -23,6 +24,12 @@ describe('WorkBuddy per-session explicit reasoning', () => {
   it('does not accept a successful setter that echoes a different effort or unknown capability', async () => {
     await expect(applyWorkBuddyReasoning({ request: async () => config(['low', 'high'], 'high') }, 's', 'low', config(['low', 'high']), new AbortController().signal))
       .rejects.toThrow('未应用');
+  });
+  it('stops before setting effort if the model switch was ignored', async () => {
+    const request = vi.fn(async () => config(['low', 'high']));
+    await expect(applyWorkBuddyReasoning({ request }, 's', 'low', config(['low']), new AbortController().signal, 'other-model'))
+      .rejects.toThrow('未确认模型');
+    expect(request).toHaveBeenCalledOnce();
   });
   it('does not set effort after cancellation during a model switch', async () => {
     const controller = new AbortController(), request = vi.fn(async () => { controller.abort(); return config(['low']); });

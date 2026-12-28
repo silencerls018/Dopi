@@ -5,7 +5,7 @@ import {
   type ShotDiagramEdge,
   type ShotDiagramNode,
 } from "./shotBlockingAssetEdges";
-import { hasAssignedShotBlockingReferences, shotBlockingLinksForCanvas } from "./shotBlockingLinks";
+import { hasAssignedShotBlockingReferences, shotBlockingLinksForCanvas, shotBlockingSourceTitle } from "./shotBlockingLinks";
 import { explicitShotDiagramReferences, shotBlockingMentionRows } from "./shotBlockingMentions";
 
 export type ShotBlockingUsageRole = "start" | "end" | "both" | "moment" | "reference";
@@ -71,11 +71,10 @@ export function shotBlockingUsagesForNode(
           existing.role = "both";
         return;
       }
-      const owner = byId.get(String(image.meta?.blockingForVideoNodeId))?.title?.trim();
-      const shot = owner?.match(/^N\d+/iu)?.[0] ?? owner;
+      const owner = byId.get(String(image.meta?.blockingForVideoNodeId));
       entries.set(key, {
         imageId: id,
-        imageTitle: [shot, image.title || "站位"].filter(Boolean).join(" · "),
+        imageTitle: shotBlockingSourceTitle(image, owner),
         videoId: video.id,
         videoTitle: video.title || "视频",
         role,

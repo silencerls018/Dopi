@@ -6,7 +6,7 @@ import { cn } from '../../../utils/cn'
 export function CanvasBatchGenerateDock(props: {
   eligibleIds: readonly string[]
   generate: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const eligibleCount = props.eligibleIds.length
   const generateLabel = t('generationCommon.production.generateAll', { count: eligibleCount })

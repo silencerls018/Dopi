@@ -4,7 +4,7 @@ import { WorkbenchButton } from '../../design'
 import { AuthorSupport } from '../../ui/support/AuthorSupport'
 import { copyTextToClipboard } from '../../utils/copyTextToClipboard'
 
-export function PortableRuntimeError({ details, collapsed = false }: { details?: string; collapsed?: boolean }): JSX.Element | null {
+export function PortableRuntimeError({ details, collapsed = false }: { details?: string; collapsed?: boolean }): React.JSX.Element | null {
   const { t } = useTranslation()
   const [copy, setCopy] = React.useState<'idle' | 'copied' | 'failed'>('idle')
   React.useEffect(() => { setCopy('idle') }, [details])

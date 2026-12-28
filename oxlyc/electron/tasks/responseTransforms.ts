@@ -7,6 +7,7 @@
 // （远晚于启动）时表已就绪。
 
 export type ResponseTransformContext = {
+  wantedKind?: string;
   /** vendor.baseUrlHint（拼相对产物 URL 用，如 ComfyUI /view）。缺省空串。 */
   baseUrl: string;
 };

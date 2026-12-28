@@ -1,9 +1,11 @@
 import { formatShotBlockingCue, type ShotBlockingCue } from './shotBlockingDraft'
 import { hasAssignedShotBlockingReferences, shotBlockingLinksForCanvas } from './shotBlockingLinks'
 import { applyBlockingReference } from './blockingShot'
-import { videoAssetReferenceRange } from './assetReferenceName'
-import { explicitShotDiagramReferenceUrls, shotBlockingMentionLine, shotBlockingMentionRows, upgradeShotBlockingMentionSection, withShotDiagramSpatialInstruction, type ShotBlockingMentionRow } from './shotBlockingMentions'
+import { shotDiagramSectionTitle, videoAssetReferenceRange } from './assetReferenceName'
+import { explicitShotDiagramReferenceUrls, mergeReferenceContinuity, shotBlockingMentionLine, shotBlockingMentionRows, upgradeShotBlockingMentionSection, type ShotBlockingMentionRow } from './shotBlockingMentions'
 import { shotBlockingResultCue } from './shotBlockingResultCue'
+import { separateShotHeadings } from './shotBlockingContinuity'
+import { layoutShotDiagramSection } from './shotDiagramInstruction'
 
 type Node = Parameters<typeof shotBlockingMentionRows>[0]
 const text = (value:unknown) => typeof value==='string' ? value.trim().replace(/\s+/gu,' ') : ''
@@ -29,17 +31,18 @@ function describe(cue:ShotBlockingCue,point:'start'|'end'|'same'|'moment') {
 /** Upgrade known generated lines, preserve authored pins and describe edge-only references beside their actual file. */
 function pairReferenceFiles(prompt:string,rows:ShotBlockingMentionRow[]) {
   if (!rows.length) return prompt
-  const eol=prompt.includes('\r\n') ? '\r\n' : '\n'
   const range=videoAssetReferenceRange(prompt)
-  if (!range) return prompt+eol+'[素材引用]'+eol+rows.map(row=>shotBlockingMentionLine(row)).join(eol)
+  if (!range) return layoutShotDiagramSection(prompt,rows.map(row=>shotBlockingMentionLine(row)))
   const start=prompt[range.start-1]==='\r' ? range.start-1 : range.start
   const section=prompt.slice(start,range.end)
   const pinned=new Set(explicitShotDiagramReferenceUrls(prompt,rows.map(row=>row.url)))
   const upgraded=upgradeShotBlockingMentionSection(section,rows)
   const missing=rows.filter(row=>!pinned.has(row.url))
-  const at=upgraded.trimEnd().length
-  const added=missing.map(row=>eol+shotBlockingMentionLine(row)).join('')
-  return prompt.slice(0,start)+upgraded.slice(0,at)+added+upgraded.slice(at)+prompt.slice(range.end)
+  // Preserve the order of manually pinned files until the provider assigns their numbers.
+  // The final request groups their numbered captions in annotateSubmittedDiagrams.
+  if (!missing.length && !prompt.includes(shotDiagramSectionTitle) && (section.match(/@\[asset:/gu)?.length ?? 0) > 1)
+    return prompt.slice(0,start)+upgraded+prompt.slice(range.end)
+  return layoutShotDiagramSection(prompt.slice(0,start)+upgraded+prompt.slice(range.end),missing.map(row=>shotBlockingMentionLine(row)))
 }
 
 /** Project shot relations into the sent text. The editable document and the provider's media slots stay independent. */
@@ -60,20 +63,33 @@ export function videoPromptWithBlockingEndpoints(prompt:string,video:Node,nodes:
   if(savedLine) oldLines.add(savedLine)
   const ownCue=cueOf(own)
   if(ownCue) {
-    try {oldLines.add(formatShotBlockingCue(ownCue))} catch { /* Retain independently edited source text. */ }
+    try {
+      oldLines.add(formatShotBlockingCue(ownCue))
+      oldLines.add(formatShotBlockingCue(ownCue,true))
+    } catch { /* Retain independently edited source text. */ }
   }
-  let body=applyBlockingReference(prompt,'')
+  let body=applyBlockingReference(separateShotHeadings(prompt),'')
   const rows=sentDiagramUrls.length ? shotBlockingMentionRows(video,nodes,link,{prompt:body,urls:sentDiagramUrls}) : []
+  if (body.includes('场景与动作连续性')) {
+    const paired = sentDiagramUrls.length ? pairReferenceFiles(body, rows) : body
+    const merged = mergeReferenceContinuity(paired, video, own, rows)
+    if (merged) {
+      const note = text(link.note)
+      return note && !merged.prompt.includes(note) ? merged.prompt + eol + '接戏说明：' + note : merged.prompt
+    }
+  }
   const range=videoAssetReferenceRange(body)
   if (range && oldLines.size && (!sentDiagramUrls.length || rows.some(row=>row.description && row.imageId===own?.id && (row.role==='both' || row.role==='moment')))) {
-    const section=body.slice(range.start,range.end).replace(/\r?\n[^\r\n]+/gu,line=>oldLines.has(line.trim())?'':line)
-    body=body.slice(0,range.start)+section+body.slice(range.end)
+    const start = body[range.start-1] === '\r' ? range.start-1 : range.start
+    const section=body.slice(start,range.end).replace(/\r?\n[^\r\n]+/gu,line=>oldLines.has(line.trim())?'':line)
+    body=layoutShotDiagramSection(body.slice(0,start)+section+body.slice(range.end))
   }
   if (sentDiagramUrls.length) {
     let paired=pairReferenceFiles(body,rows)
     const note=text(link.note)
     if (note && !paired.includes(note)) paired+=eol+'接戏说明：'+note
-    return withShotDiagramSpatialInstruction(paired)
+    // Unbound and handwritten references get their instruction after provider slot numbering.
+    return paired
   }
   // Text-only legacy shots can still pin a source version that differs from the card's current drawing.
   function endpointCue(imageId?:string) {

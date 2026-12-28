@@ -68,7 +68,7 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
   })
   await replies.last().getByText('已停止', { exact: true }).waitFor()
   assert.equal(await replies.last().locator('.canvas-chat__body').innerText(), '段段段段段末尾')
-  await queue.getByRole('button', { name: '立刻发送' }).click()
+  await queue.getByRole('button', { name: '立即发送' }).click()
   await page.waitForFunction(() => nativeCanvasAudit.requests.length === 3)
   await page.evaluate(() => {
     nativeCanvasFixture.emit({ type: 'content-delta', delta: '部分' })

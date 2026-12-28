@@ -42,7 +42,7 @@ export function FoldableModelCard({
   headerAction,
   defaultExpanded = false,
   children,
-}: FoldableModelCardProps): JSX.Element {
+}: FoldableModelCardProps): React.JSX.Element {
   const { t } = useTranslation()
   const [expanded, setExpanded] = React.useState(defaultExpanded)
   const bodyId = React.useId()

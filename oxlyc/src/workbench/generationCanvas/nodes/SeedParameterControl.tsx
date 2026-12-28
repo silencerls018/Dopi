@@ -9,7 +9,7 @@ export default function SeedParameterControl({ control, current, lastSubmittedSe
   current: string
   lastSubmittedSeed?: number
   onChange: (value: string) => void
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const [fixed, setFixed] = useState(current !== '')
   const validPrevious = typeof lastSubmittedSeed === 'number' && Number.isInteger(lastSubmittedSeed)

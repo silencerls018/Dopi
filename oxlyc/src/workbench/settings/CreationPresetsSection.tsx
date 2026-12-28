@@ -32,7 +32,7 @@ const presets = {
   },
 }
 
-function PromptPresetButton({ preset }: { preset: keyof typeof presets }): JSX.Element {
+function PromptPresetButton({ preset }: { preset: keyof typeof presets }): React.JSX.Element {
   const { t } = useTranslation()
   const { icon: Icon, defaultPrompt, read, write, reset } = presets[preset]
   const key = `settings.creationPresets.${preset}`
@@ -90,7 +90,7 @@ function PromptPresetButton({ preset }: { preset: keyof typeof presets }): JSX.E
   </>
 }
 
-export function CreationPresetsSection(): JSX.Element {
+export function CreationPresetsSection(): React.JSX.Element {
   const { t } = useTranslation()
   const titleId = React.useId()
   return (

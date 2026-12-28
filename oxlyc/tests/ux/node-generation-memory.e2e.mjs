@@ -16,7 +16,7 @@ await withProductionFixture('tests/ux/node-generation-memory.fixture.tsx', 'node
     await page.keyboard.press('Escape')
     await panel.waitFor({ state: 'hidden' })
   }
-  const snapshot = () => page.evaluate(() => window.memoryNodes().map(({ modelKey, modelVendor, ratio, resolution, duration }) =>
+  const snapshot = () => page.evaluate(() => globalThis.memoryNodes().map(({ modelKey, modelVendor, ratio, resolution, duration }) =>
     ({ modelKey, modelVendor, ratio, resolution, duration })))
   const video = { modelKey: 'video-B', modelVendor: 'fixture', ratio: '9:16', resolution: '1080p', duration: '5' }
   const image = { modelKey: 'image-B', modelVendor: 'libtv-live', ratio: '16:9', resolution: '4K', duration: undefined }
@@ -60,22 +60,30 @@ await withProductionFixture('tests/ux/node-generation-memory.fixture.tsx', 'node
     await page.keyboard.press('Escape')
     await panel.waitFor({ state: 'hidden' })
   }
-  // Image B cannot ask the provider to infer the size, so it must not offer an approximate ratio.
+  // A fixed list still accepts explicit requests. Only 6:11 needs automatic sizing.
   await summary.click()
   await ratioButton('9:16').waitFor()
   assert.equal(await panel.getByRole('button', { name: /6:11/ }).count(), 0)
+  for (const value of ['1:2', '9:21', '9:16']) {
+    await ratioButton(value).click({ timeout: 4000 })
+    assert.equal(await ratioButton(value).getAttribute('aria-pressed'), 'true')
+    const sent = await page.evaluate(() => globalThis.previewRequest())
+    assert.equal(sent.ratio, value)
+    assert.ok(!sent.prompt.includes(value))
+    assert.ok((await summary.getAttribute('title')).includes(value))
+  }
   await closePanel()
 
   const libImage = 'Lib Image 2.6 Fast'
   await model.click()
   await page.getByRole('option', { name: libImage }).click()
   const checkRatio = async value => {
-    const { modelKey, modelVendor, ratio, aspect_ratio } = await page.evaluate(() => window.memoryNodes().at(-1))
+    const { modelKey, modelVendor, ratio, aspect_ratio } = await page.evaluate(() => globalThis.memoryNodes().at(-1))
     assert.equal(modelKey, 'lib-image-2.6-a')
     assert.equal(modelVendor, 'libtv-live')
     assert.equal(ratio, value)
     assert.equal(aspect_ratio, value)
-    const sent = await page.evaluate(() => window.previewRequest())
+    const sent = await page.evaluate(() => globalThis.previewRequest())
     assert.equal(sent.ratio, value === '6:11' ? 'auto' : value)
     assert.equal(sent.prompt.includes('6:11'), value === '6:11')
   }

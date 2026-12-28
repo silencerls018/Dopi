@@ -8,9 +8,9 @@ import { StickerArt } from './StickerArt'
 import './stickers.css'
 
 export function CanvasStickerPicker({ active, open, rootRef, onToggle, onClose, onChoose }: {
-  active: StickerKind | null; open: boolean; rootRef: React.RefObject<HTMLDivElement>
+  active: StickerKind | null; open: boolean; rootRef: React.RefObject<HTMLDivElement | null>
   onToggle: () => void; onClose: () => void; onChoose: (kind: StickerKind) => void
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const menuId = React.useId()
   React.useEffect(() => {

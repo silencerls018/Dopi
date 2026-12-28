@@ -19,7 +19,6 @@ import type { WhiteboardInitialImage, WhiteboardState } from './whiteboardTypes'
 import { readWhiteboardState, serializeWhiteboardState } from './whiteboardState'
 import { getCanvasDimensions, type ToolKey } from './lib/canvas'
 import { mediaNodeSize } from '../nodeSizing'
-import i18n from '../../../../i18n'
 import { mergeGenerationResultHistory } from '../../model/generationResultHistory'
 import { useBodyScrollLock } from '../../../../ui/useBodyScrollLock'
 
@@ -62,16 +61,26 @@ export default function WhiteboardModal({
   initialTool,
   deriveImageOnComplete = false,
   onClose,
-}: WhiteboardModalProps): JSX.Element | null {
+}: WhiteboardModalProps): React.JSX.Element | null {
   const { t } = useTranslation()
   const drawingRef = React.useRef<WhiteboardDrawingToolHandle | null>(null)
   const [screenshotBusy, setScreenshotBusy] = React.useState(false)
   const addNode = useGenerationCanvasStore((state) => state.addNode)
   const updateNode = useGenerationCanvasStore((state) => state.updateNode)
   const connectNodes = useGenerationCanvasStore((state) => state.connectNodes)
-  const sourceNode = useGenerationCanvasStore((state) => state.nodes.find((node) => node.id === nodeId) || null)
-  const canvasImageItems = useGenerationCanvasStore((state) => getAllCanvasImageResults(state.nodes, nodeId))
-  const resultItems = useGenerationCanvasStore((state) => getConnectedImageResults(state.nodes, state.edges, nodeId))
+  // Zustand 5 reads selectors as snapshots. Derive new arrays only after reading stable graph references.
+  const nodes = useGenerationCanvasStore((state) => state.nodes)
+  const edges = useGenerationCanvasStore((state) => state.edges)
+  const sourceNode = React.useMemo(() => nodes.find((node) => node.id === nodeId), [nodes, nodeId])
+  const fallbackName = t('generationCommon.whiteboard.imageResult')
+  const canvasImageItems = React.useMemo(
+    () => getAllCanvasImageResults(nodes, nodeId, fallbackName),
+    [nodes, nodeId, fallbackName],
+  )
+  const resultItems = React.useMemo(
+    () => getConnectedImageResults(nodes, edges, nodeId, fallbackName),
+    [nodes, edges, nodeId, fallbackName],
+  )
   const savingRef = React.useRef(false)
 
   useBodyScrollLock()
@@ -363,6 +372,7 @@ function getConnectedImageResults(
   nodes: GenerationCanvasNode[],
   edges: GenerationCanvasEdge[],
   nodeId: string,
+  fallbackName: string,
 ): WhiteboardResultLibraryItem[] {
   const childNodeIds = new Set<string>()
   for (const edge of edges) {
@@ -370,15 +380,19 @@ function getConnectedImageResults(
   }
   return nodes.flatMap((node) => {
     if (!childNodeIds.has(node.id)) return []
-    const item = makeImageResultLibraryItem(node, 'result')
+    const item = makeImageResultLibraryItem(node, 'result', fallbackName)
     return item ? [item] : []
   })
 }
 
-function getAllCanvasImageResults(nodes: GenerationCanvasNode[], ownerNodeId: string): WhiteboardResultLibraryItem[] {
+function getAllCanvasImageResults(
+  nodes: GenerationCanvasNode[],
+  ownerNodeId: string,
+  fallbackName: string,
+): WhiteboardResultLibraryItem[] {
   return nodes.flatMap((node) => {
     if (node.id === ownerNodeId) return []
-    const item = makeImageResultLibraryItem(node, 'canvas')
+    const item = makeImageResultLibraryItem(node, 'canvas', fallbackName)
     return item ? [item] : []
   })
 }
@@ -386,6 +400,7 @@ function getAllCanvasImageResults(nodes: GenerationCanvasNode[], ownerNodeId: st
 function makeImageResultLibraryItem(
   node: GenerationCanvasNode,
   source: 'canvas' | 'result',
+  fallbackName: string,
 ): WhiteboardResultLibraryItem | null {
   if (node.result?.type !== 'image') return null
   const url = node.result.url || node.result.providerUrl || node.result.thumbnailUrl || ''
@@ -393,7 +408,7 @@ function makeImageResultLibraryItem(
   return {
     id: `${source}:${node.id}:${node.result.id || url}`,
     nodeId: node.id,
-    name: node.title || i18n.t('generationCommon.whiteboard.imageResult'),
+    name: node.title || fallbackName,
     url,
     width: readNumber(node.meta?.imageWidth),
     height: readNumber(node.meta?.imageHeight),

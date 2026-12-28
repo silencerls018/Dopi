@@ -41,7 +41,7 @@ export function studioControls(plan) {
     return dialog
   }
   const closePicker = async () => {
-    await dialog.getByRole('button', { name: /^关闭写词(?:方式|模型)$/u }).click()
+    await dialog.getByRole('button', { name: /^关闭\s*写词(?:方式|模型)$/u }).click()
     await dialog.waitFor({ state: 'hidden' })
   }
   const choose = async (name, options = {}) => {
@@ -235,7 +235,7 @@ export async function verifyPortraitStudio({ app, page, root, temp, pageErrors }
       .sort((a, b) => a.distance - b.distance)[0].label
     assert.equal(await thumbs.count(), 2)
     assert.equal(await same.locator('.portrait-thumbnails [aria-pressed=true]').count(), 0)
-    await waitForRatio('16:9')
+    await waitForRatio('9:16')
     await thumbs.nth(1).click()
     await count(1)
     await waitForRatio('4:3')
@@ -246,7 +246,7 @@ export async function verifyPortraitStudio({ app, page, root, temp, pageErrors }
     assert.equal(await thumbs.first().getAttribute('aria-pressed'), 'true')
     await reference.getByRole('button', { name: '恢复关联底图', exact: true }).click()
     await count(3)
-    await waitForRatio('16:9')
+    await waitForRatio('9:16')
     await photo.click()
     await count(1)
     await waitForRatio(closest)

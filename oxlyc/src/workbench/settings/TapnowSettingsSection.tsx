@@ -11,7 +11,7 @@ const sites: Record<TapnowSite, string> = { media: 'app.tapnow.media / app.tapno
 type Action = keyof TapnowBridge
 type Command = ['login', TapnowSite] | [Exclude<Action, 'login'>]
 
-export function TapnowSettingsSection({ active }: { active: boolean }): JSX.Element {
+export function TapnowSettingsSection({ active }: { active: boolean }): React.JSX.Element {
   const { t } = useTranslation()
   const api = getDesktopBridge()?.tapnow
   const siteId = React.useId()

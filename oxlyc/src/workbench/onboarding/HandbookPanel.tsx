@@ -65,17 +65,17 @@ function HandbookIcon({
   iconKey: string
   size: number
   className?: string
-}): JSX.Element | null {
+}): React.JSX.Element | null {
   const Cmp = HANDBOOK_ICON[iconKey]
   if (!Cmp) return null
   return <Cmp size={size} stroke={1.6} className={className} />
 }
 
-function SectionTitle({ children }: { children: React.ReactNode }): JSX.Element {
+function SectionTitle({ children }: { children: React.ReactNode }): React.JSX.Element {
   return <h2 className={cn('text-body font-semibold text-oxlyc-ink m-0')}>{children}</h2>
 }
 
-export function HandbookPanel({ opened, onClose }: Props): JSX.Element | null {
+export function HandbookPanel({ opened, onClose }: Props): React.JSX.Element | null {
   const { t, i18n } = useTranslation()
   const content = handbookContentForLocale(i18n.resolvedLanguage || i18n.language)
   React.useEffect(() => {

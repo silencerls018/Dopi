@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { query, type ModelInfo, type Options, type Query, type SDKUserMessage } from '@qoder-ai/qoder-agent-sdk';
+import { openQoderSession } from '../qoderAgent/sdkSession';
+import type { Options, SDKUserMessage } from '@qoder-ai/qoder-agent-sdk';
+import { selectQoderModel } from '../qoderAgent/reasoning';
 import { beginCanvasAssistantTurn } from '../../capabilityCore/canvasAssistantScope';
-import type { NativeCanvasResult } from '../../shared/nativeCanvas';
+import type { NativeCanvasResult, NativeCanvasSteer } from '../../shared/nativeCanvas';
 import { buildQoderSdkOptions, parseQoderMessage, type QoderQueryFactory } from '../qoderAgent/workerLaunch';
 import { discoverConfiguredQoderEntry, type resolveConfiguredQoderEntry } from '../qoderAgent/service';
 import { replyWaitNotice } from './replyWaitNotice';
@@ -22,7 +24,7 @@ import { nativeCanvasToolsHash } from './toolCatalogCompatibility';
 
 type Dependencies = { resolveEntry?: typeof resolveConfiguredQoderEntry; createQuery?: QoderQueryFactory;
   createMcpClient?: typeof createCanvasMcpClient; beginTurn?: typeof beginCanvasAssistantTurn; timeoutMs?: number;
-  spawn?: typeof spawn; stopProcess?: typeof stopNativeCanvasProcess };
+  spawn?: typeof spawn; stopProcess?: typeof stopNativeCanvasProcess; steerTimeoutMs?: number };
 const BUILTINS = ['Read', 'Write', 'Edit', 'Bash', 'Glob', 'Grep'];
 function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -30,12 +32,6 @@ function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
     void operation.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
     if (signal.aborted) abort(); else signal.addEventListener('abort', abort, { once: true });
   });
-}
-function selectedModel(models: ModelInfo[], id?: string) {
-  const model = id ? models.find(value => value.value === id || value.displayName === id)
-    : models.find(value => value.isDefault);
-  if (!model || model.isEnabled === false) throw new Error('所选 Qoder 模型已不可用，请刷新模型目录');
-  return model;
 }
 async function waitForShutdown(operations: Promise<unknown>[]): Promise<void> {
   if (!operations.length) return;
@@ -67,7 +63,7 @@ export async function runQoderCanvasTurn(input: NativeCanvasTurnInput, deps: Dep
   controller.signal.addEventListener('abort', stopChildren, { once: true });
   const abort = () => controller.abort(new Error('已停止'));
   input.signal.addEventListener('abort', abort, { once: true });
-  let session: Query | undefined, relay: Awaited<ReturnType<typeof createWorkBuddyMcpRelay>> | undefined;
+  let opened: Awaited<ReturnType<typeof openQoderSession>> | undefined, relay: Awaited<ReturnType<typeof createWorkBuddyMcpRelay>> | undefined;
   let deadline: ReturnType<typeof replyWaitNotice> | undefined;
   const steerReceipts = new Map<string, (consumed: boolean) => void>();
   let waiting = 0, active = false, text = '', streamed = false;
@@ -81,10 +77,11 @@ export async function runQoderCanvasTurn(input: NativeCanvasTurnInput, deps: Dep
   try {
     const store = nativeCanvasSessionStore({ ...input, agent: 'qoder' });
     const skills = prepareNativeCanvasSkills(nativePromptSkills(input), store.workspace), saved = store.read();
-    let promptAccepted = false;
+    let promptAccepted = false, steer: NativeCanvasSteer | undefined;
     const markPromptAccepted = () => {
       if (promptAccepted) return;
       promptAccepted = true;
+      if (steer && !completed) input.onSteerReady?.(steer);
       input.onPromptSubmitted?.();
       if (!pagedSkill) for (const skill of skills) input.onEvent({ type: 'skill-loaded', skillId: skill.id });
     };
@@ -158,9 +155,9 @@ export async function runQoderCanvasTurn(input: NativeCanvasTurnInput, deps: Dep
         if (context.purpose === 'main' && context.sessionId !== nativeId) {
           throw new Error('Qoder 请求了不同会话的模型，已停止以保护聊天归属。');
         }
-        const model = selectedModel(context.availableModels, input.model);
-        if (input.reasoningEffort) assertNativeReasoning(qoderCanvasModel(model), input.reasoningEffort);
+        const model = selectQoderModel(context.availableModels, input.model);
         const metadata = qoderCanvasModel(model);
+        if (input.reasoningEffort) assertNativeReasoning(metadata, input.reasoningEffort);
         assertCanvasContextWindow(metadata, input.contextWindow);
         const contextWindow = input.contextWindow ?? metadata.contextWindow?.defaultTokens;
         return { model: model.value, ...(input.reasoningEffort || contextWindow !== undefined ? { parameters: {
@@ -177,10 +174,12 @@ export async function runQoderCanvasTurn(input: NativeCanvasTurnInput, deps: Dep
         return child;
       },
     };
-    session = (deps.createQuery || query)({ prompt, options });
+    opened = await openQoderSession(entry, { prompt, options }, deps.createQuery);
+    const { session } = opened;
     const initialized = await abortable(session.initializationResult(), controller.signal);
-    if (input.reasoningEffort) assertNativeReasoning(qoderCanvasModel(selectedModel(initialized.models, input.model)), input.reasoningEffort);
-    assertCanvasContextWindow(qoderCanvasModel(selectedModel(initialized.models, input.model)), input.contextWindow);
+    const metadata = qoderCanvasModel(selectQoderModel(initialized.models, input.model));
+    if (input.reasoningEffort) assertNativeReasoning(metadata, input.reasoningEffort);
+    assertCanvasContextWindow(metadata, input.contextWindow);
     if (relay && tools.length) await abortable(relay.listed, controller.signal);
     controller.signal.throwIfAborted();
     active = true; clearTimeout(setupTimer); restartDeadline(); status('Qoder 正在准备回复'); submit();
@@ -199,22 +198,30 @@ export async function runQoderCanvasTurn(input: NativeCanvasTurnInput, deps: Dep
         store.write(nativeId, toolsHash);
         // The SDK uses this CLI capability to track UUID-stamped async commands.
         const running = session;
-        if (input.onSteerReady && (frame.capabilities ?? initialized.capabilities)?.includes('msg_lifecycle_v1')) {
-          input.onSteerReady(async (messageId, text) => {
+        const capabilities = frame.capabilities ?? initialized.capabilities;
+        if (input.onSteerReady && typeof running.streamInput === 'function'
+          && Array.isArray(capabilities) && capabilities.includes('msg_lifecycle_v1')) {
+          steer = async (messageId, text) => {
             if (!active || controller.signal.aborted) throw new Error('Qoder 本轮已结束');
+            if (steerReceipts.has(messageId)) throw new Error('这条补充正在等待 Qoder 确认');
+            let timer: NodeJS.Timeout | undefined;
             try {
               const delivered = await new Promise<boolean>((resolve, reject) => {
                 steerReceipts.set(messageId, resolve);
+                timer = setTimeout(() => resolve(false), deps.steerTimeoutMs ?? 30_000);
                 // A matching lifecycle receipt, write failure or turn teardown settles the
                 // queue item. The SDK's write promise can still be pending after shutdown.
                 void running.streamInput((async function* (): AsyncGenerator<SDKUserMessage> {
+                  if (!active || controller.signal.aborted || !steerReceipts.has(messageId)) return;
+                  // Both SDK generations reserve "now" for interrupting the active turn.
                   yield { type: 'user', session_id: nativeId, uuid: messageId, parent_tool_use_id: null,
                     priority: 'next', shouldQuery: false, client_composed: true, message: { role: 'user', content: text } };
                 })()).catch(reject);
               });
-              if (!delivered) throw new Error('Qoder 未在本轮接收这条补充');
-            } finally { steerReceipts.delete(messageId); }
-          });
+              if (!delivered) throw new Error('Qoder 尚未确认本轮接收了这条补充，请核对本轮回复');
+            } finally { clearTimeout(timer); steerReceipts.delete(messageId); }
+          };
+          if (promptAccepted) input.onSteerReady(steer);
         }
       } else if (frame.type === 'result' && frame.session_id !== nativeId) {
         throw new Error('Qoder 返回了不匹配的会话结果');
@@ -272,7 +279,7 @@ export async function runQoderCanvasTurn(input: NativeCanvasTurnInput, deps: Dep
     steerReceipts.clear();
     clearTimeout(setupTimer); deadline?.clear(); release(); controller.abort(); relay?.close();
     input.signal.removeEventListener('abort', abort);
-    try { await waitForShutdown(session ? [session.close()] : []); }
+    try { await waitForShutdown(opened ? [opened.close()] : []); }
     finally { await waitChildren(); }
   }
 }

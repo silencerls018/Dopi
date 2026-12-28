@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import { flowLabel } from './assetFlowLabels'
 import { PropProductionReview } from './PropProductionReview'
 import { decideProp, isProductionAsset } from '../../../electron/shared/drama/productionRules'
 import type { DramaLibrary } from './model'
@@ -20,6 +22,7 @@ export function ImportSummary({
   language?: DramaPromptLanguage
   onLanguageChange: (value: DramaPromptLanguage) => void
 }) {
+  useTranslation()
   const languageCounts = useMemo(() => {
     const ambiguous = []
     let paired = 0
@@ -48,29 +51,29 @@ export function ImportSummary({
     <>
       <h3>{preview.title}</h3>
       <p>
-        {preview.scenes.length} 场 · {active.filter((a) => a.category === 'character').length} 个角色造型 ·{' '}
-        {active.filter((a) => a.category === 'scene').length} 个场景 ·{' '}
-        {active.filter((a) => a.category === 'prop').length} 件道具
+        {preview.scenes.length}{flowLabel(' 场 · ')}{active.filter((a) => a.category === 'character').length}{flowLabel(' 个角色造型 ·')}{' '}
+        {active.filter((a) => a.category === 'scene').length}{flowLabel(' 个场景 ·')}{' '}
+        {active.filter((a) => a.category === 'prop').length}{flowLabel(' 件道具')}
       </p>
       <p>
-        新增 {active.filter((a) => !oldById.has(a.id)).length} 项，匹配已有{' '}
-        {active.filter((a) => oldById.has(a.id)).length} 项，本次归档{' '}
-        {preview.assets.filter((a) => a.archived && !oldById.get(a.id)?.archived).length} 项。
+        {flowLabel('新增 ')}{active.filter((a) => !oldById.has(a.id)).length}{flowLabel(' 项，匹配已有')}{' '}
+        {active.filter((a) => oldById.has(a.id)).length}{flowLabel(' 项，本次归档')}{' '}
+        {preview.assets.filter((a) => a.archived && !oldById.get(a.id)?.archived).length}{flowLabel(' 项。')}
       </p>
       <PropProductionReview library={preview} onChoose={(id, decision, host) => setPreview(decideProp(preview, id, decision, host))} />
       {languageCounts.paired > 0 && <>
-        <p>已识别 {languageCounts.paired} 张双语资产卡，两个版本都会保留。</p>
+        <p>{flowLabel('已识别 ')}{languageCounts.paired}{flowLabel(' 张双语资产卡，两个版本都会保留。')}</p>
         <ImagePromptLanguageField value={language} onChange={onLanguageChange} />
       </>}
       {languageCounts.ambiguous.length > 0 && <details>
-        <summary>{languageCounts.ambiguous.length} 张卡的中英文段落需要核对</summary>
-        <p>{languageCounts.ambiguous.join('、')}</p>
-        <p>入库后可在资产详情中编辑用词，给各段标明「中文：」和「English:」。</p>
+        <summary>{languageCounts.ambiguous.length}{flowLabel(' 张卡的中英文段落需要核对')}</summary>
+        <p>{languageCounts.ambiguous.join(flowLabel('、'))}</p>
+        <p>{flowLabel('入库后可在资产详情中编辑用词，给各段标明「中文：」和「English:」。')}</p>
       </details>}
       {!!todos.length && (
         <details>
-          <summary>待确认事项（{todos.length}）</summary>
-          <p>这些核对备注会随工作稿保留。</p>
+          <summary>{flowLabel('待确认事项（')}{todos.length}{flowLabel('）')}</summary>
+          <p>{flowLabel('这些核对备注会随工作稿保留。')}</p>
           <ul>
             {todos.map((s, i) => (
               <li key={i}>{s}</li>
@@ -80,7 +83,7 @@ export function ImportSummary({
       )}
       {conflicts.map((a) => (
         <details key={a.id}>
-          <summary>{a.name} · 来源提示词有更新，已保留手改</summary>
+          <summary>{a.name}{flowLabel(' · 来源提示词有更新，已保留手改')}</summary>
           <p>{a.sourcePrompt}</p>
           <button
             onClick={() =>
@@ -90,7 +93,7 @@ export function ImportSummary({
               })
             }
           >
-            采用来源提示词
+            {flowLabel('采用来源提示词')}
           </button>
         </details>
       ))}

@@ -1,4 +1,7 @@
 import React from 'react'
+import { NewNodeHighlight } from './newNodes/NewNodeHighlight'
+import { isRetiredCanvasKind } from '../../../../electron/shared/canvasControl'
+import { legacyFileView } from '../nodes/legacyFileView'
 import { NodeStickers } from '../stickers/NodeStickers'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../../utils/cn'
@@ -15,13 +18,14 @@ import { getNodeSizeBounds, resolveNodeVisualSize } from '../nodes/nodeSizing'
 import { useNodeDragResize } from '../nodes/useNodeDragResize'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { nodeMediaMeasurements } from '../nodes/nodeMediaMeasurements'
+import { usesInlineNodeComposer } from '../nodes/inlineComposerLayout'
 
 /**
  * Overview cards share the existing image/cover cache, without generation
  * composers, reference resolution or video decoders. Selection restores editing.
  */
 function LightweightGenerationNodeImpl({
-  node,
+  node: savedNode,
   selected,
   appear,
   dimmed,
@@ -38,13 +42,17 @@ function LightweightGenerationNodeImpl({
   onSelect: (nodeId: string, additive: boolean) => void
   onInteractionChange: (nodeId: string | null) => void
   readOnly?: boolean
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
+  const node = isRetiredCanvasKind(savedNode.kind) ? legacyFileView(savedNode) : savedNode
   const size = getNodeSize(node)
   const visualSize = resolveNodeVisualSize(node)
   const measurements = nodeMediaMeasurements(node, readOnly)
   const mediaKind = node.result?.url && (node.result.type === 'image' || node.result.type === 'video') ? node.result.type : undefined
   const status = node.status || 'idle'
+  const emptyMedia = status === 'idle' && !node.result?.url && usesInlineNodeComposer(node)
+    ? node.kind === 'video' ? 'video' : 'image'
+    : undefined
   const visualTag = readNodeVisualTag(node)
   const visualTagColor = visualTag ? NODE_VISUAL_TAG_COLORS[visualTag] : undefined
   const visualTagMenu = useNodeVisualTagMenu({ nodeId: node.id, disabled: readOnly, revealTarget: resolveNodeLocalFile(node) })
@@ -92,7 +100,6 @@ function LightweightGenerationNodeImpl({
       data-selection-dimmed={dimmed ? 'true' : undefined}
       data-selection-second-hop={secondHop || undefined}
       data-status={status}
-      data-appear={appear ? 'true' : undefined}
       style={{
         transform: `translate(${node.position.x}px, ${node.position.y}px)`,
         width: size.width,
@@ -132,7 +139,8 @@ function LightweightGenerationNodeImpl({
       onPointerMove={drag.handlePointerMove}
       onContextMenu={visualTagMenu.onContextMenu}
     >
-      <CanvasNodeTitle nodeId={node.id} value={node.title || ''} editable={!readOnly} color={visualTagColor} mediaKind={mediaKind} />
+      {appear && <NewNodeHighlight id={node.id} size={visualSize} />}
+      <CanvasNodeTitle node={node} editable={!readOnly} color={visualTagColor} mediaKind={mediaKind ?? emptyMedia} />
       {!readOnly && node.kind === 'video' && !node.meta?.classificationMirrorOf && !node.meta?.projectReferenceProxy &&
         <ShotBlockingButton nodeId={node.id} title={node.title} />}
       <NodeVisualTagOutline color={visualTagColor} />
@@ -153,6 +161,7 @@ function LightweightGenerationNodeImpl({
           onDimensions={measurements.onNaturalSize} />}
       </div> : <div
         data-focus-body="summary"
+        data-empty-media={emptyMedia}
         className={cn(
           'w-full h-full overflow-hidden rounded-oxlyc border border-oxlyc-line',
           'bg-oxlyc-paper/90 shadow-oxlyc-sm',

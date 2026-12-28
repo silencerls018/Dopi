@@ -7,22 +7,33 @@ import { listWorkbenchModelCatalogModels } from '../api/modelCatalogApi'
  * null = 未知（查询中），不渲染告警（避免闪条）；查询失败同样不报警，
  * 状态条只在确证缺失时出现。Web 端无模型目录，视为已接入（不吓人）。
  */
-export function useHasTextModel(): { hasTextModel: boolean | null; refresh: () => void } {
+export function useHasTextModel(settingsOpened: boolean): boolean | null {
   const [hasTextModel, setHasTextModel] = React.useState<boolean | null>(null)
-  const refresh = React.useCallback(() => {
-    if (!getDesktopBridge()) {
-      setHasTextModel(true)
-      return
-    }
-    listWorkbenchModelCatalogModels({ kind: 'text', enabled: true })
-      .then((models) => setHasTextModel(models.length > 0))
-      .catch(() => setHasTextModel(true))
-  }, [])
   React.useEffect(() => {
-    refresh()
-    // 模型目录变更（OnboardingDrawer.refresh 广播）→ 立即重查，状态条/弱入口当场翻面
+    let revision = 0
+    const refresh = () => {
+      const current = ++revision
+      queueMicrotask(async () => {
+        if (current !== revision) return
+        let available = true
+        if (getDesktopBridge()) {
+          try {
+            const models = await listWorkbenchModelCatalogModels({ kind: 'text', enabled: true })
+            available = models.length > 0
+          } catch {
+            // Only warn on a confirmed empty catalog.
+          }
+        }
+        if (current === revision) setHasTextModel(available)
+      })
+    }
+    // Initial mount and settings close share one refresh. Catalog edits also notify while open.
+    if (!settingsOpened) refresh()
     window.addEventListener('oxlyc-model-catalog-changed', refresh)
-    return () => window.removeEventListener('oxlyc-model-catalog-changed', refresh)
-  }, [refresh])
-  return { hasTextModel, refresh }
+    return () => {
+      revision++
+      window.removeEventListener('oxlyc-model-catalog-changed', refresh)
+    }
+  }, [settingsOpened])
+  return hasTextModel
 }

@@ -42,7 +42,7 @@ export function createTraeCanvasModelInventory(dependencies: { resolveEntry?: ty
         const metadata = await (dependencies.readMetadata || readTraeMetadata)(entry, cwd,
           { launch: dependencies.launch, timeoutMs: dependencies.timeoutMs, force });
         const models = traeCanvasModels(metadata);
-        if (!models.length) throw new Error('TRAE CLI 已登录，但未提供可用模型；请检查企业 CLI 权限或模型额度');
+        if (!models.length) return { installed: true, loggedIn: true, models, message: 'TRAE CLI 已登录，但未提供可用模型。请检查企业 CLI 权限或模型额度。' };
         return { installed: true, loggedIn: true, message: '', models,
           capabilityNote: '通过本机 TRAE 官方 CLI 2.0 连接；需账号具有企业 CLI 权限，Windows 首次使用请完成官方沙箱初始化。' };
       } catch (error) {
@@ -56,7 +56,7 @@ export function createTraeCanvasModelInventory(dependencies: { resolveEntry?: ty
     const promise = probe(); pending = { key, promise };
     try {
       const value = await promise;
-      cached = value.loggedIn ? { key, until: Date.now() + 5 * 60_000, value } : undefined;
+      cached = value.loggedIn && value.models.length ? { key, until: Date.now() + 5 * 60_000, value } : undefined;
       return structuredClone(value);
     } finally { if (pending?.promise === promise) pending = undefined; }
   };

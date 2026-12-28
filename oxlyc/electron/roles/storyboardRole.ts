@@ -59,6 +59,9 @@ export function provisionStoryboardRole(options: { sourceDir?: string; homeDir?:
       '1875e5b94488a5ff4c5ec5d74a7a13dcd2f9332ad5866d72282a718ead4cebca',
       'cb67c6d0d3240e22c6bbb239904e7c453c44ab66b55c304f088fa884b3fbb868',
       'b040912aabd57f0f7b8e8096b0b2b1d842306fbe2af1643b1931e0c30831ceff',
+      'd4cc0aae74baaa75dcca07c5119e8b6be9945400de225404968a24b6c70a4e86',
+      '6fcafe4d0c91e82dd269f567f0065665c6dde4eb799f7f9107e0a976a4378faa',
+      'b9831af8f4b6b8d930a70df41ed65d9e8bb659737368bdb30bbe870aa7376dfe',
     ]);
     upgrade('SKILL.md', [
       'f8fdc969981740fc81db4b834e7b80223b789b63e9ecc3f523354a117a3a4869',

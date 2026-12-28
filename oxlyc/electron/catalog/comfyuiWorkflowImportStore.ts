@@ -30,7 +30,10 @@ export type ReconcileWorkflowResult =
 export function analyzeComfyWorkflowText(text: unknown): AnalyzeWorkflowResult {
   try {
     const graph = parseComfyApiWorkflow(String(text ?? ""));
-    return { ok: true, analysis: analyzeComfyWorkflow(graph) };
+    const analysis = analyzeComfyWorkflow(graph);
+    const outputNodes = analysis.outputNodes.filter(node => node.kind !== "unsupported");
+    if (analysis.outputNodes.length && !outputNodes.length) return { ok: false, error: "导入工作流需要可用的图片或视频输出。" };
+    return { ok: true, analysis: { ...analysis, outputNodes } };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }

@@ -107,6 +107,7 @@ describe("project role Soul storage", () => {
   it('keeps a saved BOT model through persona edits but lets an explicit role API change supersede it', async () => {
     await saveRoleWorkspaceSettings('project-1', 'director', { apiMode: 'custom', customApiModel: 'before', customApiBaseUrl: 'https://test.example/v1', customApiKey: 'fixture-key' });
     const marker = path.join(roleProfileHome('director'), '.oxlyc-bot-model-selection.json');
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
     fs.writeFileSync(marker, JSON.stringify({ version: 1, vendorKey: 'a', modelKey: 'before' }));
     await saveRoleWorkspaceSettings('project-1', 'director', { soul: 'updated persona' });
     expect(fs.existsSync(marker)).toBe(true);

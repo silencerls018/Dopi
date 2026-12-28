@@ -4,7 +4,7 @@ import { DesignSwitch } from '../../design'
 import { getDesktopBridge } from '../../desktop/bridge'
 import type { NativeAccountNetworkState, NativeNetworkProvider } from '../../../electron/ai/nativeAccountNetworkTypes'
 
-export function NativeAccountNetworkSwitch({ provider, name }: { provider: NativeNetworkProvider; name: string }): JSX.Element {
+export function NativeAccountNetworkSwitch({ provider, name }: { provider: NativeNetworkProvider; name: string }): React.JSX.Element {
   const { t } = useTranslation()
   const api = getDesktopBridge()?.nativeAccountNetwork
   const [state, setState] = React.useState<NativeAccountNetworkState | null>(null)

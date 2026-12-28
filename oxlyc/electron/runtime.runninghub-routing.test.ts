@@ -11,7 +11,7 @@ import { prepareCatalogApiKey, mutateCatalog, readCatalog, listModelCatalogModel
 import { projectSettingsSnapshot } from './catalog/settingsSnapshot'
 import { syncRunningHubModels } from './catalog/runninghubModelSync'
 import { rememberRunningHubAccessDenied } from './catalog/runninghubAccessStore'
-import { RUNNINGHUB_QUERY_OP, RUNNINGHUB_STATUS_MAPPING } from './catalog/runninghub3d'
+import { RUNNINGHUB_QUERY_OP, RUNNINGHUB_STATUS_MAPPING } from './catalog/runninghubShared'
 import { buildNodeModelChangePatch } from '../src/workbench/generationCanvas/nodes/buildNodeModelChangePatch'
 import { toCatalogModelOptions } from '../src/config/modelOptionMappers'
 import { buildCatalogTaskRequest } from '../src/workbench/generationCanvas/runner/catalogTaskActions'
@@ -136,4 +136,9 @@ describe('RunningHub canvas selection through the real runtime transport', () =>
     await expect(runTask({ vendor: 'runninghub', request: { kind: 'text_to_image', prompt: 'A tree', extras: { modelKey: 'unmapped-image' } } })).rejects.toThrow('RunningHub 模型接口未配置')
     expect(fetch).not.toHaveBeenCalled()
   })
+})
+
+it.each(['text_to_3d', 'image_to_3d'])('rejects retired %s before looking up an account or spending', async kind => {
+  const { runTask } = await import('./runtime')
+  await expect(runTask({ vendor: 'runninghub', request: { kind, prompt: 'test' } })).rejects.toThrow('3D 模型生成已移除')
 })

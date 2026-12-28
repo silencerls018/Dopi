@@ -29,7 +29,7 @@ export function BatchPlanOverlay() {
   const firstWaveCount = plan.waves[0]?.length ?? 0
 
   return (
-    <div className={cn('absolute inset-0 z-40 pointer-events-none')} data-batch-plan-overlay>
+    <div className="absolute inset-0 z-[45] pointer-events-none" data-batch-plan-overlay data-canvas-keyboard-lock>
       {nodes.map((node) => {
         const wave = waveByNode.get(node.id)
         const blockedInfo = blockedById.get(node.id)
@@ -56,14 +56,14 @@ export function BatchPlanOverlay() {
       <div
         className={cn(
           'pointer-events-auto absolute left-1/2 top-3 -translate-x-1/2',
-          'flex items-center gap-3 rounded-oxlyc border border-oxlyc-line bg-oxlyc-paper py-2 px-3 shadow-oxlyc-md',
+          'flex w-max max-w-[calc(100%-1rem)] flex-wrap items-center justify-center gap-x-3 gap-y-2 rounded-oxlyc border border-oxlyc-line bg-oxlyc-paper py-2 px-3 shadow-oxlyc-md',
         )}
       >
         <IconListCheck size={16} className={cn('shrink-0 text-oxlyc-accent')} aria-hidden />
-        <span className={cn('text-body-sm font-medium text-oxlyc-ink whitespace-nowrap')}>
+        <span className={cn('text-body-sm font-medium text-oxlyc-ink')}>
           {t('generationCommon.batchPlan.summary', { count: planCount, waves: plan.waves.length })}
         </span>
-        <span className={cn('text-caption text-oxlyc-ink-60 whitespace-nowrap')}>
+        <span className={cn('text-caption text-oxlyc-ink-60')}>
           {t('generationCommon.batchPlan.firstWave', { count: firstWaveCount })}
           {plan.blocked.length > 0 ? t('generationCommon.batchPlan.blocked', { count: plan.blocked.length }) : ''}
         </span>

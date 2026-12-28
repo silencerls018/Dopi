@@ -108,6 +108,7 @@ export type HermesRunStatus = {
   error?: string;
   usage?: Record<string, unknown>;
   lastEvent?: string;
+  pendingSteer?: string;
   createdAt?: number;
   updatedAt?: number;
 };
@@ -119,9 +120,9 @@ export type HermesRunEvent =
   | { type: "tool-completed"; runId: string; tool?: string; duration?: number; error: boolean }
   | { type: "approval-request"; runId: string; request: Record<string, unknown> }
   | { type: "approval-responded"; runId: string; choice?: string; resolved?: number }
-  | { type: "completed"; runId: string; output: string; usage?: Record<string, unknown> }
-  | { type: "failed"; runId: string; error: string }
-  | { type: "cancelled"; runId: string }
+  | { type: "completed"; runId: string; output: string; usage?: Record<string, unknown>; pendingSteer?: string }
+  | { type: "failed"; runId: string; error: string; pendingSteer?: string }
+  | { type: "cancelled"; runId: string; pendingSteer?: string }
   | { type: "subagent"; runId: string; phase: "start" | "complete"; detail: Record<string, unknown> }
   | { type: "unknown"; runId?: string; event: string; detail: Record<string, unknown> };
 

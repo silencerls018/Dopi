@@ -5,9 +5,11 @@ import { firstString, isJsonRecord, type JsonRecord } from "../jsonUtils";
 import type { TaskRequest } from "../runtime";
 import { readCatalog } from "./catalogStore";
 import { templateContext } from "./profileHttpRequest";
-import { RUNNINGHUB_3D_CURATED_MAPPINGS, RUNNINGHUB_HDR, RUNNINGHUB_VENDOR_SEED } from "./runninghub3d";
+import { RUNNINGHUB_HDR, RUNNINGHUB_VENDOR_SEED } from "./runninghubShared";
 import { runningHubAccessDenied, runningHubCredentialIdentity } from "./runninghubAccess";
 import { RUNNINGHUB_IMAGE_CURATED_MAPPINGS } from "./runninghubImages";
+import { isRequestedRatioControl } from "./requestedImageRatio";
+import { runningHubImageRatioOperation } from "./runninghubImageRatio";
 import { rhRecord, type RunningHubSchema } from "./runninghubSchema";
 import { selectRunningHubTaskMapping } from "./runninghubTaskMapping";
 import { RUNNINGHUB_VIDEO_CURATED_MAPPINGS } from "./runninghubVideos";
@@ -19,12 +21,10 @@ type Quote = { amount: number; unit: string; free?: boolean; remainingFree?: num
 const curated = [
   ...RUNNINGHUB_IMAGE_CURATED_MAPPINGS,
   ...RUNNINGHUB_VIDEO_CURATED_MAPPINGS,
-  ...RUNNINGHUB_3D_CURATED_MAPPINGS,
 ];
 const routes = {
   text_to_image: /^text-to-image(?:-[\w.]+)*$/,
   text_to_video: /^(?:text-to-video(?:-[\w.]+)*|t2v-(?:pro|standard))$/,
-  text_to_3d: /^text-to-3d(?:-[\w.]+)*$/,
 };
 const placeholder = "A blue sky";
 const dimensions = /^(?:auto|\d{2,5}[x*]\d{2,5})$/i;
@@ -40,19 +40,9 @@ function curatedValue(key: string, value: unknown): boolean {
     case "resolution":
       return /^(?:\d+(?:\.\d+)?[kp]|hd|fhd)$/i.test(String(value));
     case "duration":
-    case "faceCount":
-    case "targetPolycount":
       return /^[1-9]\d{0,7}$/.test(String(value));
     case "quality":
       return ["auto", "low", "medium", "high", "xhigh"].includes(String(value));
-    case "artStyle":
-      return ["realistic", "sculpture"].includes(String(value));
-    case "topology":
-      return ["triangle", "quad"].includes(String(value));
-    case "symmetryMode":
-      return ["off", "auto", "on"].includes(String(value));
-    case "generateType":
-      return ["Normal", "Geometry", "Sketch"].includes(String(value));
     default:
       return typeof value === "boolean";
   }
@@ -106,7 +96,8 @@ function previewBody(request: TaskRequest, model: Model, mapping: Mapping): Json
     create.defaultParams,
   );
   const safe = { ...request, extras, prompt: placeholder, negativePrompt: undefined };
-  const body = renderTemplateValue(create.body, templateContext(safe, model, ""));
+  const projected = runningHubImageRatioOperation(create, safe);
+  const body = renderTemplateValue(projected.body, templateContext(safe, model, ""));
   if (!isJsonRecord(body)) return null;
   const result: JsonRecord = { prompt: placeholder };
   for (const [key, value] of Object.entries(body)) {
@@ -115,12 +106,16 @@ function previewBody(request: TaskRequest, model: Model, mapping: Mapping): Json
     if (typeof value !== "boolean" && typeof value !== "number" && typeof value !== "string") return null;
     if ((key === "duration" && !(Number(value) > 0)) || (key === "sequentialImageGeneration" && value !== "disabled"))
       return null;
-    if (endpoint) {
+    if (projected !== create && (key === "width" || key === "height")) {
+      // These numbers are derived locally from the selected ratio and tier, never raw user input.
+      if (typeof value !== "number" || !Number.isInteger(value) || value <= 0 || value > 8192) return null;
+    } else if (endpoint) {
       const control = endpoint.mode.params.find((p) => p.key === key);
       if (!control || create.body[key] !== "{{request.extras." + key + "}}") return null;
       if (control.type === "select") {
         if (
-          !control.options.some((o) => o.value === value) ||
+          (!control.options.some((o) => o.value === value) &&
+            !isRequestedRatioControl(endpoint.kind, control, value)) ||
           (typeof value === "string" && !/^[\w.\-:*]{1,64}$/.test(value))
         )
           return null;

@@ -34,7 +34,7 @@ type LibtvCardProps = {
   defaultExpanded?: boolean
 }
 
-export function LibtvCard({ status, onChanged, defaultExpanded = false }: LibtvCardProps): JSX.Element | null {
+export function LibtvCard({ status, onChanged, defaultExpanded = false }: LibtvCardProps): React.JSX.Element | null {
   const { t } = useTranslation()
   const libtv = getDesktopBridge()?.libtv
   const [busy, setBusy] = React.useState(false)

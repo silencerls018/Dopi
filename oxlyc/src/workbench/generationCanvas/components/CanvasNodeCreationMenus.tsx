@@ -9,6 +9,7 @@ import { CanvasMenuShortcut } from './NodeCopyMenuItems'
 import type { CanvasContextNodeMenu } from './useCanvasContextNodeMenu'
 import { DotMatrixIcon } from '../../../ui/app-shell/DotMatrixIcon'
 import { categoryCreationKinds } from '../model/categoryCreationPolicy'
+import { useCanvasPetEnabled } from './pet/petPreference'
 
 export type CanvasConnectionCreateMenu = CanvasContextNodeMenu & {
   sourceNodeId: string
@@ -29,6 +30,7 @@ export function CanvasNodeCreationMenus(props: {
   onAddConnectedDepthVideo?: () => void
 }) {
   const { t } = useTranslation()
+  const petEnabled = useCanvasPetEnabled()
   const { activeCategoryId, contextMenu, connectionMenu, connectionKinds: allowedConnectionKinds, onAddContextNode, onUpload, onAddConnectedNode, onOpenConnectedChatAi, onAddConnectedDepthVideo } = props
   const contextKinds = categoryCreationKinds(activeCategoryId)
   return (
@@ -56,7 +58,8 @@ export function CanvasNodeCreationMenus(props: {
           style={{ left: connectionMenu.stageX, top: connectionMenu.stageY }} kinds={allowedConnectionKinds}
           bottomAction={!contextKinds && onAddConnectedDepthVideo ? { label: uiText('depthVideo'), icon: <DotMatrixIcon name="split-nine" />, onSelect: onAddConnectedDepthVideo } : undefined}
           topActions={contextKinds ? undefined : [
-            { label: 'Chat AI', icon: <DotMatrixIcon name="bot" />, onSelect: onOpenConnectedChatAi },
+            { label: petEnabled ? t('generationCommon.scriptDocument.handoffPet') : t('generationCommon.scriptDocument.handoff'),
+              icon: <DotMatrixIcon name="bot" />, onSelect: onOpenConnectedChatAi },
           ]}
           onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.preventDefault()}
           onAddNode={onAddConnectedNode} />

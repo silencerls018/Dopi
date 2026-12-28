@@ -8,7 +8,7 @@ import { paintNodeThumbnail, localNodeThumbnail } from '../nodeThumbnail'
 
 const icons = {
   text: IconFileText, video: IconMovie, audio: IconMusic, image: IconPhoto,
-  model3d: IconCube, scene3d: IconCube, whiteboard: IconBrush, cthink: IconSparkles,
+  scene3d: IconCube, whiteboard: IconBrush, cthink: IconSparkles,
 }
 const frame: React.CSSProperties = {
   display: 'grid', gridTemplate: 'minmax(0, 1fr) / minmax(0, 1fr)', placeItems: 'center', width: '100%', height: '100%', pointerEvents: 'none',

@@ -80,11 +80,8 @@
     linear-gradient(107deg, transparent, var(--flow-aqua), var(--flow-edge), var(--flow-rose), transparent) border-box;
 }
 .workbench-shell[data-canvas-shell=flow] .canvas-assistant__composer-surface {
-  border-radius: 22px 10px 25px 12px;
-  background: linear-gradient(140deg, var(--flow-panel), var(--flow-deep)) padding-box,
-    linear-gradient(145deg, var(--flow-aqua), var(--flow-edge) 28% 68%, var(--flow-iris), var(--flow-rose)) border-box;
+  --composer-fill: var(--flow-deep);
 }
-.workbench-shell[data-canvas-shell=flow] .canvas-assistant__composer-surface:not(:focus-within) { border-color: transparent; }
 .workbench-shell[data-canvas-shell=flow] .canvas-assistant__messages [data-role=user] {
   border-radius: 21px 10px 6px 17px;
   background: color-mix(in srgb, var(--flow-iris) 13%, var(--flow-deep));
@@ -120,18 +117,6 @@
   filter: drop-shadow(0 0 3px var(--flow-aqua));
 }
 
-/* The palette popover is rendered outside the workbench. */
-.workbench-shell[data-canvas-appearance=flow] {
-  border-radius: 24px 11px 28px 12px;
-  border-color: var(--flow-edge);
-  background: linear-gradient(145deg, var(--flow-panel), var(--flow-deep));
-}
-[data-canvas-appearance=flow] > fieldset:not(.canvas-theme-picker) {
-  border-color: var(--flow-edge);
-  border-radius: 20px 9px;
-}
-[data-canvas-appearance=flow] button[role=radio] { border-radius: 15px 7px; }
-[data-canvas-appearance=flow] button[role=radio][aria-checked=true] { border-color: var(--flow-aqua); }
 @media (forced-colors: active) {
   .generation-canvas-v2[data-canvas-theme=flow] .canvas-category-item[aria-pressed=true] { outline: 2px solid Highlight; outline-offset: -2px; }
   .canvas-theme-options label:has(:checked) { outline: 2px solid Highlight; }

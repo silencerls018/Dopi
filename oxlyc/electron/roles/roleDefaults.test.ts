@@ -141,25 +141,31 @@ describe('explicit bundled role restoration', () => {
     for (const name of ['.env', 'state.db', 'memories/MEMORY.md']) expect(fs.readFileSync(path.join(home, name), 'utf8')).toBe(`keep ${name}`);
   });
 
-  it('keeps later user edits through normal provisioning and uses the bundled version only on explicit restoration', () => {
-    for (const [role, skill] of [['director', 'film-directing'], ['screenwriter', 'screenwriting'], ['cinematographer', 'cinematography'], ['gaffer', 'acting-direction'], ['art-director', 'production-design'], ['storyboard-artist', 'cinematic-storyboard-design']]) {
-      expect(hasBundledRoleDefaults(role, options()), role).toBe(true);
-      restoreBundledRoleDefaults(role, options());
-      const home = roleProfileHome(role, homeDir);
-      // Profiles configured before the withdrawn v2 retry have only their
-      // original markers. Startup must not treat that as permission to reset.
-      for (const marker of ['.oxlyc-photography-on-demand-v2', '.oxlyc-dialogue-pause-v2']) fs.rmSync(path.join(home, marker), { force: true });
-      const custom = `# Edited ${skill}\n\n## 最终时长与声音\n保留用户时长方案。\n\n## 交接资料与原文读取\n保留用户读取方案。\n\n## 布光参考（按需）\n保留用户布光方案。\n`;
-      write(path.join(home, 'SOUL.md'), `# Edited ${role}\n`);
-      write(path.join(home, 'skills', skill, 'SKILL.md'), custom);
-      provisionFilmCrewProfiles({ homeDir, sourceDir: path.join(resourcesDir, 'film-crew-profiles-v2/profiles') });
-      provisionStoryboardRole({ homeDir, sourceDir: path.join(resourcesDir, 'standalone-storyboard') });
-      expect(fs.readFileSync(path.join(home, 'SOUL.md'), 'utf8')).toBe(`# Edited ${role}\n`);
-      expect(fs.readFileSync(path.join(home, 'skills', skill, 'SKILL.md'), 'utf8')).toBe(custom);
-      const result = restoreBundledRoleDefaults(role, options());
-      expect(fs.readFileSync(path.join(result.backupPath, 'skills', skill, 'SKILL.md'), 'utf8')).toBe(custom);
-      expect(fs.readFileSync(path.join(home, 'skills', skill, 'SKILL.md'), 'utf8')).not.toBe(custom);
-    }
+  // Give each role a fresh home, including its own first provisioning pass.
+  it.each([
+    ['director', 'film-directing'],
+    ['screenwriter', 'screenwriting'],
+    ['cinematographer', 'cinematography'],
+    ['gaffer', 'acting-direction'],
+    ['art-director', 'production-design'],
+    ['storyboard-artist', 'cinematic-storyboard-design'],
+  ])('keeps %s edits through normal provisioning and only restores %s explicitly', (role, skill) => {
+    expect(hasBundledRoleDefaults(role, options()), role).toBe(true);
+    restoreBundledRoleDefaults(role, options());
+    const home = roleProfileHome(role, homeDir);
+    // Profiles configured before the withdrawn v2 retry have only their
+    // original markers. Startup must not treat that as permission to reset.
+    for (const marker of ['.oxlyc-photography-on-demand-v2', '.oxlyc-dialogue-pause-v2']) fs.rmSync(path.join(home, marker), { force: true });
+    const custom = `# Edited ${skill}\n\n## 最终时长与声音\n保留用户时长方案。\n\n## 交接资料与原文读取\n保留用户读取方案。\n\n## 布光参考（按需）\n保留用户布光方案。\n`;
+    write(path.join(home, 'SOUL.md'), `# Edited ${role}\n`);
+    write(path.join(home, 'skills', skill, 'SKILL.md'), custom);
+    provisionFilmCrewProfiles({ homeDir, sourceDir: path.join(resourcesDir, 'film-crew-profiles-v2/profiles') });
+    provisionStoryboardRole({ homeDir, sourceDir: path.join(resourcesDir, 'standalone-storyboard') });
+    expect(fs.readFileSync(path.join(home, 'SOUL.md'), 'utf8')).toBe(`# Edited ${role}\n`);
+    expect(fs.readFileSync(path.join(home, 'skills', skill, 'SKILL.md'), 'utf8')).toBe(custom);
+    const result = restoreBundledRoleDefaults(role, options());
+    expect(fs.readFileSync(path.join(result.backupPath, 'skills', skill, 'SKILL.md'), 'utf8')).toBe(custom);
+    expect(fs.readFileSync(path.join(home, 'skills', skill, 'SKILL.md'), 'utf8')).not.toBe(custom);
   });
 
   it('rejects unknown roles and incomplete default assets before changing profile files', () => {

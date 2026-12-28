@@ -1,3 +1,4 @@
+import { assetText } from './assetText'
 import { useEffect, useRef, useState } from 'react'
 import { IconSparkles, IconPlayerStop } from '@tabler/icons-react'
 import { wardrobePromptIssue } from '../../../electron/shared/drama/wardrobeContext'
@@ -57,7 +58,7 @@ export function OutfitChoices({ id, asset, doc, advisor, note, issue, disabled, 
       const items = await requestOutfitRecommendations(advisor, asset, doc.library.assets, template, controller.signal, doc)
       if (!controller.signal.aborted) setGenerated({ template, choices: items })
     } catch (error) {
-      if (!controller.signal.aborted) setFailure(error instanceof Error ? error.message : '推荐暂不可用，可直接填写服装。')
+      if (!controller.signal.aborted) setFailure(error instanceof Error ? error.message : assetText('推荐暂不可用，可直接填写服装。'))
     } finally {
       if (pending.current === controller) {
         pending.current = null
@@ -65,19 +66,19 @@ export function OutfitChoices({ id, asset, doc, advisor, note, issue, disabled, 
       }
     }
   }
-  const buttonLabel = busy ? '停止推荐' : choices.length ? '换一组' : 'AI 推荐搭配'
-  const hint = applied ? '已填入，可继续编辑。' : choices.length ? '可点选搭配或添加服装参考图。'
-    : note ? '可直接改写，或添加服装参考图。' : '可直接输入，或添加服装参考图。'
+  const buttonLabel = busy ? assetText('停止推荐') : choices.length ? assetText('换一组') : assetText('AI 推荐搭配')
+  const hint = applied ? assetText('已填入，可继续编辑。') : choices.length ? assetText('可点选搭配或添加服装参考图。')
+    : note ? assetText('可直接改写，或添加服装参考图。') : assetText('可直接输入，或添加服装参考图。')
   return <div className="outfit-choices">
     <div className="outfit-choices-heading">
-      <small role="status" id={id}>{!!choices.length && <strong>AI 推测</strong>}{hint}</small>
+      <small role="status" id={id}>{!!choices.length && <strong>{assetText('AI 推测')}</strong>}{hint}</small>
       {advisor && <button type="button" disabled={disabled} aria-label={buttonLabel}
-        title={busy ? '停止本次推荐' : '使用 ' + dramaExecutionLabel(advisor.execution) + ' 推荐搭配，点击选项才会填入'}
+        title={busy ? assetText('停止本次推荐') : assetText('使用 ') + dramaExecutionLabel(advisor.execution) + assetText(' 推荐搭配，点击选项才会填入')}
         onClick={() => void recommend()}>
         {busy ? <IconPlayerStop size={15} aria-hidden /> : <IconSparkles size={15} aria-hidden />}{buttonLabel}
       </button>}
     </div>
-    {!!choices.length && <div className="outfit-options" role="group" aria-label="AI 推荐的搭配" aria-busy={busy}>
+    {!!choices.length && <div className="outfit-options" role="group" aria-label={assetText('AI 推荐的搭配')} aria-busy={busy}>
       {choices.map(choice => <button type="button" key={choice} data-outfit-choice disabled={disabled}
         aria-pressed={applied?.choice === choice} onClick={() => {
           pending.current?.abort()
@@ -85,7 +86,7 @@ export function OutfitChoices({ id, asset, doc, advisor, note, issue, disabled, 
           onChoose(fillOutfitSlot(template, choice))
         }}>{choice}</button>)}
     </div>}
-    {busy && <small role="status">正在推荐搭配…</small>}
+    {busy && <small role="status">{assetText('正在推荐搭配…')}</small>}
     {failure && <small role="alert">{failure}</small>}
   </div>
 }

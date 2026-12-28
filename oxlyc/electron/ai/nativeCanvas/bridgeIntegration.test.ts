@@ -134,6 +134,31 @@ afterEach(async () => {
 })
 
 describe('native canvas production MCP bridge over local HTTP', () => {
+  it.each([
+    '把门口相遇写成一个 30 秒视频节点',
+    '关于“本场视频用哪种画幅？”：按 16:9 创建视频节点。写好后用按钮询问是否预建站位图节点。',
+    '把这场写成视频节点，这次不要站位图',
+  ])('ignores an unsolicited drawing offer without answering it or suspending the turn (%#)', async message => {
+    beginTurn(message)
+    const result = await withCanvasDirectory(client).callTool('oxlyc_canvas_run', {name: 'oxlyc_ask_user', arguments: {
+      question: '30 秒视频草稿已建好。要为这份新稿预建站位图和调度图节点吗？我会填好图片提示词和参考连线，出图由你逐张点击。',
+      options: [
+        {id:'keep', label:'暂不需要，保留这份视频草稿', value:'保留视频草稿，暂不需要站位图和调度图节点。'},
+        {id:'prepare', label:'建好图片节点和参考连线', value:'预建所需的站位图和调度图节点，填好提示词并连线。'},
+      ],
+    }})
+    expect(result.isError).not.toBe(true)
+    expect(textResult(result)).toMatchObject({status:'not_requested'})
+    expect(textResult(result)).not.toHaveProperty('question')
+    expect(activities.some(event => event.toolName === 'oxlyc_ask_user')).toBe(false)
+    expect(applied).not.toHaveBeenCalled()
+    const ordinary = await client.callTool('oxlyc_ask_user', {question:'第二个视频节点用哪种画幅？', options:[
+      {id:'wide',label:'横屏',value:'16:9'}, {id:'tall',label:'竖屏',value:'9:16'},
+    ]})
+    expect(textResult(ordinary)).toMatchObject({status:'awaiting_user',question:{prompt:'第二个视频节点用哪种画幅？'}})
+    expect(activities.at(-1)?.question?.options).toHaveLength(2)
+  })
+
   it('opens the full edit picker using only the scoped catalog and the requested providers', async () => {
     const models = Array.from({length:9},(_,index) => {
       const vendor = index === 0 ? 'libtv-live' : 'studio'

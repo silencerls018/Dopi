@@ -1,6 +1,6 @@
 import React from 'react'
 
-export function NodeVisualTagOutline({ color }: { color?: string }): JSX.Element | null {
+export function NodeVisualTagOutline({ color }: { color?: string }): React.JSX.Element | null {
   if (!color) return null
   return (
     <div

@@ -105,12 +105,14 @@
 }
 .canvas-assistant__runtime-progress progress { flex: 1; width: 0; height: 5px; accent-color: var(--oxlyc-accent); }
 
-.generation-canvas-v2-assistant .canvas-assistant__native-toolbar {
+.canvas-assistant .canvas-assistant__native-toolbar {
   flex-wrap: nowrap;
   min-height: 32px;
-  gap: 6px;
+  gap: 8px;
 }
-.generation-canvas-v2-assistant .canvas-assistant__skill-picker > button {
+.canvas-assistant .canvas-assistant__skill-picker { gap: 4px; }
+.canvas-assistant .canvas-assistant__skill-picker > button {
+  flex: none;
   height: 30px;
   gap: 5px;
   padding: 0 8px;
@@ -119,30 +121,30 @@
   font-weight: 500;
   color: var(--oxlyc-ink-80);
 }
-.generation-canvas-v2-assistant .canvas-assistant__skill-picker > button:first-child {
+.canvas-assistant .canvas-assistant__skill-picker > button:first-child {
   width: 30px;
   padding: 0;
   background: var(--oxlyc-ink-05);
   border-radius: 50%;
 }
-.generation-canvas-v2-assistant .canvas-assistant__skill-icon { display: block; }
-.generation-canvas-v2-assistant .canvas-assistant__skill-picker > button:enabled:hover {
+.canvas-assistant .canvas-assistant__skill-icon { display: block; }
+.canvas-assistant .canvas-assistant__skill-picker > button:enabled:hover {
   color: var(--workbench-ink);
   background: var(--workbench-hover);
 }
-.generation-canvas-v2-assistant .canvas-assistant__skill-picker > button:is([data-selected="true"], [aria-expanded="true"]) {
-  color: var(--oxlyc-accent);
+.canvas-assistant .canvas-assistant__skill-picker > button:is([data-selected="true"], [aria-expanded="true"]) {
+  color: var(--oxlyc-studio-accent);
   background: var(--oxlyc-accent-soft);
 }
-.generation-canvas-v2-assistant .canvas-assistant__model {
+.canvas-assistant .canvas-assistant__model {
   flex: 0 1 auto;
   margin-inline-start: auto;
   border: 0;
-  gap: 2px;
+  gap: 0;
   min-height: 30px;
   padding: 0;
 }
-.generation-canvas-v2-assistant .canvas-assistant__model select {
+.canvas-assistant .canvas-assistant__model select {
   field-sizing: content;
   border-radius: var(--oxlyc-radius);
   min-height: 30px;
@@ -152,17 +154,17 @@
   color: var(--oxlyc-ink-80);
   cursor: pointer;
 }
-.generation-canvas-v2-assistant .canvas-assistant__model select:disabled { color: var(--workbench-muted); cursor: default; opacity: 1; }
-.generation-canvas-v2-assistant .canvas-assistant__model select:disabled:has(option:only-child) { appearance: none; }
-.generation-canvas-v2-assistant .canvas-assistant__model select:focus-visible { outline: 2px solid var(--oxlyc-focus); }
-.generation-canvas-v2-assistant .canvas-assistant__model-settings-trigger {
+.canvas-assistant .canvas-assistant__model select:disabled { color: var(--workbench-muted); cursor: default; opacity: 1; }
+.canvas-assistant .canvas-assistant__model select:disabled:has(option:only-child) { appearance: none; padding-inline: 6px; }
+.canvas-assistant .canvas-assistant__model select:focus-visible { outline: 2px solid var(--oxlyc-focus); }
+.canvas-assistant .canvas-assistant__model-settings-trigger {
   width: 28px;
   height: 30px;
   border: 0;
   border-radius: var(--oxlyc-radius);
 }
-.generation-canvas-v2-assistant .canvas-assistant__model :is(button,select):enabled:hover { background: var(--workbench-hover); }
-.generation-canvas-v2-assistant .canvas-assistant__send:disabled {
+.canvas-assistant .canvas-assistant__model :is(button,select):enabled:hover { background: var(--workbench-hover); }
+.canvas-assistant .canvas-assistant__send:disabled {
   opacity: 1;
   background: var(--oxlyc-ink-10);
   color: var(--workbench-muted);
@@ -179,6 +181,7 @@
   .canvas-assistant__composer-notice [data-client-setup] { gap: 2px; }
   .canvas-assistant__composer-notice [data-setup-action="login"] { padding-inline: 6px; }
   .canvas-assistant__composer-notice [data-setup-action="login"] svg { display: none; }
-  .generation-canvas-v2-assistant .canvas-assistant__skill-picker > button[aria-haspopup] { width: 28px; padding: 0; }
-  .generation-canvas-v2-assistant .canvas-assistant__skill-picker > button[aria-haspopup] span { display: none; }
+  .canvas-assistant .canvas-assistant__native-toolbar { gap: 4px; }
+  .canvas-assistant .canvas-assistant__skill-picker > button[aria-haspopup] { width: 28px; padding: 0; }
+  .canvas-assistant .canvas-assistant__skill-picker > button[aria-haspopup] span { display: none; }
 }

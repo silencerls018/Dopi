@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createNextCanvasScene, currentSceneName } from './helpers/canvasScenes.mjs'
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, unlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, unlinkSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
@@ -304,6 +304,39 @@ const sample = {
     },
   ],
 }
+const overview = lib => lib.getByRole('region', { name: '资产总览', exact: true })
+const overviewCard = (lib, name) => overview(lib).getByRole('article', { name, exact: true })
+const batchActions = lib => lib.getByRole('region', { name: '批量制作', exact: true })
+
+async function openOverview(lib) {
+  const home = lib.getByRole('navigation', { name: '资产库视图' }).getByRole('button', { name: '资产档案', exact: true })
+  await home.waitFor()
+  if (await home.getAttribute('aria-pressed') !== 'true') await home.click()
+  await lib.getByRole('group', { name: '资产视图' }).getByRole('button', { name: '总览', exact: true }).click()
+  await lib.getByRole('group', { name: '资产分类' }).waitFor()
+}
+
+async function generateMissingForProject(lib, count) {
+  await lib.getByRole('button', { name: '批量制作', exact: true }).click()
+  const actions = batchActions(lib)
+  await actions.getByRole('button', { name: '全选筛选结果', exact: true }).click()
+  assert.equal(await overview(lib).getByRole('checkbox', { checked: true }).count(), count)
+  await actions.getByRole('button', { name: /^生成全剧缺失素材/ }).click()
+}
+
+// The full per-scene editor still exposes prompt editing and candidate management together.
+async function openSceneEditor(lib, sceneId, name) {
+  await lib.locator('details.drama-management > summary').waitFor()
+  await lib.getByRole('button', { name: '按场制作', exact: true }).click()
+  await lib.getByRole('combobox', { name: '制作场次', exact: true }).selectOption(sceneId)
+  const mode = lib.getByRole('group', { name: '本场工作区' }).getByRole('button', { name: /^本场素材/ })
+  if (await mode.isVisible()) await mode.click()
+  await lib.getByRole('region', { name: '本场素材', exact: true }).getByRole('button', { name: '查看 ' + name, exact: true }).click()
+  const details = lib.locator('.drama-inspector')
+  assert.equal(await details.getByLabel('资产名称', { exact: true }).inputValue(), name)
+  return details
+}
+
 let page
 async function runChecks() {
   page = await app.firstWindow()
@@ -313,7 +346,11 @@ async function runChecks() {
   // On a fresh profile the first BrowserWindow may still be showing about:blank.
   await page.waitForURL(url => url.pathname.endsWith('/index.html'), { waitUntil: 'domcontentloaded' })
   const defaultDirectory = path.join(userData, 'writing-skills')
-  assert.match(readFileSync(path.join(defaultDirectory, 'cinematic-director', 'SKILL.md'), 'utf8'), /name: cinematic-director/)
+  // Fresh installations seed writing skills after the first paint, later on low-memory devices.
+  const defaultSkill = path.join(defaultDirectory, 'cinematic-director', 'SKILL.md')
+  const deadline = Date.now() + 25000
+  while (!existsSync(defaultSkill) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100))
+  assert.match(readFileSync(defaultSkill, 'utf8'), /name: cinematic-director/)
   await page.evaluate(async () => {
     await window.oxlycDesktop.projects.create({
       id: 'drama-ui-test',
@@ -452,8 +489,9 @@ async function runChecks() {
     await lib.getByRole('button', { name: '导入已有工作稿', exact: true }).click()
     await lib.locator('.drama-file input').setInputFiles({ name: 'sample.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(sample)) })
     await lib.getByRole('button', { name: '铺入资产库', exact: true }).click()
-    await lib.getByRole('button', { name: '查看 车票', exact: true }).click()
-    await lib.getByRole('button', { name: '生成图片', exact: true }).click()
+    await openOverview(lib)
+    await overviewCard(lib, '车票').locator('.drama-name').click()
+    await lib.getByRole('button', { name: '高级生成', exact: true }).click()
     const plan = lib.getByRole('region', { name: '批量出图计划' })
     const { studioControls } = await import('./drama-portrait-studio.mjs')
     const studio = studioControls(plan)
@@ -541,7 +579,7 @@ async function runChecks() {
     const analysisSettings = native.getByText('分析设置', {exact:true})
     await analysisSettings.click()
     const skillList = native.getByRole('radiogroup', {name:'提示词 Skill', exact:true})
-    const followsProject = skillList.getByRole('radio', {name:/跟随项目.*cinematic-director/})
+    const followsProject = skillList.getByRole('radio', {name:/跟随项目.*总表规则/})
     await followsProject.waitFor()
     await followsProject.focus()
     await child.keyboard.press('ArrowDown')
@@ -578,8 +616,6 @@ async function runChecks() {
     await reader.locator('article.record[data-scene="02"] [data-dopi-action=filter]').first().click()
     await native.getByRole('combobox', { name: '筛选场次' }).waitFor()
     assert.equal(await native.getByRole('combobox', { name: '筛选场次' }).inputValue(), '02')
-    const tools = native.locator('details.drama-production-tools')
-    await tools.locator(':scope > summary').click()
     const canvases = native.getByRole('combobox', { name: '关联场次子项目' })
     const canvasId = await canvases.locator('option:not([disabled])').evaluateAll(items => items.find(item => item.value)?.value)
     assert.ok(canvasId)
@@ -587,7 +623,6 @@ async function runChecks() {
     await hostWindow.evaluate(win => win.restore())
     await page.getByRole('button', { name: '创作', exact: true }).click()
     await page.locator('.workbench-shell[data-workspace-mode=creation]').waitFor()
-    if (!await tools.evaluate(el => el.open)) await tools.locator(':scope > summary').click()
     await native.getByRole('button', { name: '进入场次画布' }).click()
     await page.locator('.workbench-shell[data-workspace-mode=generation]').waitFor()
     assert.ok(!child.isClosed() && !page.isClosed())
@@ -600,11 +635,10 @@ async function runChecks() {
     const legacy = seedLegacyDramaOriginals(projectRoot, readFileSync(path.join(root, 'resources/window-icons/cthink.png')))
     const reopened = await open()
     const reopenedLibrary = reopened.locator('dialog.drama-workspace')
-    await reopenedLibrary.locator('.drama-card[data-category="character"] .drama-name').first().click()
-    const details = reopened.locator('.drama-inspector')
+    const details = await openSceneEditor(reopenedLibrary, '01', '林岚01')
     await details.getByRole('button', { name: '添加候选图', exact: true }).click()
     const imageFile = path.join(root, 'resources/window-icons/drama-library.png')
-    await details.locator('input[type=file]').setInputFiles(imageFile)
+    await details.getByLabel('上传本地文件', { exact: true }).setInputFiles(imageFile)
     const picture = details.locator('.drama-preview-picture').first()
     await details.getByRole('button', { name: '添加候选图', exact: true }).focus()
     await picture.hover()
@@ -802,7 +836,7 @@ async function runChecks() {
     await lib.getByRole('button', { name: '导入已有工作稿', exact: true }).click()
     await lib.locator('.drama-file input').setInputFiles({ name: 'sample.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(sample)) })
     await lib.getByRole('button', { name: '铺入资产库', exact: true }).click()
-    await verifyDramaTurnaround(app, page, lib, writingReference, temp)
+    await verifyDramaTurnaround(app, page, lib, writingReference, temp, { openSceneEditor, openOverview })
     assert.deepEqual(pageErrors, [])
     return
   }
@@ -815,23 +849,32 @@ async function runChecks() {
   const dramaActions = page.locator('.workbench-drama-actions')
   assert.equal(await dramaActions.getByRole('button', { name: /写词 Skill/ }).count(), 0)
   await dramaActions.getByRole('button', { name: '全剧资产库', exact: true }).click()
-  await lib.locator('summary').filter({ hasText: '资产库管理' }).click()
-  await lib.getByRole('button', { name: '项目写词设置', exact: true }).click()
+  const management = lib.locator('details.drama-management')
+  const managementTrigger = management.locator(':scope > summary')
+  const libraryAction = async name => {
+    await managementTrigger.waitFor()
+    const button = lib.getByRole('button', { name, exact: true })
+    if (!await button.isVisible()) await managementTrigger.click()
+    await button.click()
+  }
+  await libraryAction('项目写词设置')
   const projectSettings = lib.getByRole('region', { name: '项目写词设置', exact: true })
   const freshSelector = projectSettings.getByRole('radiogroup', { name:'项目生图写词 Skill', exact:true })
-  await freshSelector.getByRole('radio', {name:'cinematic-director', checked:true}).waitFor()
+  await freshSelector.getByRole('radio', {name:'总表默认规则', checked:true}).waitFor()
   const firstInstall = await page.evaluate(() => window.oxlycDesktop.dramaAssets.listWritingSkills('drama-ui-test'))
   assert.equal(path.resolve(firstInstall.directory), path.resolve(defaultDirectory))
   assert.deepEqual(firstInstall.entries.map(row => row.fileName), ['cinematic-director'])
-  assert.equal(await freshSelector.getByRole('radio', {checked:true}).inputValue(), firstInstall.entries[0].id)
-  const bundledRules = await page.evaluate(id => window.oxlycDesktop.dramaAssets.promptSkill('drama-ui-test', id), firstInstall.projectDefault)
+  assert.equal(firstInstall.projectDefault, '')
+  assert.equal(await freshSelector.getByRole('radio', {checked:true}).inputValue(), firstInstall.projectDefault)
+  const starterId = firstInstall.entries[0].id
+  const bundledRules = await page.evaluate(id => window.oxlycDesktop.dramaAssets.promptSkill('drama-ui-test', id), starterId)
   for (const section of ['docs/philosophy.md', 'modules/character_dna.md', 'templates/portrait.md']) assert.ok(bundledRules.rules.includes(section))
   await projectSettings.getByText('Skill 说明与目录', {exact:true}).click()
   await projectSettings.getByRole('button', {name:'打开目录',exact:true}).click()
   assert.equal(path.resolve(await app.evaluate(() => globalThis.dramaOpenedDirectory)), path.resolve(defaultDirectory))
   const portraitTemplate = path.join(defaultDirectory, 'cinematic-director', 'templates', 'portrait.md')
   writeFileSync(portraitTemplate, readFileSync(portraitTemplate, 'utf8') + '\n首装后自定义人像镜头。\n')
-  const editedRules = await page.evaluate(id => window.oxlycDesktop.dramaAssets.promptSkill('drama-ui-test', id), firstInstall.projectDefault)
+  const editedRules = await page.evaluate(id => window.oxlycDesktop.dramaAssets.promptSkill('drama-ui-test', id), starterId)
   assert.match(editedRules.rules, /首装后自定义人像镜头/u)
   assert.notEqual(editedRules.fingerprint, bundledRules.fingerprint)
   console.log('Verified fresh user directory, ready-to-use bundled director, open-folder target and editable templates.')
@@ -845,12 +888,13 @@ async function runChecks() {
   assert.equal(await localSkills.count(), 3)
   const ids = await localSkills.evaluateAll(options => options.map(option => option.value))
   assert.equal(new Set(ids).size, 3)
-  assert.ok(await localGroup.getByRole('radio', {name:'cinematic-director', exact:true}).isChecked())
+  assert.ok(await projectSkill.getByRole('radio', {name:'总表默认规则', exact:true}).isChecked())
+  assert.equal(await localGroup.getByRole('radio', {name:'cinematic-director', exact:true}).isChecked(), false)
   const chosenId = await storyboardChoice.inputValue()
   await storyboardChoice.check()
   await projectSettings.getByRole('button', { name: '保存项目默认' }).click()
   await projectSettings.waitFor({ state:'detached' })
-  await lib.locator('summary').filter({ hasText: '写词 Skill' }).click()
+  await libraryAction('项目写词设置')
   await localGroup.getByRole('radio', {name:/分镜\.skill/u, checked:true}).waitFor()
   const readLiveSkill = () => page.evaluate(id => window.oxlycDesktop.dramaAssets.promptSkill('drama-ui-test', id), chosenId)
   const originalRule = await readLiveSkill()
@@ -869,8 +913,9 @@ async function runChecks() {
   assert.notEqual(originalRule.fingerprint, changedRule.fingerprint)
   assert.match(changedRule.rules, /按新版分镜规则写词/)
   await projectSkill.getByRole('radio', {name:'总表默认规则', exact:true}).check()
+  await projectSettings.getByRole('button', { name: '保存项目默认' }).click()
+  await projectSettings.waitFor({ state: 'detached' })
   await page.waitForFunction(async () => await window.oxlycDesktop.dramaAssets.getWritingDefault('drama-ui-test') === '')
-  await lib.locator('summary').filter({ hasText: '写词 Skill' }).click()
   await app.evaluate(() => { delete globalThis.dramaFixtureDirectory })
   console.log('Verified canvas writing settings, three same-name sources, live package replacement and the empty library project default.')
   await lib.getByRole('button', {name:'分析剧本',exact:true}).click()
@@ -878,7 +923,7 @@ async function runChecks() {
   await sourcePicker.waitFor()
   const changeSource = sourcePicker.getByRole('button', {name:'更换拆解方式'})
   if (await changeSource.isVisible()) await changeSource.click()
-  await sourcePicker.getByRole('group', {name:'拆解智能体'}).getByRole('button', {name:/Codex/u}).waitFor()
+  await sourcePicker.getByRole('group', { name: /^拆解\s*智能体$/u }).getByRole('button', {name:/Codex/u}).waitFor()
   await sourcePicker.getByRole('searchbox').fill('shared-test-model')
   const availableApis = sourcePicker.getByRole('group', {name:'文本模型 API'})
   await availableApis.getByRole('button', {name:/验收连接 B/}).click()
@@ -891,17 +936,11 @@ async function runChecks() {
   await lib.getByRole('region',{name:'用全场次总表拆剧本'}).getByRole('button',{name:'关闭',exact:true}).click()
   console.log('Verified all nine assistant cards and full analysis with a selected same-name catalog API.')
   const reportCard = lib.getByRole('article', { name: '全剧总表' })
-  const restoreReportCard = lib.locator('.drama-management').getByRole('button', { name: '恢复总表卡片', exact: true })
+  const restoreReportCard = management.getByRole('button', { name: '恢复总表卡片', exact: true })
   const reopenLibrary = async () => {
     await lib.getByRole('button', { name: '关闭全剧资产库', exact: true }).click()
     await lib.waitFor({ state: 'detached' })
     await page.getByRole('button', { name: '全剧资产库', exact: true }).click()
-  }
-  const libraryAction = async (name) => {
-    await lib.getByRole('button', { name: '分析剧本', exact: true }).waitFor()
-    const button = lib.getByRole('button', { name, exact: true })
-    if (!await button.isVisible()) await lib.locator('summary').filter({ hasText: '资产库管理' }).click()
-    await button.click()
   }
   const upload = async () => {
     await libraryAction('导入已有工作稿')
@@ -910,6 +949,7 @@ async function runChecks() {
       .setInputFiles({ name: 'input.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(sample)) })
     await lib.getByRole('button', { name: '铺入资产库', exact: true }).click()
     await lib.locator('.drama-shade').waitFor({ state: 'hidden' })
+    await openOverview(lib)
   }
   // An HTML-only library matches the zero-scene report shown in the user's screenshot.
   await libraryAction('导入已有工作稿')
@@ -922,22 +962,23 @@ async function runChecks() {
   await closeHtml.click()
   await reportCard.getByText('0 场 · 已选图 0 / 0', { exact: true }).waitFor()
   await reportCard.getByRole('button', { name: '隐藏总表卡片' }).click()
-  await lib.locator('.drama-management summary').click()
+  await managementTrigger.click()
   await restoreReportCard.waitFor()
   assert.equal(await reportCard.count(), 0)
-  await lib.locator('.drama-management summary').click()
+  await managementTrigger.click()
   await reopenLibrary()
-  await lib.locator('.drama-management summary').click()
+  await managementTrigger.click()
   await restoreReportCard.waitFor()
-  assert.equal(await lib.getByRole('region', { name: '资产列表', exact: true }).getByRole('article').count(), 0)
+  await overview(lib).waitFor()
+  assert.equal(await overview(lib).getByRole('article').count(), 0)
   await lib.getByRole('button', { name: '查看总表', exact: true }).click()
   await htmlReader.getByRole('heading', { name: '独立总表验收' }).waitFor()
   await closeHtml.click()
-  await lib.locator('.drama-management summary').click()
+  await managementTrigger.click()
   await restoreReportCard.click()
   await reportCard.waitFor()
   await upload()
-  assert.equal(await lib.getByRole('region', { name: '资产列表', exact: true }).getByRole('article').count(), 4)
+  assert.equal(await overview(lib).getByRole('article').count(), 4)
   await lib.locator('.drama-report-card strong').dblclick()
   const report = lib.locator('.drama-report-layer')
   await report.getByRole('button', { name: '按场查看', exact: true }).click()
@@ -951,8 +992,9 @@ async function runChecks() {
     '候车室',
   )
   await lib.getByRole('combobox', { name: '筛选场次' }).selectOption('')
-  const candidateUrl = await verifyDramaTurnaround(app, page, lib, writingReference, temp)
+  const candidateUrl = await verifyDramaTurnaround(app, page, lib, writingReference, temp, { openSceneEditor, openOverview })
   await lib.getByRole('button', {name:'关闭资产详情', exact:true}).click()
+  await openOverview(lib)
   await lib.getByRole('group', {name:'资产分类'}).getByRole('button', {name:/^全部/}).click()
   const assetSnapshot = () => lib.locator('.drama-card[id]').evaluateAll(cards => cards.map(card => ({
     id: card.id,
@@ -965,12 +1007,13 @@ async function runChecks() {
   assert.ok(confirmedAssets.find(asset => asset.name === '林岚（已确认）')?.image)
   await reportCard.click({ position: { x: 5, y: 5 } })
   await page.keyboard.press('Delete')
-  await lib.locator('.drama-management summary').click()
+  await managementTrigger.click()
   await restoreReportCard.waitFor()
   assert.equal(await reportCard.count(), 0)
   assert.deepEqual(await assetSnapshot(), confirmedAssets)
   await reopenLibrary()
-  await lib.locator('.drama-management summary').click()
+  await openOverview(lib)
+  await managementTrigger.click()
   await restoreReportCard.waitFor()
   assert.deepEqual(await assetSnapshot(), confirmedAssets)
   await upload()
@@ -978,20 +1021,21 @@ async function runChecks() {
   assert.deepEqual(await assetSnapshot(), confirmedAssets)
   await libraryAction('恢复总表卡片')
   await reportCard.waitFor()
-  await lib.getByRole('button', { name: '查看 林岚（已确认）', exact: true }).waitFor()
-  await lib.getByRole('button', { name: '生成全剧缺失素材', exact: true }).click()
-  await lib.getByRole('button', { name: '更多设置', exact: true }).click()
+  await overviewCard(lib, '林岚（已确认）').waitFor()
+  await generateMissingForProject(lib, confirmedAssets.length)
+  await lib.getByRole('region', { name: '批量出图计划' }).getByRole('button', { name: '更多设置', exact: true }).click()
   writeFileSync(path.join(writingDirectory, '印刷色稿.skill'), zipSync({
     'SKILL.md': Buffer.from('---\nname: print-process\ndescription: 用于印刷平面的设计规则\n---\n见 references/ink.md'),
     'references/ink.md': Buffer.from('使用青色圆点表达材质。车票分两段写材质与留白，单列负向词以排除镜面高光。候车室只给一句成品。'),
     'references/unused.md': Buffer.from('UNRELATED-ARCHIVE-FIXTURE'),
   }))
-  await verifyWritingConfirmation({ app, page, lib, url: candidateUrl, temp })
+  await verifyWritingConfirmation({ app, page, lib, url: candidateUrl, temp, openSceneEditor })
+  await openOverview(lib)
   const searchBoard = lib.getByRole('searchbox', { name: '搜索资产', exact: true })
   await searchBoard.fill('无此资产及场次')
   await lib.getByRole('button', { name: '清除筛选', exact: true }).click()
   assert.equal(await searchBoard.inputValue(), '')
-  await libraryAction('查看总表')
+  await reportCard.getByRole('button', { name: '打开全屏总表' }).click()
   await report.getByRole('button', { name: '资产清单', exact: true }).click()
   await report.locator('.dr-report-card .drama-preview-picture').first().click()
   const reportImage = page.locator('.image-preview-dialog[role="dialog"]')
@@ -1019,7 +1063,8 @@ async function runChecks() {
   await lib.waitFor({ state: 'detached' })
   assert.equal(await currentSceneName(page).textContent(), '1-1')
   await page.getByRole('button', { name: '全剧资产库', exact: true }).click()
-  await lib.getByRole('button', { name: '查看 林岚（已确认）', exact: true }).waitFor()
+  await openOverview(lib)
+  await overviewCard(lib, '林岚（已确认）').waitFor()
   {
     const legacyFile = process.env.DOPI_DRAMA_EXAMPLES ? 'project_data.json' : 'legacy-synthetic.json'
     for (const [file, count, scenes] of [['末班车.json', 9, 4], [legacyFile, 60, 20]]) {
@@ -1029,6 +1074,7 @@ async function runChecks() {
       await lib.locator('.drama-file input').setInputFiles(sampleFile)
       await lib.getByRole('button', { name: '铺入资产库', exact: true }).click()
       await lib.locator('.drama-shade').waitFor({state:'hidden'})
+      await openOverview(lib)
       assert.equal(await lib.locator('.drama-name').count(), count)
       assert.equal(await lib.getByRole('combobox', {name:'筛选场次'}).locator('option').count(), scenes + 1)
       console.log('Verified original skill example:',file,count,'assets,',scenes,'scenes')
@@ -1053,7 +1099,6 @@ async function runChecks() {
   await page.locator('.generation-canvas-v2__stage').hover()
   await page.getByRole('button', { name: '全剧资产库', exact: true }).click()
 
-  const originalButton = lib.getByRole('button', { name: '分析剧本', exact: true })
   const form = lib.getByRole('region', { name: '用全场次总表拆剧本' })
   const showAnalysisSettings = () => form.getByText('分析设置', { exact: true }).click()
   const assertSimpleForm = async () => {
@@ -1062,7 +1107,7 @@ async function runChecks() {
     assert.equal(await form.getByRole('button', { name: '另起拆解' }).count(), 0)
   }
   const importOriginal = async (expectProjectText = false) => {
-    await originalButton.click()
+    await libraryAction('分析剧本')
     await assertSimpleForm()
     if (expectProjectText) assert.match(await form.getByRole('textbox', { name: '剧本原文', exact: true }).inputValue(), /SC01/u)
     await lib.getByText('已有工作稿', { exact: true }).click()
@@ -1072,6 +1117,7 @@ async function runChecks() {
     await lib.getByRole('button', { name: '校核并预览', exact: true }).click()
     await lib.getByRole('button', { name: '铺入资产库', exact: true }).click()
     await lib.locator('.drama-shade').waitFor({ state: 'hidden' })
+    await openOverview(lib)
   }
   const openOriginal = async () => {
     await lib.locator('.drama-report-card strong').dblclick()
@@ -1090,13 +1136,16 @@ async function runChecks() {
   await verifyFilteredAssetList(lib)
   await lib.getByRole('button', { name: '人物关系', exact: true }).click()
   const graph = lib.getByRole('region', { name: '人物关系', exact: true })
-  await graph.getByRole('button', { name: '周叔 → 林岚，交票' }).click()
+  await graph.getByRole('combobox', { name: '聚焦人物', exact: true }).selectOption('LIN')
+  await graph.getByRole('button', { name: '查看与周叔的关系依据 · 交票', exact: true }).click()
   await graph.getByText('平静地把一张缺角的红车票递给她', { exact: true }).waitFor()
-  await graph.getByRole('button', { name: '同场出现', exact: true }).click()
+  await graph.getByText('周叔 → 林岚', { exact: true }).waitFor()
+  await graph.getByRole('combobox', { name: '关系类型', exact: true }).selectOption('scene')
   await graph.getByRole('combobox', { name: '关系图场次' }).selectOption('02')
-  await graph.getByRole('button', { name: '查看人物 林岚', exact: true }).focus()
-  await page.keyboard.press('Enter')
-  await graph.getByRole('button', { name: '林岚02', exact: true }).click()
+  await graph.getByRole('button', { name: '聚焦人物 周叔', exact: true }).press('Enter')
+  await graph.getByRole('button', { name: '聚焦人物 林岚', exact: true }).press('Enter')
+  await graph.getByRole('button', { name: '造型', exact: true }).click()
+  await graph.getByRole('button', { name: /^林岚02/ }).click()
   const inspectorName = lib.locator('.drama-inspector').getByLabel('资产名称', { exact: true })
   assert.equal(await inspectorName.inputValue(), '林岚02')
   const originalLookName = await lib.locator('.drama-look-select[aria-pressed="true"]').getAttribute('aria-label')
@@ -1105,7 +1154,7 @@ async function runChecks() {
   await lib.getByRole('button', { name: originalLookName, exact: true }).click()
   assert.equal(await inspectorName.inputValue(), '林岚02')
   await lib.getByRole('button', { name: '关闭资产详情' }).click()
-  await lib.getByRole('button', { name: '资产列表', exact: true }).click()
+  await openOverview(lib)
 
   const reader = await openOriginal()
   await reader.locator('button[data-view=scene]').click()
@@ -1153,8 +1202,13 @@ async function runChecks() {
   const locate = assetsReader.locator('#asset-0 [data-dopi-action=locate]')
   await locate.click()
   await page.locator('iframe[title="原版全剧总表阅读器"]').waitFor({ state: 'hidden' })
+  await lib.getByRole('button', { name: '详情', pressed: true, exact: true }).waitFor()
+  await lib.getByRole('button', { name: '管理资产', exact: true }).click()
+  assert.equal(await inspectorName.inputValue(), '林岚01')
+  await lib.getByRole('button', { name: '关闭资产详情' }).click()
+  await openOverview(lib)
   assert.equal(await lib.locator('.drama-card.is-selected .drama-name').textContent(), '林岚01')
-  await lib.getByRole('button', { name: '生成全剧缺失素材', exact: true }).click()
+  await generateMissingForProject(lib, nodeIds.length)
   const pauseForPortrait = batch.getByRole('checkbox', { name: /^人物底图先选定稿/ })
   if (await pauseForPortrait.count()) await pauseForPortrait.uncheck()
   await batch.locator('summary').filter({ hasText: '生成顺序' }).click()
@@ -1177,10 +1231,10 @@ async function runChecks() {
   await manifest.screenshot({ path: path.join(temp, 'project-generation-manifest.png') })
   await manifest.getByRole('button', { name: '返回调整', exact: true }).click()
   await batch.getByRole('button', { name: '关闭', exact: true }).click()
+  await batchActions(lib).getByRole('button', { name: '退出批量', exact: true }).click()
   await importOriginal()
   assert.deepEqual(await allCards.evaluateAll(cards => cards.map(card => card.id).sort()), nodeIds)
-  await lib.getByRole('button', { name: '查看 林岚01', exact: true }).click()
-  const details = lib.locator('.drama-inspector')
+  const details = await openSceneEditor(lib, '01', '林岚01')
   await details.getByRole('region', { name: '角色状态' }).waitFor()
   // Keep the asset name copyable while the inspector's category label stays non-selectable.
   assert.equal(await details.locator('.inspector-kind').evaluate(el => getComputedStyle(el).userSelect), 'none')
@@ -1191,8 +1245,8 @@ async function runChecks() {
   await details.locator('.inspector-prompt-editor textarea').fill('定稿校核用词 · 保留齐耳短发')
   await lib.getByRole('button', { name: '保存修改', exact: true }).click()
   await lib.getByRole('button', { name: '保存修改', exact: true }).waitFor({ state: 'hidden' })
-  await lib.getByRole('button', { name: '添加候选图', exact: true }).click()
-  await lib.locator('.drama-inspector input[type=file]').setInputFiles({
+  await details.getByRole('button', { name: '添加候选图', exact: true }).click()
+  await details.getByLabel('上传本地文件', { exact: true }).setInputFiles({
     name: '定妆图.png', mimeType: 'image/png',
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jrWQAAAAASUVORK5CYII=', 'base64'),
   })
@@ -1215,7 +1269,7 @@ async function runChecks() {
   await lib.getByRole('button', { name: '返回资产库', exact: true }).click()
   // Import a real writing package with an image and a nested rule through the script workflow.
   await app.evaluate(()=>{globalThis.dramaCanvasUsage=[{agent:'codex',purpose:'canvas'},{agent:'qoder',purpose:'canvas'}]})
-  await originalButton.click()
+  await libraryAction('分析剧本')
   await assertSimpleForm()
   const busyCodex = sourcePicker.getByRole('button',{name:/Codex.*另开会话/})
   await busyCodex.waitFor()
@@ -1268,7 +1322,7 @@ async function runChecks() {
   await lib.getByRole('region', { name: '用全场次总表拆剧本' }).getByRole('button', { name: '关闭', exact: true }).click()
   await lib.getByRole('button', { name: '关闭全剧资产库', exact: true }).click()
   await page.getByRole('button', { name: '全剧资产库', exact: true }).click()
-  await originalButton.click()
+  await libraryAction('分析剧本')
   await lib.getByText('已暂存 1 / 4 段', { exact: true }).waitFor()
   await assertSimpleForm()
   await showAnalysisSettings()
@@ -1301,8 +1355,10 @@ async function runChecks() {
 
   // Edit the same library and switch the active scene using ordinary UI while the model is still thinking.
   await page.getByRole('button', { name: '全剧资产库', exact: true }).click()
-  await lib.getByRole('button', { name: '查看 林岚01', exact: true }).click()
-  await lib.getByLabel('资产名称', { exact: true }).fill('林岚（后台定稿）')
+  await openOverview(lib)
+  await overviewCard(lib, '林岚01').locator('.drama-name').click()
+  await lib.getByRole('button', { name: '管理资产', exact: true }).click()
+  await inspectorName.fill('林岚（后台定稿）')
   await lib.getByRole('button', { name: '保存修改', exact: true }).click()
   await lib.getByRole('button', { name: '保存修改', exact: true }).waitFor({ state: 'hidden' })
   await lib.getByRole('button', { name: '关闭资产详情' }).click()
@@ -1391,20 +1447,29 @@ async function runChecks() {
     if (!canvas) throw new Error('No active scene canvas for writing')
     localStorage.setItem('oxlyc:canvas-assistant:v1:' + JSON.stringify([project.id, canvas.id]), JSON.stringify({ mode: 'native', agent: 'codex' }))
   })
-  await lib.getByRole('button', { name: '批量写提示词', exact: true }).click()
+  await lib.getByRole('button', { name: '批量制作', exact: true }).click()
+  const categories = lib.getByRole('group', { name: '资产分类' })
   const selectionBar = lib.getByRole('region', { name: '批量写提示词', exact: true })
   const writing = lib.getByRole('region', { name: '提示词审核', exact: true })
-  await selectionBar.locator('.studio-picker-row').getByText(writingSkillName, { exact: true }).waitFor()
-  await lib.locator('[data-category="prop"]').first().click()
-  await lib.getByRole('checkbox', { name: '缺角红车票', exact: true }).check()
-  await selectionBar.getByRole('button', { name: '开始写词（1）' }).click()
+  const writeOne = async (category, choice) => {
+    await categories.getByRole('button', { name: category }).click()
+    await choice.check()
+    await batchActions(lib).getByText('仅处理已选 1 项', { exact: true }).waitFor()
+    await batchActions(lib).getByRole('button', { name: '批量写词', exact: true }).click()
+    await selectionBar.locator('.studio-picker-row').getByText(writingSkillName, { exact: true }).waitFor()
+    await selectionBar.getByRole('button', { name: '开始写词（1）', exact: true }).waitFor()
+    assert.equal(await overview(lib).getByRole('checkbox').count(), 1)
+    assert.ok(await choice.isChecked())
+    await selectionBar.getByRole('button', { name: '开始写词（1）', exact: true }).click()
+  }
+  await writeOne(/^道具/, overview(lib).getByRole('checkbox', { name: '缺角红车票', exact: true }))
   await writing.getByText('红色票纸，缺角有细小绒边。', { exact: true }).waitFor()
   const adoption = writing.getByRole('checkbox', { name: '采纳 缺角红车票' })
   await adoption.uncheck()
   await writing.getByRole('button', { name: '关闭' }).click()
   const beforeAdoption = await page.evaluate(async () => (await window.oxlycDesktop.dramaAssets.read('drama-original-test')).document.library)
   assert.notEqual(beforeAdoption.assets.find(a => a.canonicalName === '缺角红车票').prompt, '红色票纸，缺角有细小绒边。')
-  await lib.getByRole('button', { name: '批量写提示词', exact: true }).click()
+  await lib.getByRole('button', { name: '查看候选提示词', exact: true }).click()
   await writing.getByText('1 项待审核').waitFor()
   assert.equal(await adoption.isChecked(), false)
   await adoption.check()
@@ -1419,17 +1484,16 @@ async function runChecks() {
   assert.ok(rewritten.library.assets.some(a => a.prompt.includes('定稿校核用词')))
   const portraitCard = rewritten.library.assets.find(a => a.canonicalName === '周叔（站务制服）')
   const portraitPrompt = '50mm 平视半身照。周叔身穿藏蓝站务制服站在月台边，身后是候车室的暖光。'
-  await lib.getByRole('button', { name: '批量写提示词', exact: true }).click()
-  await selectionBar.locator('.studio-picker-row').getByText(writingSkillName, { exact: true }).waitFor()
-  await lib.locator('[data-category="character"]').first().click()
-  await lib.locator(`[id="drama-card-${portraitCard.id}"]`).getByRole('checkbox').check()
-  await selectionBar.getByRole('button', { name: '开始写词（1）' }).click()
+  await batchActions(lib).getByRole('button', { name: '清空选择', exact: true }).click()
+  await writeOne(/^角色/, overview(lib).locator(`[id="drama-card-${portraitCard.id}"]`).getByRole('checkbox'))
   await writing.getByText(portraitPrompt, { exact: true }).waitFor()
   await writing.getByRole('button', { name: '应用选中项（1）' }).click()
   await writing.waitFor({ state: 'hidden' })
   const savedPortrait = await page.evaluate(async id => (await window.oxlycDesktop.dramaAssets.read('drama-original-test')).document.library.assets.find(a => a.id === id), portraitCard.id)
   assert.equal(savedPortrait.prompt, portraitPrompt)
   assert.deepEqual(savedPortrait.writingProfile, appliedWritingProfile)
+  await categories.getByRole('button', { name: /^全部/ }).click()
+  await batchActions(lib).getByRole('button', { name: '退出批量', exact: true }).click()
   await openOriginal()
   await lib.getByRole('button', { name: '导出离线 HTML' }).click()
   await lib.getByRole('button', { name: '导出离线 HTML' }).waitFor({ state: 'visible' })
@@ -1437,7 +1501,7 @@ async function runChecks() {
   assert.match(readFileSync(path.join(temp, 'report.html'), 'utf8'), /红色票纸，缺角有细小绒边。/)
   assert.ok(readFileSync(path.join(temp, 'report.html'), 'utf8').includes(portraitPrompt))
   await lib.getByRole('button', { name: '返回资产库', exact: true }).click()
-  await lib.getByRole('button', { name: '查看 林岚（后台定稿）', exact: true }).waitFor()
+  await overviewCard(lib, '林岚（后台定稿）').waitFor()
   assert.deepEqual(await allCards.evaluateAll(cards => cards.map(card => card.id).sort()), nodeIds)
   await lib.getByRole('button', { name: '关闭全剧资产库', exact: true }).click()
   await lib.waitFor({ state: 'detached' })

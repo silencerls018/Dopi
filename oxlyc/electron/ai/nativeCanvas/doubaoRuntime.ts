@@ -54,6 +54,7 @@ export async function runDoubaoCanvasTurn(input: NativeCanvasTurnInput, dependen
   if (input.skills.length > 1 && !(input.execution && input.skills.length === 2
     && input.skills[0].name === 'drama-master-table' && isBoundWritingSkillId(input.skills[1].id))) throw new Error('每条消息只能选择一个 Skill')
   if (input.reasoningEffort) throw new Error('豆包尚未提供可验证的独立思考强度设置')
+  if (input.contextWindow !== undefined) throw new Error('豆包桌面端未提供可调的上下文档位，本轮未发送')
   const identity = { ...input, agent: 'doubao' as const }
   const release = input.execution?.beginTurn() || (dependencies.beginTurn || beginCanvasAssistantTurn)(identity,
     activity => input.onEvent({ type: 'canvas-activity', activity }))

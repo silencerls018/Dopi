@@ -9,7 +9,7 @@ export function useCanvasLiveViewport(seed: CanvasViewport) {
   const canvasLayerRef = React.useRef<HTMLDivElement>(null)
   const zoomRef = React.useRef(seed.zoom)
   const offsetRef = React.useRef(seed.offset)
-  const painted = React.useRef<{ layer: HTMLDivElement | null; stage: HTMLDivElement | null; view: CanvasViewport }>()
+  const painted = React.useRef<{ layer: HTMLDivElement | null; stage: HTMLDivElement | null; view: CanvasViewport }>(undefined)
   const [viewport, publish] = React.useState(seed)
   const paint = React.useCallback((view: CanvasViewport) => {
     zoomRef.current = view.zoom

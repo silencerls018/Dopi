@@ -7,11 +7,15 @@ import { ASSET_PROMPT_REWRITE_METHOD } from '../shared/assetPromptRewriteTool'
 export class CanvasMaterialReads {
   private readonly pages = new Map<string, { since: number; count: number }>()
 
+  progress() {
+    this.pages.clear()
+  }
+
   check(method: string, args: Record<string, unknown>, now = Date.now()) {
     const analysis = method === DRAMA_ANALYSIS_METHOD
     const writing = method === ASSET_PROMPT_REWRITE_METHOD
     if ((analysis || writing) && args.action === 'submit') {
-      this.pages.clear()
+      this.progress()
       return
     }
     if (!((analysis || writing) && args.action === 'material' || writing && args.action === 'read_card'

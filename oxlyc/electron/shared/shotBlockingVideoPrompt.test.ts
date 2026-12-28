@@ -65,7 +65,8 @@ it('describes the historical @ file that is actually sent, using its own cast, c
   for (const reference of [line,chip]) {
     const original='[素材引用]\r\n'+reference+'\r\n[对白]\r\n'+line
     const submitted=videoPromptWithBlockingEndpoints(original,v,[v,node],[saved.url])
-    expect(submitted).toContain('起止站位图：'+chip+' 林（靛蓝线）在窗左，面向东；沈（深红线）在桌前，面向窗户。')
+    expect(submitted).toContain(chip+' 这是人物站位参考图（开场与结尾）。')
+    expect(submitted).toContain('包括首帧、尾帧和转场。林（靛蓝线）在窗左，面向东；沈（深红线）在桌前，面向窗户。')
     expect(submitted).not.toContain('新角色')
     expect(submitted.split(node.title)).toHaveLength(2) // The authored dialogue still contains the source title.
     expect(videoPromptWithBlockingEndpoints(submitted,v,[v,node],[saved.url])).toBe(submitted)
@@ -81,7 +82,8 @@ it('uses just the explicit colors from an old submission beside manually revised
   const original='[素材引用]\n'+hand+'\n起止站位图：'+chip+' 旧画（仅供人物位置参考）\n[对白]\n保持原文。'
   v.meta.shotBlockingCueLine=hand
   const outgoing=videoPromptWithBlockingEndpoints(original,v,[v,drawing],[pin.url])
-  expect(outgoing).toContain('起止站位图：'+chip+' 林（深蓝线）、沈（深红线）。这张图片只用于说明人物站位。')
+  expect(outgoing).toContain(chip+' 这是人物站位参考图（开场与结尾）。')
+  expect(outgoing).toContain('包括首帧、尾帧和转场。林（深蓝线）、沈（深红线）。')
   expect(outgoing).toContain('手绘线条和箭头均为辅助标记，不属于真实场景，最终视频中不得出现。')
   expect(outgoing).toContain(hand)
   expect(outgoing).not.toMatch(/桌南|桌北/u)

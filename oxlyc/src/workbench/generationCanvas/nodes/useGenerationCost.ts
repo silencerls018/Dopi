@@ -141,11 +141,11 @@ export function useGenerationCost(node: GenerationCanvasNode, vendor: string, va
     return () => window.clearTimeout(timer)
   }, [preview, reset])
 
-  const dismiss = () => {
+  const dismiss = useCallback(() => {
     setHover(false)
     setFocus(false)
     setPinned(false)
-  }
+  }, [])
   // null means the click was used for a quote, undefined means ordinary execution.
   function beforeGenerate(): string | null | undefined {
     if (!api) return undefined
@@ -208,5 +208,5 @@ export function useGenerationCost(node: GenerationCanvasNode, vendor: string, va
         },
       }
     : {}
-  return { active: !!api, beforeGenerate, events, bubble: value ? { id, anchor: ref, value, pinned, advisory: vendor === 'updream' } : null }
+  return { active: !!api, beforeGenerate, dismiss, events, bubble: value ? { id, anchor: ref, value, pinned, advisory: vendor === 'updream' } : null }
 }

@@ -99,8 +99,13 @@ export async function listProjectsAsync(): Promise<Array<Omit<ProjectRecord, "pa
 function prepareProjectList(recycleDrafts = true) {
   const deps = getWorkspaceRepositoryDeps();
   // 存量 registry 没有来源字段：按当前（切换前）默认根冻结一次，此后不随设置变化重算。
-  backfillWorkspaceOrigins(deps.settingsRoot, deps.defaultProjectsRoot);
-  for (const project of discoverWorkspacesOnce(deps.defaultProjectsRoot)) {
+  const entries = backfillWorkspaceOrigins(deps.settingsRoot, deps.defaultProjectsRoot);
+  const discovered = discoverWorkspacesOnce(deps.defaultProjectsRoot);
+  // Discovery is not an open action. Rewriting unchanged records also resets lastOpenedAt.
+  const known = discovered.length ? new Map(entries.map(entry => [entry.id, entry])) : null;
+  for (const project of discovered) {
+    const entry = known?.get(project.id);
+    if (entry && entry.rootPath === project.lastKnownRootPath && entry.name === project.name) continue;
     rememberWorkspace(deps.settingsRoot, project, {
       source: "native",
       nativeRootPath: deps.defaultProjectsRoot,

@@ -6,7 +6,7 @@ import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { inlineReferenceDock } from './inlineComposerLayout'
 import './nodePromptReferenceRail.css'
 
-export function ReferenceDockToggle({ node }: { node: GenerationCanvasNode }): JSX.Element {
+export function ReferenceDockToggle({ node }: { node: GenerationCanvasNode }): React.JSX.Element {
   const { t } = useTranslation()
   const dock = inlineReferenceDock(node)
   return <button type="button" className="node-prompt-reference-rail__toggle"
@@ -25,7 +25,7 @@ export function NodePromptReferenceRail({ orientation, children, toggle, expande
   children: React.ReactNode
   toggle?: React.ReactNode
   expanded?: boolean
-}): JSX.Element {
+}): React.JSX.Element {
   const ref = React.useRef<HTMLDivElement>(null)
   React.useEffect(() => {
     const element = ref.current

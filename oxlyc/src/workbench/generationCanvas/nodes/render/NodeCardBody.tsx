@@ -28,7 +28,7 @@ export function NodeCardBody({
   measurements?: ImageMeasurements
   mediaRef?: React.RefCallback<HTMLElement>
   mediaProps?: Pick<React.HTMLAttributes<HTMLDivElement>, 'onDoubleClick'>
-}): JSX.Element {
+}): React.JSX.Element {
   return (
     <div ref={mediaRef} {...mediaProps} data-focus-body="card" data-audio-readonly={renderKind === 'audio-strip' && readOnly || undefined}
       className={renderKind === 'audio-strip' ? 'w-full h-full overflow-visible' : 'w-full h-full rounded-oxlyc shadow-oxlyc-md overflow-hidden ring-1 ring-inset ring-oxlyc-line'}>

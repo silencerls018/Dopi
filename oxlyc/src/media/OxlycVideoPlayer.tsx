@@ -28,7 +28,7 @@ export function OxlycVideoVolumeControl({
   large = false,
   onToggleMuted,
   onVolumeChange,
-}: VolumeControlProps): JSX.Element {
+}: VolumeControlProps): React.JSX.Element {
   const { t } = useTranslation()
   return (
     <div className="group/volume flex shrink-0 items-center">
@@ -88,7 +88,7 @@ export function OxlycVideoPlayer({
   onPointerDown,
   onClick,
   ...videoProps
-}: Props): JSX.Element {
+}: Props): React.JSX.Element {
   const { t } = useTranslation()
   const videoRef = React.useRef<HTMLVideoElement | null>(null)
   const [hovered, setHovered] = React.useState(false)

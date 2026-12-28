@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { doubaoProjectChat, inDoubaoProjectChat, type DoubaoMediaTurn } from './projectChat';
+import { advanceDoubaoProjectTurn, doubaoProjectChat, inDoubaoProjectChat, type DoubaoMediaTurn } from './projectChat';
 
 vi.mock('electron', () => ({ app: {} }));
 const scope = (projectId = 'project-a', expectedAccount = 'a'.repeat(64)) =>
@@ -41,33 +41,72 @@ it('keeps the same project conversation across switches and restarts, scoped to 
   });
 });
 
-it('leaves legacy chats untouched and reuses only the exact ordered reference set after restart', async () => {
+it.each([
+  { stored: ['plain', 'edit', 'original'], chosen: '100' },
+  { stored: ['edit', 'original'], chosen: '200' },
+  { stored: ['original'], chosen: '300' },
+])('adopts the verified legacy candidate $chosen once, without touching old bindings', async ({ stored, chosen }) => {
   const { projectId, expectedAccount } = scope();
   const folder = path.join(root, 'doubao-media', 'conversations');
   fs.mkdirSync(folder, { recursive: true });
-  const key = createHash('sha256').update(JSON.stringify([expectedAccount, projectId])).digest('hex');
-  const legacy = path.join(folder, key + '.json');
-  const content = JSON.stringify({ key, turn: completed('999').turn });
-  fs.writeFileSync(legacy, content);
   const a = 'image:' + 'b'.repeat(64), b = 'image:' + 'c'.repeat(64);
-  const sets = [[], [a], [b], [a, b], [b, a], [a, a], [a, 'video:' + 'c'.repeat(64)], [a, 'audio:' + 'c'.repeat(64)]];
-  for (const [i, referenceKeys] of sets.entries()) {
-    await inDoubaoProjectChat({ ...scope(), referenceKeys }, async previous => {
-      expect(previous).toBeUndefined();
-      return completed(String(100 + i));
-    });
+  const legacy = new Map<string, string>();
+  for (const [name, id, suffix] of [['plain', '100', [[]]], ['edit', '200', [[a]]], ['original', '300', []]] as const) {
+    if (!stored.includes(name)) continue;
+    const key = createHash('sha256').update(JSON.stringify([expectedAccount, projectId, ...suffix])).digest('hex');
+    const file = path.join(folder, key + '.json');
+    const content = JSON.stringify({ key, turn: completed(id).turn });
+    fs.writeFileSync(file, content);
+    legacy.set(file, content);
   }
+  const target = { ...scope(), legacyReferenceKeys: [a] };
+  await expect(inDoubaoProjectChat(target, async previous => {
+    expect(previous).toEqual(completed(chosen).turn);
+    throw new Error('offline');
+  })).rejects.toThrow('offline');
+  expect(fs.readdirSync(folder)).toHaveLength(legacy.size);
+  await inDoubaoProjectChat(target, async previous => {
+    expect(previous).toEqual(completed(chosen).turn);
+    return completed(chosen, '12');
+  });
   vi.resetModules();
   const restarted = await import('./projectChat');
-  for (const [i, referenceKeys] of sets.entries()) {
-    await restarted.inDoubaoProjectChat({ ...scope(), referenceKeys }, async previous => {
-      expect(previous).toEqual(completed(String(100 + i)).turn);
-      return completed(String(100 + i), '12');
+  const sets = [[], [a], [b], [a, b], [b, a], [a, 'video:' + 'c'.repeat(64)], [a, 'audio:' + 'c'.repeat(64)]];
+  for (const [i, legacyReferenceKeys] of sets.entries()) {
+    await restarted.inDoubaoProjectChat({ ...scope(), legacyReferenceKeys }, async previous => {
+      expect(previous).toEqual(completed(chosen, String(12 + i)).turn);
+      return completed(chosen, String(13 + i));
     });
   }
-  expect(fs.readFileSync(legacy, 'utf8')).toBe(content);
-  const stored = fs.readdirSync(folder).map(name => fs.readFileSync(path.join(folder, name), 'utf8')).join('');
-  expect(stored).not.toMatch(/image:|audio:|video:|b{64}|c{64}/);
+  for (const [file, content] of legacy) expect(fs.readFileSync(file, 'utf8')).toBe(content);
+  const files = fs.readdirSync(folder);
+  expect(files).toHaveLength(legacy.size + 1);
+  expect(files.map(name => fs.readFileSync(path.join(folder, name), 'utf8')).join('')).not.toMatch(/image:|audio:|video:|b{64}|c{64}/);
+});
+
+it('only advances an existing matching project turn when a delayed receipt arrives', async () => {
+  const next = completed('100', '12').turn;
+  advanceDoubaoProjectTurn(scope(), '11', next);
+  await inDoubaoProjectChat(scope(), async previous => {
+    expect(previous).toBeUndefined();
+    return completed('100');
+  });
+  advanceDoubaoProjectTurn(scope('other'), '11', next);
+  advanceDoubaoProjectTurn(scope(), '11', completed('200', '12').turn);
+  advanceDoubaoProjectTurn(scope(), '11', next);
+  advanceDoubaoProjectTurn(scope(), '11', completed('100', '13').turn);
+  doubaoProjectChat(false);
+  advanceDoubaoProjectTurn(scope(), '12', completed('100', '14').turn);
+  doubaoProjectChat(true);
+  await inDoubaoProjectChat(scope(), async previous => {
+    expect(previous).toEqual(next);
+    return completed('200', '15');
+  });
+  advanceDoubaoProjectTurn(scope(), '15', completed('100', '16').turn);
+  await inDoubaoProjectChat(scope(), async previous => {
+    expect(previous).toEqual(completed('200', '15').turn);
+    return completed('200', '16');
+  });
 });
 
 it('serializes tasks inside one project, but allows other projects to run concurrently', async () => {
@@ -84,10 +123,10 @@ it('serializes tasks inside one project, but allows other projects to run concur
     expect(previous).toEqual(completed('100').turn);
     return completed('100', '12');
   });
-  const third = inDoubaoProjectChat({ ...scope(), referenceKeys: ['image:' + 'd'.repeat(64)] }, async previous => {
+  const third = inDoubaoProjectChat({ ...scope(), legacyReferenceKeys: ['image:' + 'd'.repeat(64)] }, async previous => {
     events.push('edit');
-    expect(previous).toBeUndefined();
-    return completed('200', '13');
+    expect(previous).toEqual(completed('100', '12').turn);
+    return completed('100', '13');
   });
   await inDoubaoProjectChat(scope('project-b'), async () => { events.push('other'); return completed('200'); });
   expect(events).toEqual(['image', 'other']);

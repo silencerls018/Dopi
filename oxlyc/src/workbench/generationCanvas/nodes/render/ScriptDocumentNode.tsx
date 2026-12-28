@@ -1,11 +1,10 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { lazyWithChunkBoundary } from '../../../../ui/chunkBoundary'
-import i18n from '../../../../i18n'
 import type { GenerationCanvasNode } from '../../model/generationCanvasTypes'
 import './scriptDocumentNode.css'
 
-const Reader = lazyWithChunkBoundary(i18n.t('generationCommon.scriptDocument.reader'), () => import('./ScriptDocumentReader'))
+const Reader = lazyWithChunkBoundary('i18n:generationCommon.scriptDocument.reader', () => import('./ScriptDocumentReader'))
 
 function badgeColor(format: string): string {
   if (/^(PDF|PPTX|PPTM|ODP|DPS)$/.test(format)) return '#cb5052'

@@ -20,7 +20,7 @@ export function useCanvasEdgeVisibility({
   selectedNodeIds: string[]
   showFocusDepth?: boolean
 }) {
-  const [preference, setPreference] = React.useState<CanvasEdgeVisibilityPreference>('auto')
+  const [preference, setPreference] = React.useState<CanvasEdgeVisibilityPreference>('shown')
   const displayMode = resolveCanvasEdgeDisplayMode({
     preference,
     zoom,

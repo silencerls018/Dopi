@@ -446,6 +446,7 @@ const Iridescence = ({
 
     const onPointerLeave = () => {
       pointer.inside = false;
+      pointer.tracked = false;
       wake();
     };
 

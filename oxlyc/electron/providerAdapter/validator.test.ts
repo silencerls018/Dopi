@@ -41,6 +41,16 @@ const baseDraft = (): ProviderAdapterDraft => ({
 });
 
 describe("validateProviderAdapterDraft", () => {
+  it("rejects retired model and task kinds before verification", () => {
+    const draft = baseDraft();
+    const options = { providerBaseUrl: "https://api.example.com/v1", selectedModelKeys: ["paint-v2"] };
+    Object.assign(draft.models[0].modes[0], { taskKind: "image_to_3d" });
+    expect(() => validateProviderAdapterDraft(draft, options)).toThrow();
+    Object.assign(draft.models[0].modes[0], { taskKind: "text_to_image" });
+    Object.assign(draft.models[0], { kind: "model3d" });
+    expect(() => validateProviderAdapterDraft(draft, options)).toThrow();
+  });
+
   it("accepts a declarative same-origin adapter for a selected model", () => {
     const result = validateProviderAdapterDraft(baseDraft(), {
       providerBaseUrl: "https://api.example.com/v1",

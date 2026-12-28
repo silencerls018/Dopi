@@ -43,6 +43,6 @@ export function OpenProjectArchiveCard({ onOpen }: { onOpen: (projectId: string)
   return <ActionCard className="library-start-card library-start-card--folder library-start-card--archive"
     icon={<IconFileZip size={23} stroke={1.5} />}
     title={t('library.openArchive')} description={t('library.openArchiveDescription')}
-    actionLabel={t(busy ? 'library.openingArchive' : 'library.chooseArchive')}
+    actionLabel={busy ? t('library.openingArchive') : undefined}
     disabled={busy} aria-busy={busy} aria-label={t('library.openArchive')} onClick={() => void open()} />
 }

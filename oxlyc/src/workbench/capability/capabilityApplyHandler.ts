@@ -138,7 +138,15 @@ export async function handleCapabilityApply(op: string, payload: unknown): Promi
     if (!background) throw new Error('未找到后台画布')
     const normalized = layoutOnly ? input as GenerationCanvasSnapshot : normalizeStoreSnapshot(input, { preserveInFlight: true })
     const snapshot: GenerationCanvasSnapshot = { ...background.snapshot, nodes: normalized.nodes, edges: normalized.edges, groups: normalized.groups }
-    useProjectCanvasStore.setState({ canvases: project.canvases.map(entry => entry === background ? { ...entry, snapshot, updatedAt: Date.now() } : entry) })
+    const createdIds: string[] = []
+    if (op === 'canvas.apply' && !layoutOnly) {
+      const previousIds = new Set(background.snapshot.nodes.map(node => node.id))
+      for (const node of snapshot.nodes) if (!previousIds.has(node.id)) createdIds.push(node.id)
+    }
+    useProjectCanvasStore.setState({
+      canvases: project.canvases.map(entry => entry === background ? { ...entry, snapshot, updatedAt: Date.now() } : entry),
+      ...(createdIds.length && { transientSceneCreations: [{ canvasId: background.id, nodeIds: createdIds }] }),
+    })
     useGenerationCanvasStore.getState().commitPersistedChange()
     await saveSceneChanges(projectId)
     return snapshot
@@ -234,7 +242,14 @@ export async function handleCapabilityApply(op: string, payload: unknown): Promi
     }
     case 'canvas.assistant-confirm-generate': {
       if (!activeId || projectId !== activeId || data.expectedCanvasId !== useProjectCanvasStore.getState().activeCanvasId) return { confirmed: false }
-      const confirmed = await confirmDialog({ title: '确认生成', message: `画布助手将使用 ${String(data.modelKey || data.vendor || '所选模型')} 生成内容，会消耗模型额度。\n\n${String(data.prompt || '').slice(0, 500)}`, confirmLabel: '确认生成', cancelLabel: '取消' })
+      const model = String(data.modelKey || data.vendor || i18n.t('runtime.capability.selectedModel'))
+      const label = i18n.t('runtime.capability.confirmGenerate')
+      const confirmed = await confirmDialog({
+        title: label,
+        message: i18n.t('runtime.capability.spendModelCredits', { model }) + '\n\n' + String(data.prompt || '').slice(0, 500),
+        confirmLabel: label,
+        cancelLabel: i18n.t('common.cancel'),
+      })
       return { confirmed: confirmed && getActiveWorkbenchProjectId() === projectId && useProjectCanvasStore.getState().activeCanvasId === data.expectedCanvasId }
     }
     case 'canvas.control': {

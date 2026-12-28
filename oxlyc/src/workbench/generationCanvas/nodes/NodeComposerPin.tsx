@@ -2,7 +2,7 @@ import { IconPin, IconPinFilled } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
 import { useCanvasComposerPreference } from '../store/canvasComposerPreference'
 
-export function NodeComposerPin({ pinned }: { pinned: boolean }): JSX.Element {
+export function NodeComposerPin({ pinned }: { pinned: boolean }): React.JSX.Element {
   const { t } = useTranslation()
   return <button type="button" data-node-composer-pin className="node-composer-pin" aria-pressed={pinned}
     aria-label={t('generationCommon.composer.pinParameters')}

@@ -4,7 +4,7 @@ import { useSelectionTidyFeedback } from './selectionTidyFeedback'
 /** Keep small arrangements in place; reveal the entire square after large moves. */
 export function useSelectionTidyViewport({ categoryId, stageRef, zoomRef, offsetRef, animateViewportTo }: {
   categoryId: string
-  stageRef: RefObject<HTMLDivElement>
+  stageRef: RefObject<HTMLDivElement | null>
   zoomRef: RefObject<number>
   offsetRef: RefObject<{ x: number; y: number }>
   animateViewportTo: (zoom: number, offset: { x: number; y: number }, duration?: number) => void

@@ -34,12 +34,12 @@ describe('isCatalogVendorConnected', () => {
   })
 })
 
-it('keeps 3D model choices separate from the text catalog and its cache', async () => {
+it('keeps video model choices separate from the text catalog and its cache', async () => {
   notifyModelOptionsRefresh()
   await preloadModelOptions('text')
-  expect(readCachedModelOptions('model3d')).toBeUndefined()
-  await preloadModelOptions('model3d')
-  expect(readCachedModelOptions('model3d')?.[0]?.value).toBe('fixture-model3d')
+  expect(readCachedModelOptions('video')).toBeUndefined()
+  await preloadModelOptions('video')
+  expect(readCachedModelOptions('video')?.[0]?.value).toBe('fixture-video')
   expect(readCachedModelOptions('text')?.[0]?.value).toBe('fixture-text')
 })
 

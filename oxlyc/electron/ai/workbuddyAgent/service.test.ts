@@ -121,6 +121,19 @@ describe('WorkBuddy backend lifecycle', () => {
     expect(probe).toHaveBeenCalledTimes(2);
     expect(readWorkBuddySettings().reasoningEffort).toBe('high');
   });
+  it('validates choices against the target model and clears only incompatible inherited preferences on switch', async () => {
+    const probe = vi.fn(async () => ({ ...ready, models: ['auto', 'fast', 'fixed'], reasoningEfforts: ['high'],
+      modelOptions: [{ id: 'fast', name: 'Fast', reasoningEfforts: ['low', 'high'] }, { id: 'fixed', name: 'Fixed' }] }));
+    const options = { resolveEntry: () => entry, probe };
+    await getWorkBuddyAgentStatus(true, options);
+    expect((await configureWorkBuddyAgent({ reasoningEffort: 'low' }, options)).ok).toBe(false);
+    expect((await configureWorkBuddyAgent({ model: 'fast', reasoningEffort: 'low' }, options)).ok).toBe(true);
+    expect(await getWorkBuddyAgentStatus(false, options, true)).toMatchObject({ model: 'fast', reasoningEfforts: ['low', 'high'], reasoningEffort: 'low' });
+    expect((await configureWorkBuddyAgent({ model: 'fixed', reasoningEffort: 'high' }, options)).ok).toBe(false);
+    expect((await configureWorkBuddyAgent({ model: 'fixed' }, options)).ok).toBe(true);
+    expect(await getWorkBuddyAgentStatus(false, options, true)).toMatchObject({ model: 'fixed', reasoningEfforts: [], reasoningEffort: '' });
+    expect(probe).toHaveBeenCalledOnce();
+  });
   it('registers its own authenticated endpoint and does not persist account credentials or default selections', async () => {
     const result = await enable(); expect(result.ok).toBe(true);
     expect(result.status.running).toBe(true);

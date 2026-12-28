@@ -8,7 +8,7 @@ import { useProjectCanvasStore } from '../project/projectCanvasStore'
 import type { OiioiiCanvasState, OiioiiStatus, OiioiiSync } from '../../../electron/catalog/oiioiiContract'
 import './libtvSettings.css'
 
-export function OiioiiSettingsSection(): JSX.Element {
+export function OiioiiSettingsSection(): React.JSX.Element {
   const { t } = useTranslation(), api = getDesktopBridge()?.oiioii
   const projectId = useProjectCanvasStore(state => state.projectId)
   const [status, setStatus] = React.useState<OiioiiStatus | null>(null)

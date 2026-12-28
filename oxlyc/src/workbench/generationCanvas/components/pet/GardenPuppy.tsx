@@ -23,7 +23,7 @@ export function GardenPuppy({ host, owner, events, memory, en, decorated, busy, 
   const still = useFlowPaused()
   const button = React.useRef<HTMLButtonElement>(null)
   const ball = React.useRef<HTMLSpanElement>(null)
-  const life = React.useRef<ReturnType<typeof startPuppyLife>>()
+  const life = React.useRef<ReturnType<typeof startPuppyLife>>(undefined)
   const blocked = React.useRef(busy)
   const [frame, show] = React.useState<PuppyFrame>({ pose: 'lie', west: true, left: true, stake: 55, tethered: true, game: 'rest', caged: locked })
   const { pose, game, home, left, west, tethered, hint, caged, chase } = frame

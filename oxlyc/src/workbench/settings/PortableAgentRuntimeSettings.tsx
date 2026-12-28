@@ -12,7 +12,7 @@ type RuntimeBridge = NonNullable<NonNullable<ReturnType<typeof getDesktopBridge>
 type UpdateTarget = Awaited<ReturnType<RuntimeBridge['checkUpdate']>>
 type UpdateState = { phase: 'idle' | 'checking' | 'available' | 'up-to-date' | 'updating' | 'completed' | 'error'; percent: number; message?: string }
 
-export function PortableAgentRuntimeSettings({ initial }: { initial: PortableRuntimeStatus }): JSX.Element {
+export function PortableAgentRuntimeSettings({ initial }: { initial: PortableRuntimeStatus }): React.JSX.Element {
   const { t } = useTranslation()
   const [status, setStatus] = React.useState(initial)
   const [runtime, setRuntime] = React.useState<AgentRuntimeDisplay>({ status: 'loading', issues: [] })

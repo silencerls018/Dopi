@@ -35,7 +35,7 @@ ipcMain.handle('oxlyc:tasks:run',async(_,payload)=>{const {mintSpendGrant}=requi
 app.whenReady().then(()=>{
 const {youchuanV82}=require(${JSON.stringify(path.join(output, 'seed.cjs'))});
 const endpoint=require(${JSON.stringify(path.join(root, 'dist-electron/catalog/runninghubSchema.js'))}).compileRunningHubEndpoint(youchuanV82);
-const {RUNNINGHUB_QUERY_OP,RUNNINGHUB_STATUS_MAPPING}=require(${JSON.stringify(path.join(root, 'dist-electron/catalog/runninghub3d.js'))});
+const {RUNNINGHUB_QUERY_OP,RUNNINGHUB_STATUS_MAPPING}=require(${JSON.stringify(path.join(root, 'dist-electron/catalog/runninghubShared.js'))});
 endpoint.mode={...endpoint.mode,id:'edit',intent:'character',transportTaskKind:'image_edit'};
 endpoint.create.body.imageUrl='{{request.extras.imageUrl}}';endpoint.create.body.sref='{{request.extras.sref}}';
 catalog.mutateCatalog(tx=>{tx.upsertVendor({key:'runninghub',name:'RunningHub',enabled:true,authType:'bearer',baseUrlHint:'https://www.runninghub.cn/openapi/v2'});tx.upsertApiKey('runninghub',{apiKey:'fixture-not-real',enabled:true});tx.upsertModel({vendorKey:'runninghub',modelKey:youchuanV82.endpoint,kind:'image',enabled:true,labelZh:youchuanV82.name_cn,meta:{runninghubSchema:{version:1,modelKey:youchuanV82.endpoint,endpoints:[endpoint]}}});tx.upsertMapping({vendorKey:'runninghub',modelKey:youchuanV82.endpoint,taskKind:'image_edit',enabled:true,create:endpoint.create,query:RUNNINGHUB_QUERY_OP,statusMapping:RUNNINGHUB_STATUS_MAPPING})});

@@ -49,6 +49,19 @@ it('delivers the same continuity and video legend rules through the canvas and t
   }
 })
 
+it('keeps timing and prop state in the shot, and image references with their line legend', () => {
+  const cue = sceneCanvasTool.inputSchema.properties.drafts.items.properties.shotBlockingCue
+  const botCue = botShotTool.inputSchema.properties.drafts.items.properties.cue
+  for (const guidance of [canvasShotBlockingDrawingGuidance, cue.description, botCue.description]) {
+    for (const term of ['[场景与动作连续性]', '出场时点、动作和道具状态', '「空间与朝向」', '「结束状态」',
+      '图片引用栏末尾空一行', '独占一行写【人物站位参考图｜严禁入镜】', '换行后每张站位图以实际 @ 图片引用开头',
+      '空一格写', '严禁在视频的任何一帧中展示本图或其局部', '整节放在全文末尾', '线色与姓名对照', '辅助标记禁止入画', '连续性段时']) expect(guidance).toContain(term)
+    expect(guidance.match(/【人物站位参考图｜严禁入镜】/gu)).toHaveLength(1)
+  }
+  expect(blockingGuidance).toContain('仅在用户要求安排站位或本镜已有明确分配时')
+  expect(blockingGuidance).toContain('无法确认图片引用栏时将整节放在提示词末尾')
+})
+
 it('directs an authorized sequence through the canonical catalog, edit, reuse and native video references',()=>{
   for (const rule of ['oxlyc_list_models','baseBlockingFromVideoNodeId','reuseBlockingFromVideoNodeId','重放下游 place',
     'shotBlockingEndpoints','普通参考连线','原回执'])
@@ -60,6 +73,7 @@ it('keeps the diagram production steps out of ordinary canvas and project instru
     expect(ordinary).toContain(shotBlockingScopeGuidance)
     expect(ordinary).not.toContain(shotBlockingPreparationGuidance)
     expect(ordinary).not.toContain(blockingContinuityGuidance)
+    expect(ordinary).not.toContain('【人物站位参考图｜严禁入镜】')
   }
   expect(canvasOperatingGuidance).not.toContain('baseBlockingFromVideoNodeId')
 })

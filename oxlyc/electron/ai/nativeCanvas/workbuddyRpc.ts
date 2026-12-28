@@ -64,18 +64,22 @@ export class WorkBuddyCanvasRpc {
     if (this.closed) throw new Error('WorkBuddy 连接已关闭');
     this.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n');
   }
-  request(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+  request(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown>> {
     if (this.closed) return Promise.reject(new Error('WorkBuddy 连接已关闭'));
     const id = ++this.sequence;
-    return new Promise((resolve, reject) => {
+    let timer: NodeJS.Timeout | undefined;
+    return new Promise<Record<string, unknown>>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
+      if (timeoutMs !== undefined) timer = setTimeout(() => {
+        if (this.pending.delete(id)) reject(new Error('WorkBuddy 未及时确认追加请求，请核对本轮回复'));
+      }, timeoutMs);
       try { this.send({ id, method, params }); } catch (error) { this.fail(error); }
-    });
+    }).finally(() => clearTimeout(timer));
   }
-  async supportsSteering(): Promise<boolean> {
+  async supportsSteering(timeoutMs = 1500): Promise<boolean> {
     // CodeBuddy does not advertise steer in initialize. With no session or content the
     // extension rejects invalid params (-32602); older CLIs report method not found.
-    try { await this.request('session/steer', {}); }
+    try { await this.request('session/steer', {}, timeoutMs); }
     catch (error) { return error instanceof Error && 'code' in error && error.code === -32602; }
     return false;
   }

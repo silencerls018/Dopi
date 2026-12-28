@@ -1,11 +1,14 @@
 import { useToolbarPresence } from './useToolbarPresence'
+import { NodeFrame } from './NodeFrame'
+import { NodeFocusContext, type NodeFocus } from './nodeFrameContext'
 import React from 'react'
 import { NodeStickers } from '../stickers/NodeStickers'
 import { useCanvasPerformanceStore } from '../../../media/canvasPerformanceStore'
 import { PerformanceVideoCover } from '../../../media/PerformanceVideoCover'
 import { useTranslation } from 'react-i18next'
-import { SemanticDotIcon } from '../../../ui/animation/SemanticDotIcon'
-import { IconCheck, IconCopy, IconMaximize, IconUpload } from '@tabler/icons-react'
+import { IconCheck, IconCopy, IconFile } from '@tabler/icons-react'
+import { isRetiredCanvasKind } from '../../../../electron/shared/canvasControl'
+import { legacyFileView } from './legacyFileView'
 import ProvenancePanel from './ProvenancePanel'
 import { ShotPreviewOverlays } from './ConvertShotToVideoButton'
 import { resolveNodeRenderKind, isCardRenderKind } from './resolveRenderKind'
@@ -15,7 +18,6 @@ import { NodeCardBody } from './render/NodeCardBody'
 import ImageCropGridOverlay from './render/ImageCropGridOverlay'
 import NodeImageEditToolbar from './NodeImageEditToolbar'
 import { ImageResultStackControls } from './ImageResultStack'
-import { FloatingToolbarShell, TOOLBAR_ICON as TBI, ToolbarButton, ToolbarDivider, ToolbarProvenanceButton } from './NodeFloatingToolbar'
 import { useNodeImageEditing } from './useNodeImageEditing'
 import { useNodeDragResize } from './useNodeDragResize'
 import { useNodeConnectionDrag } from './useNodeConnectionDrag'
@@ -28,15 +30,14 @@ import {
   Scene3DPreviewLoading,
   EMPTY_BG_CLASS,
 } from './render/CardCommon'
-import PanoramaUploadFallback from './PanoramaUploadFallback'
 import { MagneticConnectionHandle } from './NodeConnectionHandles'
 import { cn } from '../../../utils/cn'
 import { DeferredNodeImage } from './DeferredNodeMedia'
 import { NodeVideoPlaybackGuard } from './NodeVideoPlaybackGuard'
-import { useNodePanoramaHandlers } from './useNodePanoramaHandlers'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import type { GenerationNodeRenderProps } from './registry'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
+import { canvasNodesById } from '../model/canvasNodesById'
 import { NodeGeneratingOverlay } from './NodeGeneratingOverlay'
 import { NodeGenerationPlaceholder } from './NodeGenerationPlaceholder'
 import { NodeQueuedBadge } from './NodeQueuedBadge'
@@ -57,7 +58,6 @@ import { isImageLikeGenerationNodeKind, usesMagneticConnectionHandles } from '..
 import { applyFixationMakeup, applySceneTurnaround } from '../fixation/buildFixationNode'
 import { CrewContinuityBadge } from './CrewContinuityBadge'
 import { TechnicalReviewBadge } from './TechnicalReviewBadge'
-import { useResultDownload } from './useResultDownload'
 import {
   STATUS_LABEL,
   RESIZE_DIRECTIONS,
@@ -83,61 +83,36 @@ import { DepthVideoParameterPanel } from './DepthVideoParameterPanel'
 
 export type BaseGenerationNodeProps = GenerationNodeRenderProps<GenerationCanvasNode>
 const Scene3DNode = lazyWithChunkBoundary('3D 场景接口', () => import('../integrations/scene3d/Scene3DNode'))
-const Model3DViewer = lazyWithChunkBoundary('3D 模型预览', () => import('./model3d/Model3DViewer')) // 生成出的 .glb 卡内可旋转预览（R3F）
 const TextDocumentNode = lazyWithChunkBoundary('文本节点编辑器', () => import('./render/TextDocumentNode'))
-const PanoramaViewer = lazyWithChunkBoundary('全景预览', () => import('./PanoramaViewer'))
 const NodeGenerationComposer = lazyWithChunkBoundary('节点生成面板', () => import('./NodeGenerationComposer'))
-function NodeBodyLoading(): JSX.Element {
+function NodeBodyLoading(): React.JSX.Element {
   return <div className="h-full w-full rounded-oxlyc bg-oxlyc-paper shadow-oxlyc-md ring-1 ring-inset ring-oxlyc-line" />
 }
 
-// Only the article's two CSS attributes depend on other nodes' selection.
-// Keep the media, prompt and editor subtree stable when a neighbor gains focus.
-type NodeFocus = Pick<BaseGenerationNodeProps, 'dimmed' | 'secondHop'>
-const NodeFocusContext = React.createContext<NodeFocus>({})
-const NodeFrame = React.forwardRef<HTMLElement, React.ComponentPropsWithoutRef<'article'>>(function NodeFrame(props, ref) {
-  const { dimmed, secondHop } = React.useContext(NodeFocusContext)
-  return <article {...props} ref={ref}
-    data-selection-dimmed={dimmed ? 'true' : undefined}
-    data-selection-second-hop={secondHop || undefined} />
-})
-
 function BaseGenerationNodeImpl({
-  node,
+  node: savedNode,
   selected,
   readOnly = false,
   focusFlash = false,
-  appear = false,
-}: Omit<BaseGenerationNodeProps, keyof NodeFocus>): JSX.Element {
+}: Omit<BaseGenerationNodeProps, keyof NodeFocus>): React.JSX.Element {
   const { t } = useTranslation()
-  const selectNode = useGenerationCanvasStore((state) => state.selectNode)
-  const captureHistory = useGenerationCanvasStore((state) => state.captureHistory)
-  const commitPersistedChange = useGenerationCanvasStore((state) => state.commitPersistedChange)
-  const moveNode = useGenerationCanvasStore((state) => state.moveNode)
-  const moveSelectedNodes = useGenerationCanvasStore((state) => state.moveSelectedNodes)
+  const legacyFile = isRetiredCanvasKind(savedNode.kind)
+  const node = legacyFile ? legacyFileView(savedNode) : savedNode
+  const { selectNode, captureHistory, commitPersistedChange, moveNode, moveSelectedNodes, updateNode } =
+    useGenerationCanvasStore.getState()
   const isMultiSelectActive = useGenerationCanvasStore((state) => state.selectedNodeIds.length > 1)
-  const sourceNodeTitle = useGenerationCanvasStore((state) => {
-    if (!node.derivedFrom) return undefined
-    return state.nodes.find((candidate) => candidate.id === node.derivedFrom)?.title
-  })
-  const sourceNodeCategoryId = useGenerationCanvasStore((state) => {
-    if (!node.derivedFrom) return undefined
-    return state.nodes.find((candidate) => candidate.id === node.derivedFrom)?.categoryId
-  })
-  const sourceNodeExists = useGenerationCanvasStore((state) => {
-    if (!node.derivedFrom) return false
-    return state.nodes.some((candidate) => candidate.id === node.derivedFrom)
-  })
-  const updateNode = useGenerationCanvasStore((state) => state.updateNode)
-  const isPendingConnectionSource = useGenerationCanvasStore((state) => state.pendingConnectionSourceId === node.id)
+  const sourceNodeTitle = useGenerationCanvasStore((state) =>
+    node.derivedFrom ? canvasNodesById(state.nodes).get(node.derivedFrom)?.title : undefined,
+  )
+  const sourceNodeCategoryId = useGenerationCanvasStore((state) =>
+    node.derivedFrom ? canvasNodesById(state.nodes).get(node.derivedFrom)?.categoryId : undefined,
+  )
+  const sourceNodeExists = sourceNodeTitle !== undefined
   const pendingConnectionSourceSide = useGenerationCanvasStore((state) =>
-    state.pendingConnectionSourceId === node.id ? state.pendingConnectionSourceSide : null,
+    state.pendingConnectionSourceId === node.id ? state.pendingConnectionSourceSide : state.pendingConnectionSourceId ? 'target' : null,
   )
-  const isPendingConnectionTarget = useGenerationCanvasStore(
-    (state) => state.pendingConnectionSourceId !== '' && state.pendingConnectionSourceId !== node.id,
-  )
-  const panoramaFullscreenRef = React.useRef<(() => void) | null>(null)
-  const panoramaUploadInputRef = React.useRef<HTMLInputElement | null>(null)
+  const isPendingConnectionTarget = pendingConnectionSourceSide === 'target'
+  const isPendingConnectionSource = pendingConnectionSourceSide !== null && !isPendingConnectionTarget
   const [provenanceOpen, setProvenanceOpen] = React.useState(false)
   const [imageStackOpen, setImageStackOpen] = React.useState(false)
   const { mediaPreviewControls, mediaPreviewDoubleClick, mediaPreviewHoverRef } = useNodeMediaPreview(node, selected && !isMultiSelectActive && !imageStackOpen, () => setProvenanceOpen(true))
@@ -166,13 +141,12 @@ function BaseGenerationNodeImpl({
   const visualTag = readNodeVisualTag(node)
   const visualTagColor = visualTag ? NODE_VISUAL_TAG_COLORS[visualTag] : undefined
   const visualTagMenu = useNodeVisualTagMenu({ nodeId: node.id, disabled: readOnly, revealTarget: resolveNodeLocalFile(node) })
-  const isAssetKind = node.kind === 'asset'
+  const isAssetKind = node.kind === 'asset' || legacyFile
   const isWorkspace = node.kind === 'cthink' || node.kind === 'comfyui'
   const isDepthVideo = isDepthVideoNode(node)
   // renderKind 分发收口在 resolveRenderKind（纯函数,单测锁优先级:kind > categoryId）。
   const renderKind = resolveNodeRenderKind(node)
   const isCardKind = isCardRenderKind(renderKind)
-  // C5: 文本节点走专属可编辑 body（TextDocumentNode），像 card 那样脱离图片预览。
   const isTextKind = node.kind === 'text'
   const isScriptFile = isScriptDocumentNode(node)
   const isLinkedMarkdownText = isTextKind && Array.isArray(node.meta?.markdownPromptOptions)
@@ -218,12 +192,10 @@ function BaseGenerationNodeImpl({
   const shotIndex = node.categoryId === 'shots' && typeof node.shotIndex === 'number' ? node.shotIndex : null
   // 切片2：镜头「挂了哪些设定卡」——不选中也能一眼看出挂了林夏/咖啡馆（可审计，免数连线）。
   const mountedCards = useMountedCards(node.id)
-  const { handlePanoramaFileChange, handlePanoramaScreenshot } = useNodePanoramaHandlers(node, visualSize)
 
   const imageEditing = useNodeImageEditing(node, visualSize)
-  const composerPin = selected && !readOnly && !isWorkspace && !isScriptFile ? <NodeComposerPin pinned={composerPinned} /> : null
+  const composerPin = selected && !readOnly && !isWorkspace && !isScriptFile && !legacyFile ? <NodeComposerPin pinned={composerPinned} /> : null
   const editableImageUrl =
-    node.kind !== 'panorama' &&
     node.result?.type === 'image' &&
     (node.kind === 'image' || isAssetKind || isImageLikeGenerationNodeKind(node.kind))
       ? node.result.url
@@ -231,7 +203,6 @@ function BaseGenerationNodeImpl({
   const crop = editableImageUrl && imageEditing.editGrid !== null
     ? { gridSize: imageEditing.editGrid, imageUrl: editableImageUrl }
     : null
-  const { downloading: panoramaDownloading, download: downloadPanorama } = useResultDownload(node)
   const showImageResultStack = !crop && !isTextKind && Boolean(editableImageUrl)
   const useMagneticConnectionHandles = usesMagneticConnectionHandles(node.kind)
 
@@ -250,11 +221,11 @@ function BaseGenerationNodeImpl({
       data-node-id={node.id}
       data-script-file={isScriptFile || undefined}
       data-kind={node.kind}
+      data-text-card={isTextKind && visualSize.width <= 1024 && visualSize.height <= 1024 || undefined}
       data-audio-strip-node={renderKind === 'audio-strip' || undefined}
       data-media-layer={node.result?.type === 'image' || node.result?.type === 'video' || node.result?.type === 'audio' ? 'true' : undefined}
       data-selected={selected ? 'true' : 'false'}
       data-focus-flash={focusFlash ? 'true' : 'false'}
-      data-appear={appear ? 'true' : undefined}
       data-status={status}
       style={{
         transform: `translate(${node.position.x}px, ${node.position.y}px)`,
@@ -268,14 +239,14 @@ function BaseGenerationNodeImpl({
       onPointerCancel={handlePointerUp}
       onContextMenu={visualTagMenu.onContextMenu}
     >
-      {!isScriptFile && <CanvasNodeTitle nodeId={node.id} value={node.title || ''} editable={!readOnly} color={visualTagColor} mediaKind={inlineComposer ? node.kind === 'video' ? 'video' : 'image' : undefined} />}
+      {!isScriptFile && <CanvasNodeTitle node={node} editable={!readOnly} color={visualTagColor} mediaKind={inlineComposer ? node.kind === 'video' ? 'video' : 'image' : undefined} />}
       {!readOnly && node.kind === 'video' && !node.meta?.classificationMirrorOf && !node.meta?.projectReferenceProxy &&
         <ShotBlockingButton nodeId={node.id} title={node.title} />}
       {!crop && composerPin}
       <NodeVisualTagOutline color={visualTagColor} />
       <NodeStickers node={node} readOnly={readOnly} />
       {visualTagMenu.menu}
-      {!readOnly && node.kind !== 'panorama' ? (
+      {!readOnly ? (
         selected && useMagneticConnectionHandles && !isPendingConnectionSource ? (
           <>
             <MagneticConnectionHandle
@@ -348,40 +319,6 @@ function BaseGenerationNodeImpl({
         )
       ) : null}
 
-      {node.kind === 'panorama' && selected && !isMultiSelectActive && !readOnly && node.result?.url ? (
-        <FloatingToolbarShell ariaLabel={t('generationCommon.node.panoramaActions')}>
-          <ToolbarButton
-            icon={<IconMaximize size={TBI.size} stroke={TBI.stroke} />}
-            label={t('generationCommon.node.panoramaPreview')}
-            title={t('generationCommon.node.panoramaPreview')}
-            onClick={() => panoramaFullscreenRef.current?.()}
-          />
-          <ToolbarDivider />
-          <ToolbarButton
-            icon={<IconUpload size={TBI.size} stroke={TBI.stroke} />}
-            label={t('generationCommon.node.reupload')}
-            title={t('generationCommon.node.reuploadPanorama')}
-            onClick={() => panoramaUploadInputRef.current?.click()}
-          />
-          <ToolbarDivider />
-          <ToolbarButton
-            icon={<SemanticDotIcon kind="download" size={18} active={!panoramaDownloading} />}
-            label={t('generationCommon.resultDownload.download')}
-            title={t('generationCommon.resultDownload.downloadHint')}
-            disabled={panoramaDownloading}
-            onClick={downloadPanorama}
-          />
-          <ToolbarProvenanceButton onOpen={() => setProvenanceOpen(true)} />
-          <input
-            ref={panoramaUploadInputRef}
-            className="hidden"
-            type="file"
-            accept="image/*"
-            onChange={handlePanoramaFileChange}
-          />
-        </FloatingToolbarShell>
-      ) : null}
-
       {editableImageUrl && imageToolbarPresent && !isMultiSelectActive && !readOnly && !imageStackOpen ? (
         <NodeImageEditToolbar
           node={node}
@@ -449,7 +386,7 @@ function BaseGenerationNodeImpl({
       {/* 切片2：镜头挂载的设定卡徽章——不选中也能一眼看「挂了谁」（卡节点不显，组件空挂载自返 null）。 */}
       {!isCardKind ? <ShotMountBadges cards={mountedCards} /> : null}
 
-      <ProvenancePanel node={node} open={provenanceOpen} onClose={() => setProvenanceOpen(false)} />
+      {provenanceOpen ? <ProvenancePanel node={node} open onClose={() => setProvenanceOpen(false)} /> : null}
 
       {/* 失败态：错误卡铺满节点正文（absolute inset-0 z-[5]），盖占位底纹但不挡 composer/resize/handles。 */}
       {status === 'error' && node.error && !cthinkNotice ? (
@@ -484,7 +421,7 @@ function BaseGenerationNodeImpl({
         mediaRef={inlineComposer ? mediaPreviewHoverRef : undefined}
         mediaProps={renderKind === 'whiteboard-card' ? undefined : mediaPreviewDoubleClick} /> : null}
 
-      {/* C5: 文本节点。外层不裁剪让浮动格式条浮到节点上方（圆角/阴影/裁剪在 TextDocumentNode 内层 body）。 */}
+      {/* 文本和卡片已有专属内容，不再额外挂载隐藏的媒体预览。 */}
       {isTextKind ? (
         <div className="w-full h-full" data-focus-body="text">
           <React.Suspense fallback={<NodeBodyLoading />}>
@@ -493,8 +430,8 @@ function BaseGenerationNodeImpl({
         </div>
       ) : null}
 
-      <div
-        data-focus-body={isCardKind || isTextKind || cthinkNotice ? undefined : 'preview'}
+      {!isCardKind && !isTextKind && <div
+        data-focus-body={cthinkNotice ? undefined : 'preview'}
         className={cn(
           'generation-canvas-v2-node__preview',
           inlineComposer && composerPinned && 'node-inline-composer__media',
@@ -506,40 +443,27 @@ function BaseGenerationNodeImpl({
           isGenerating &&
             node.progress?.phase === 'clipboard-import' &&
             'ring-oxlyc-accent/50 [animation:_remove-bg-pulse_1.2s_ease-in-out_infinite]',
-          // [DESIGN-CARDS-07] 卡片模式隐藏 preview div；C5 文本节点同理。
-          (isCardKind || isTextKind) && 'hidden',
         )}
         draggable={false}
-        ref={inlineComposer && !isCardKind ? mediaPreviewHoverRef : undefined}
+        ref={inlineComposer ? mediaPreviewHoverRef : undefined}
         {...mediaPreviewDoubleClick}
       >
-        {isCardKind || isTextKind ? null : isWorkspace ? (
+        {isWorkspace ? (
           <React.Suspense fallback={<NodeBodyLoading />}><WorkspaceNodeBody node={node} selected={selected} readOnly={readOnly} /></React.Suspense>
         ) : node.kind === 'scene3d' ? (
           <React.Suspense fallback={<Scene3DPreviewLoading />}>
             <Scene3DNode node={node} width={visualSize.width} height={previewHeight} readOnly={readOnly} />
           </React.Suspense>
-        ) : node.kind === 'panorama' ? (
-          node.result?.url || node.meta?.imageUrl ? (
-            <React.Suspense fallback={<NodeBodyLoading />}>
-              <PanoramaViewer
-                imageUrl={(node.result?.url || node.meta?.imageUrl) as string}
-                width={visualSize.width}
-                height={previewHeight}
-                onEnterFullscreen={(trigger) => {
-                  panoramaFullscreenRef.current = trigger
-                }}
-                onScreenshot={handlePanoramaScreenshot}
-              />
-            </React.Suspense>
-          ) : (
-            <PanoramaUploadFallback onChange={handlePanoramaFileChange} />
-          )
+        ) : legacyFile && !hasResult ? (
+          <div className="grid h-full place-items-center p-4 text-caption text-oxlyc-ink-60">
+            {t('generationCommon.node.legacyFileMissing')}
+          </div>
         ) : node.result?.url ? (
           node.result.type === 'model3d' ? (
-            <React.Suspense fallback={<Scene3DPreviewLoading />}>
-              <Model3DViewer url={node.result.url} />
-            </React.Suspense>
+            <div className="flex h-full flex-col items-center justify-center gap-2 bg-oxlyc-paper p-4 text-caption text-oxlyc-ink-60">
+              <IconFile size={32} stroke={1.5} aria-hidden="true" />
+              <span className="max-w-full truncate">{node.result.assetName || node.title || 'GLB'}</span>
+            </div>
           ) : node.result.type === 'video' && performanceMode ? (
             <PerformanceVideoCover url={node.result.url} duration={typeof node.meta?.videoDuration === 'number' ? node.meta.videoDuration : undefined} onDimensions={measurements.onNaturalSize} />
           ) : node.result.type === 'video' ? (
@@ -590,8 +514,8 @@ function BaseGenerationNodeImpl({
         {isRemoveBackgroundPending && hasResult ? (
           <RemoveBackgroundPendingOverlay message={node.progress?.message} progress={node.progress?.percent} />
         ) : null}
-      </div>
-      {/* 卡片会隐藏图片预览层。编辑控件和图钉放在节点层，避免跟着预览一起消失。 */}
+      </div>}
+      {/* 编辑控件和图钉保留在节点层，供卡片和媒体预览共用。 */}
       {crop ? (
         <ImageCropGridOverlay
           {...crop}
@@ -635,7 +559,6 @@ function BaseGenerationNodeImpl({
       !isMultiSelectActive &&
       !readOnly &&
       !imageStackOpen &&
-      node.kind !== 'panorama' &&
       node.kind !== 'scene3d' &&
       node.kind !== 'whiteboard' &&
       !isWorkspace &&
@@ -693,8 +616,8 @@ function BaseGenerationNodeImpl({
 
 const NodeContent = React.memo(BaseGenerationNodeImpl)
 const BaseGenerationNode = React.memo(
-  function BaseGenerationNode({ dimmed, secondHop, ...content }: BaseGenerationNodeProps) {
-    return <NodeFocusContext.Provider value={{ dimmed, secondHop }}>
+  function BaseGenerationNode({ dimmed, secondHop, appear, ...content }: BaseGenerationNodeProps) {
+    return <NodeFocusContext.Provider value={{ dimmed, secondHop, appear }}>
       <NodeContent {...content} />
     </NodeFocusContext.Provider>
   },

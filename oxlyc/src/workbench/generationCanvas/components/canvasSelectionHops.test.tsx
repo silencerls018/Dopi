@@ -31,25 +31,29 @@ describe('canvas selection focus', () => {
     })
   })
 
-  it('uses the full graph for focus even when zoom or viewport culling hides connections', () => {
+  it('shows all in-view edges by default at every zoom and uses the full graph for focus', () => {
     const graph = edges('ab', 'bc', 'cd')
-    function read(zoom: number, showFocusDepth?: boolean) {
+    const edgesForRender = [graph[0], graph[2]]
+    function read(zoom: number, selectedNodeIds: string[], showFocusDepth?: boolean) {
       let result!: ReturnType<typeof useCanvasEdgeVisibility>
       function Probe() {
         result = useCanvasEdgeVisibility({
-          zoom, edges: graph, edgesForRender: [graph[0], graph[2]], selectedNodeIds: ['a'], showFocusDepth,
+          zoom, edges: graph, edgesForRender, selectedNodeIds, showFocusDepth,
         })
         return null
       }
       renderToStaticMarkup(<Probe />)
       return result
     }
-    const standard = read(1)
+    const standard = read(1, ['a'])
     expect(standard.highlightedNodeIds).toEqual(new Set(['a', 'b']))
     expect(standard.secondHopNodeIds.size).toBe(0)
-    for (const zoom of [1, 0.3]) {
-      const focused = read(zoom, true)
-      expect(focused.displayedEdges).toEqual(zoom === 1 ? [graph[0], graph[2]] : [graph[0]])
+    for (const zoom of [1, 0.45, 0.3]) {
+      const initial = read(zoom, [])
+      expect(initial.allEdgesVisible).toBe(true)
+      expect(initial.displayedEdges).toEqual(edgesForRender)
+      const focused = read(zoom, ['a'], true)
+      expect(focused.displayedEdges).toEqual(edgesForRender)
       expect(focused.highlightedNodeIds).toEqual(standard.highlightedNodeIds)
       expect(focused.secondHopNodeIds).toEqual(new Set(['c']))
     }

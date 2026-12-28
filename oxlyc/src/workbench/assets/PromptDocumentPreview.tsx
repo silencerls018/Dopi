@@ -46,7 +46,7 @@ function attributes(decorations: Decoration[]): React.HTMLAttributes<HTMLElement
 
 export default function PromptDocumentPreview({ value, references, placeholder }: {
   value: string; references: PromptMentionReference[]; placeholder: string
-}): JSX.Element {
+}): React.JSX.Element {
   const sectionRules = useVideoPromptSectionRules()
   const colorRules = usePromptTextColorRules()
   const state = React.useMemo(() => EditorState.create({

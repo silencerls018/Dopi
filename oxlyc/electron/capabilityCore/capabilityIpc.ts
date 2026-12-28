@@ -1,7 +1,7 @@
 import { ipcMain } from "electron";
 import { registerSyncIpc } from "../syncIpc";
 import { readMcpInfo, installMcp, uninstallMcp } from "./mcpConfig";
-import { verifyMcp } from "./mcpVerify";
+import { verifyMcp, verifyMcpTemplate } from "./mcpVerify";
 import { readGenerationActivity } from "./rendererBridge";
 import { GENERATION_ACTIVITY_CHANNEL } from "../shared/canvasGenerationDelivery";
 
@@ -52,8 +52,9 @@ export function registerCapabilityIpc(context: CapabilityContext): void {
   });
   registerSyncIpc("oxlyc:capability:mcp-install", installMcp);
   registerSyncIpc("oxlyc:capability:mcp-uninstall", uninstallMcp);
-  // 实连验证（异步：真起一次配置里那条命令握手）。「配置里有这行字」≠「还连得上」，见 mcpVerify 头注释。
+  // 对照注册项与自检共用内置启动器。手动接入的客户端只验证模板，不读取它的配置。
   ipcMain.handle("oxlyc:capability:mcp-verify", (_event, client: unknown) =>
     verifyMcp(typeof client === "string" ? client : undefined),
   );
+  ipcMain.handle("oxlyc:capability:mcp-verify-template", (_event, policy: unknown) => verifyMcpTemplate(policy));
 }

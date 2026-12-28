@@ -21,7 +21,8 @@ import {
   resolveArchetypeForModel,
   specializeArchetypeForVariant,
 } from '../../../../config/modelArchetypes'
-import type { ImageUrlSlot } from './parameterControlModel'
+import { isAspectControl, type ImageUrlSlot } from './parameterControlModel'
+import { withImagePortraitOptions } from './imageControlPreferences'
 import { translateModelDisplayText } from '../../../../i18n/modelDisplayText'
 import { DEFAULT_SLOT_INPUT_KEY, modeSlotReach, type SlotReach } from '../../../../../electron/catalog/referenceReachability'
 import { libtvImageSizing } from '../../../../../electron/catalog/libtvImageRatios'
@@ -367,12 +368,16 @@ export function applyArchetypeModeSwitch(
 function clampMetaToModeParams(
   meta: Record<string, unknown>,
   modeParams: ModelParameterControl[],
+  image: boolean,
 ): Record<string, unknown> {
   let next = meta
   for (const param of modeParams) {
     if (param.type !== 'select' || !param.options || param.options.length === 0) continue
     if (!(param.key in next)) continue
-    const allowed = param.options.map((o) => o.value)
+    const choices = image
+      ? withImagePortraitOptions({ ...param, binding: 'parameter' }, isAspectControl(param)).options
+      : param.options
+    const allowed = choices.map(o => typeof o === 'string' ? o : o.value)
     if (allowed.includes(next[param.key] as string)) continue
     const equivalent = allowed.find(value => String(value) === String(next[param.key]))
     if (equivalent !== undefined) {
@@ -412,7 +417,7 @@ export function applyArchetypeVariantSwitch(
     specialized.modes.find((m) => m.id === modeId) ??
     specialized.modes.find((m) => m.id === specialized.defaultModeId) ??
     specialized.modes[0]
-  const clamped = mode ? clampMetaToModeParams(meta, mode.params) : meta
+  const clamped = mode ? clampMetaToModeParams(meta, mode.params, archetype.kind === 'image') : meta
   return { ...clamped, archetype: { id: archetype.id, modeId, variantId: nextVariant.id } }
 }
 

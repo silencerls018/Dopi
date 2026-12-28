@@ -1,4 +1,5 @@
 import { isProductionAsset } from '../../../electron/shared/drama/productionRules'
+import { missingImageStatus } from '../../../electron/shared/drama/missingImages'
 import type { DramaAsset } from './model'
 import { isRecoverableTimeoutError, type RecoverableTimeoutDetail } from '../generationCanvas/runner/recoverableTimeout'
 import { wardrobeEditPrompt } from '../../../electron/shared/drama/wardrobeEdit'
@@ -9,6 +10,7 @@ import { CatalogTaskFailure } from '../generationCanvas/runner/catalogTaskFailur
 import { creditRefundNotice } from '../observability/creditRefundNotice'
 import { narrateCreditRefund } from '../observability/narrate'
 import i18n from '../../i18n'
+import { assetText } from './assetText'
 import type { DramaImageRef } from './persistence'
 import { resolveDramaImageWriting, type DramaImageWriting, type ImagePromptText } from './generationWriting'
 import { singleBodyWriting } from './imagePromptBody'
@@ -18,10 +20,12 @@ import { parameterGroup } from '../generationCanvas/nodes/groupedParameterModel'
 import { dramaTurnaroundBase, isFinalDramaTurnaround } from '../../../electron/shared/drama/imageVersions'
 import { directDramaImageWriting, dramaOutfitReferenceIssue, dramaReferenceInputs, type DramaReferenceOverrides } from './generationReferences'
 import { registerWaitingDramaAssets } from './generationQueue'
+import { activeDramaGenerationAssets, reserveAssets } from './generationActivity'
 import { imageSubmissionOutcomeUnknown } from '../../../electron/shared/canvasImageReceipt'
 import { dramaHistoryWithChoices } from './demoteDramaAsset'
 import { regenerationImage } from './imageRegeneration'
 export type { DramaImageRef } from './persistence'
+export { activeDramaGenerationAssets, watchDramaGenerationAssets } from './generationActivity'
 export { dramaOutfitPrompt, dramaReferenceInputs, dramaReferenceCount, type DramaReferenceOverrides, type DramaReferenceOverride } from './generationReferences'
 
 type SourceImage = { sourceId: string | null; sourceName: string; mediaKey: string; pinned?: true; role?: 'outfit' }
@@ -63,17 +67,17 @@ export function dramaGenerationErrorText(record?: DramaGenerationRecord): string
   // A result URL is evidence of delivery by the provider. A query receipt alone only identifies the task.
   if (record && (record.status === 'recoverable' || record.status === 'running')) {
     if (record.pendingUrl) {
-      let reason = '图片尚未保存到项目'
-      if (/timed?\s*out|超时/i.test(raw)) reason = '下载图片超时'
-      else if (/ENOSPC|磁盘空间不足|no space left/i.test(raw)) reason = '项目所在磁盘空间不足，请先释放空间'
-      else if (/EACCES|EPERM|EROFS/i.test(raw)) reason = '项目目录无法写入，请检查磁盘和文件夹权限'
-      else if (raw.includes('64 MB')) reason = '图片超过单张 64 MB 的保存上限'
-      return `已收到本次任务的图片结果，${reason}。点击「找回任务结果」继续保存。`
+      let reason = assetText('图片尚未保存到项目')
+      if (/timed?\s*out|超时/i.test(raw)) reason = assetText('下载图片超时')
+      else if (/ENOSPC|磁盘空间不足|no space left/i.test(raw)) reason = assetText('项目所在磁盘空间不足，请先释放空间')
+      else if (/EACCES|EPERM|EROFS/i.test(raw)) reason = assetText('项目目录无法写入，请检查磁盘和文件夹权限')
+      else if (raw.includes('64 MB')) reason = assetText('图片超过单张 64 MB 的保存上限')
+      return assetText('已收到本次任务的图片结果，{0}。点击「找回任务结果」继续保存。', reason)
     }
     if (record.query) {
-      if (raw.includes('请在平台核对该次提交')) return '服务商尚未返回可查询的任务号。请先在服务商平台核对这次提交，避免重复生成。'
-      const reason = /登录|授权|认证/.test(raw) ? '请先检查服务商的登录授权。' : ''
-      return `本次任务已提交，尚未确认出图结果。${reason}点击「找回任务结果」查询原任务。`
+      if (raw.includes('请在平台核对该次提交')) return assetText('服务商尚未返回可查询的任务号。请先在服务商平台核对这次提交，避免重复生成。')
+      const reason = /登录|授权|认证/.test(raw) ? assetText('请先检查服务商的登录授权。') : ''
+      return assetText('本次任务已提交，尚未确认出图结果。{0}点击「找回任务结果」查询原任务。', reason)
     }
   }
   const error = cleanDramaErrorText(raw)
@@ -92,7 +96,7 @@ export function dramaGenerationErrorText(record?: DramaGenerationRecord): string
     const reason = JSON.parse(json)?.data?.taskInfo?.failedReason
     if (typeof reason === 'string' && reason.trim()) return cleanDramaErrorText(reason.trim())
   } catch { /* A truncated receipt cannot tell us why the provider failed. */ }
-  return `这次生成没有收到图片。可在 LibTV 画布查看原节点（${legacy[1]}）的任务详情。`
+  return assetText('这次生成没有收到图片。可在 LibTV 画布查看原节点（{0}）的任务详情。', legacy[1])
 }
 
 export function cleanDramaErrorText(message: string): string {
@@ -102,15 +106,18 @@ export function cleanDramaErrorText(message: string): string {
 
 type Scope = { assetIds?: readonly string[]; regenerateIds?: readonly string[]; leadId?: string; pauseForLead?: boolean; reviewReferenceIds?: ReadonlySet<string>; writeMissingPrompts?: boolean; resumeBatchId?: string
   savedBatchAssetIds?: ReadonlySet<string>
+  missingOnly?: boolean
+  selectionOnly?: boolean
   reviewedWriting?: ReadonlyMap<string, DramaImageWriting>
   referenceOverrides?: DramaReferenceOverrides; outfitReferences?: DramaReferenceOverrides; outfitNotes?: Record<string, string>; projectId?: string
   assetPromptDrafts?: Record<string, string>; versionPromptAssetId?: string; retryOnly?: boolean
   turnaround?: { assetId: string; sourceMediaKey: string; prompt: string; negativePrompt?: string; fromVersion?: boolean } }
 export type DramaGenerationPlan = { waves: string[][]; blocked: { id: string; reason: string }[]; pausedIds: string[] }
 
+/** A terminal rejection may have a task ID. An uncertain submission must keep its original run and model. */
 export function canRetryDramaAsset(record?: DramaGenerationRecord) {
-  return record?.status === 'failed' && !record.pendingUrl && !record.pendingUrls?.length
-    && !record.variantRuns?.some(variant => variant.status !== 'failed' || variant.pendingUrl || variant.pendingUrls?.length)
+  return record?.status === 'failed' && !record.retrySameRun && !record.pendingUrl && !record.pendingUrls?.length
+    && !record.variantRuns?.some(variant => variant.status !== 'failed' || variant.retrySameRun || variant.pendingUrl || variant.pendingUrls?.length)
 }
 
 function replayableRun(record?: DramaGenerationRecord) {
@@ -177,9 +184,11 @@ function leadBase(asset: DramaAsset, scope: Scope) {
 
 export function buildDramaGenerationPlan(assets: readonly DramaAsset[], records: Records, scope: Scope & { editingLookId?: string } = {}, busy?: ReadonlySet<string>): DramaGenerationPlan {
   const active = new Map(assets.filter(isProductionAsset).map(asset => [asset.id, asset]))
+  const selection = scope.selectionOnly ? new Set(scope.assetIds) : undefined
   const savedBatchReason = '已在保存的批次中，可返回资产库点「继续本批出图」'
   if (scope.turnaround) {
     const { assetId, sourceMediaKey, prompt } = scope.turnaround
+    if (selection && !selection.has(assetId)) return { waves: [], blocked: [], pausedIds: [] }
     const record = records[assetId]
     const source = dramaTurnaroundBase(record)
     let reason = ''
@@ -199,6 +208,7 @@ export function buildDramaGenerationPlan(assets: readonly DramaAsset[], records:
   const resumingTurnaround = (id: string) => records[id]?.status === 'running' && !!records[id].runTurnaroundSource
   const resumingInputs = (id: string) => replayableRun(records[id]) && !!records[id].runReferences
   const missingLooks = new Map<string, string>()
+  const awaitingSources = new Set<string>()
   const dependencies = (asset: DramaAsset) => asset.identityReview || resumingTurnaround(asset.id) || resumingInputs(asset.id) ? []
     : dramaReferenceInputs(asset, records, scope.referenceOverrides).flatMap(link => !link.pinned && link.sourceId ? [link.sourceId] : [])
   function missingClosure(roots: readonly string[]) {
@@ -208,7 +218,15 @@ export function buildDramaGenerationPlan(assets: readonly DramaAsset[], records:
       const id = stack.pop()!
       const asset = active.get(id)
       if (missing.has(id) || !asset || (records[id]?.selected?.url && !regenerating.has(id))) continue
+      // A dependency is not permission to redraw a candidate or replay a pending job.
+      // Only explicitly resuming the batch which owns that job can continue it.
+      if (scope.missingOnly && !(scope.resumeBatchId && records[id]?.batchId === scope.resumeBatchId) &&
+          missingImageStatus(records[id], scope.projectId) !== 'missing') {
+        awaitingSources.add(id)
+        continue
+      }
       missing.add(id)
+      if (scope.missingOnly && busy?.has(id)) continue
       // Do not start paid prerequisites for a blocked look. Other assets can still proceed.
       if (asset.category === 'character' && asset.dependencies.length && id !== scope.editingLookId && !replayableRun(records[id]) &&
           !scope.reviewedWriting?.has(id) && scope.versionPromptAssetId !== id) {
@@ -219,14 +237,16 @@ export function buildDramaGenerationPlan(assets: readonly DramaAsset[], records:
           continue
         }
       }
-      if (!scope.retryOnly && !scope.resumeBatchId && !scope.savedBatchAssetIds?.has(id)) stack.push(...dependencies(asset))
+      // An explicit checklist permits reading other approved images, never producing an unchecked prerequisite.
+      if (!selection && !scope.retryOnly && !scope.resumeBatchId && !scope.savedBatchAssetIds?.has(id)) stack.push(...dependencies(asset))
     }
     return missing
   }
-  const planned = missingClosure(scope.assetIds ?? [...active.keys()])
+  const planned = missingClosure(scope.assetIds ?? (selection ? [] : [...active.keys()]))
   const held = new Set<string>()
   const pauseSources = new Set([...planned].filter(id => !records[id]?.selected &&
     (records[id]?.status === 'review' || (scope.pauseForLead && leadBase(active.get(id)!, scope)))))
+  for (const id of awaitingSources) pauseSources.add(id)
   let changed = true
   while (changed) {
     changed = false
@@ -253,6 +273,9 @@ export function buildDramaGenerationPlan(assets: readonly DramaAsset[], records:
     else if (scope.savedBatchAssetIds?.has(id)) blocked.set(id, savedBatchReason)
     else if (record?.status === 'recoverable' || (record?.status === 'running' && record.query)) blocked.set(id, '请先找回已提交的任务')
     else if (resumingTurnaround(id) || resumingInputs(id)) continue
+    else if (selection && dependencies(asset).some(source => active.has(source) && !selection.has(source) && !ready.has(source))) {
+      blocked.set(id, '请先定稿所需底图，或将缺图的来源资产一起勾选。')
+    }
     else if (missingLooks.has(id)) blocked.set(id, missingLooks.get(id)!)
     else {
       const inputs = dramaReferenceInputs(asset, records, scope.referenceOverrides, scope.outfitReferences)
@@ -267,7 +290,8 @@ export function buildDramaGenerationPlan(assets: readonly DramaAsset[], records:
         }
         return link.sourceId && (!active.has(link.sourceId) || records[link.sourceId]?.selected?.mediaKey !== link.image.mediaKey)
       })
-      const missing = inputs.find(link => !link.pinned && (link.sourceId ? !active.has(link.sourceId) : !link.image?.url))
+      const missing = inputs.find(link => !link.pinned && (link.sourceId ? !active.has(link.sourceId) : !link.image?.url) ||
+        selection && scope.projectId && link.image && link.image.projectId !== scope.projectId)
       if (unverified) blocked.set(id, '请先核对参考卡「' + unverified.sourceName + '」的身份')
       else if (outfitIssue) blocked.set(id, outfitIssue)
       else if (unavailable) blocked.set(id, unavailable.ownVersion ? '原图已变化或不可用，请重新选择'
@@ -307,44 +331,14 @@ type LibraryIO = {
   bindImage(projectId: string, url: string, name: string): Promise<DramaImageRef>
 }
 export type BatchOptions = LibraryIO & Scope & GenerationSettings & {
+  aspectByAsset?: import('./assetImageAspect').AssetAspectPatches
   imagePromptLanguage?: DramaPromptLanguage
   prepareWriting?: (assets: DramaAsset[]) => Promise<Map<string, DramaImageWriting>>
   onReady?: () => void
   onPrepared?: (ids: string[], writing: Map<string, DramaImageWriting>) => Promise<void>
 }
 export type DramaGenerationSummary = { completed: string[]; partial: string[]; failed: string[]; blocked: DramaGenerationPlan['blocked']; pausedIds: string[]; stoppedIds?: string[] }
-const reservedByProject = new Map<string, ReadonlySet<string>>()
-const projectListeners = new Map<string, Set<() => void>>()
 
-export function activeDramaGenerationAssets(projectId: string): ReadonlySet<string> | undefined {
-  return reservedByProject.get(projectId)
-}
-
-export function watchDramaGenerationAssets(projectId: string, listener: () => void) {
-  const listeners = projectListeners.get(projectId) ?? new Set<() => void>()
-  projectListeners.set(projectId, listeners)
-  listeners.add(listener)
-  return () => {
-    listeners.delete(listener)
-    if (!listeners.size) projectListeners.delete(projectId)
-  }
-}
-
-// Reserve before writing prompts or granting spend, including assets in later dependency waves.
-function reserveAssets(projectId: string, ids: readonly string[]) {
-  const owned = new Set(ids)
-  reservedByProject.set(projectId, new Set([...(reservedByProject.get(projectId) ?? []), ...owned]))
-  const notify = () => projectListeners.get(projectId)?.forEach(listener => listener())
-  notify()
-  return (id: string) => {
-    if (!owned.delete(id)) return
-    const remaining = new Set(reservedByProject.get(projectId))
-    remaining.delete(id)
-    if (remaining.size) reservedByProject.set(projectId, remaining)
-    else reservedByProject.delete(projectId)
-    notify()
-  }
-}
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 // Progress is asynchronous. Keep the latest choices and candidates edited in the inspector.
@@ -544,6 +538,7 @@ export async function runDramaGenerationBatch(options: BatchOptions): Promise<Dr
         }
         const previous = records[id]
         const inSavedBatch = !!options.resumeBatchId && previous?.batchId === options.resumeBatchId
+        if (options.missingOnly && !inSavedBatch && missingImageStatus(previous, projectId) !== 'missing') return
         if (previous?.selected?.url && !regenerateIds.has(id) && !inSavedBatch) return
         const continuingVariants = inSavedBatch && !!previous.variantRuns?.length
         const replay = replayableRun(previous) || continuingVariants
@@ -564,7 +559,9 @@ export async function runDramaGenerationBatch(options: BatchOptions): Promise<Dr
         }
         // After an interruption before the query receipt was saved, reuse the same submission key.
         const runWriting = replay ? previous.runWriting ?? reviewed?.get(id) : freshWriting.get(id)
-        const runSettings = (replay && previous.runSettings) || { modelKey: options.modelKey, vendor: options.vendor, imageSettings }
+        const frame = options.aspectByAsset?.[id]
+        const runSettings = (replay && previous.runSettings) || { modelKey: options.modelKey, vendor: options.vendor,
+          imageSettings: frame ? { ...imageSettings, ...frame } : imageSettings }
         const sheetCandidatesOnly = !!portraitKey && (isFinalDramaTurnaround(previous) || Object.entries(runSettings.imageSettings ?? {})
           .some(([key, value]) => parameterGroup({ key }) === 'count' && Number(value) > 1))
         const base: DramaGenerationRecord = { status: 'running', history: previous?.history ?? [], runSettings, runWriting, runTurnaroundSource: portraitKey,
@@ -579,7 +576,16 @@ export async function runDramaGenerationBatch(options: BatchOptions): Promise<Dr
         let succeeded = true
         // An interrupted request resumes only its original intent, even if the newly opened panel has other defaults.
         const count = continuingVariants ? previous.variantTotal ?? quantity : replay ? 1 : quantity
-        const grantId = await mintSpendGrant([id], count)
+        let grantId: string
+        try {
+          grantId = await mintSpendGrant([id], count)
+        } catch (error) {
+          // The batch is already saved. Only a fresh request is known to have never reached the provider.
+          if (!replay) await options.onUpdate(id, withCurrentImages(options, id, {
+            ...base, status: 'failed', error: errorMessage(error),
+          }))
+          throw error
+        }
         for (let index = 0; index < count; index++) {
           const prior = continuingVariants ? variants?.[index] : undefined
           if (prior?.status === 'ready' || prior?.status === 'review') continue

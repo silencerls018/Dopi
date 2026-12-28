@@ -25,7 +25,7 @@ function BulkModelSelect({
     vendor?: string
     modelOptions: readonly ModelOption[]
   }) => void
-}): JSX.Element | null {
+}): React.JSX.Element | null {
   const { t } = useTranslation()
   const state = useGenerationModelOptionsState(group.representativeKind)
   const handleChange = React.useCallback((value: string, vendor?: string) => {
@@ -88,7 +88,7 @@ export function CanvasSelectionToolbar({
   onUngroupSelectedNodes,
   onBuildContactSheet,
   onClearSelection,
-}: CanvasSelectionToolbarProps): JSX.Element {
+}: CanvasSelectionToolbarProps): React.JSX.Element {
   const { t } = useTranslation()
   const element = React.useRef<HTMLDivElement>(null)
   React.useLayoutEffect(() => {

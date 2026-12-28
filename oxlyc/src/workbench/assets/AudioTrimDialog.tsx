@@ -32,7 +32,7 @@ function consumePlaybackSpace(event: React.KeyboardEvent): boolean {
 
 export function AudioTrimDialog({ asset, projectId, onClose, onSaved }: {
   asset: AssetRef; projectId: string; onClose: () => void; onSaved: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const label = (key: string) => t(`assetLibrary.trim.${key}`)
   const media = React.useRef<HTMLAudioElement>(null)

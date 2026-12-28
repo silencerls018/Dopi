@@ -4,9 +4,9 @@ import type { HttpOperation, ProfileKind } from './types'
 type Scalar = string | number | boolean
 type Control = { key: string; label: string; type: 'select' | 'number' | 'text'; options: { value: Scalar; label: string }[]; defaultValue?: Scalar; optional?: boolean; min?: number; max?: number; step?: number }
 type Slot = { kind: 'image_ref' | 'first_frame' | 'last_frame' | 'video_ref' | 'audio_ref'; label: string; min: number; max: number; inputKey: string; asArray: boolean }
-type Task = Extract<ProfileKind, 'text_to_image' | 'image_edit' | 'text_to_video' | 'image_to_video' | 'text_to_3d' | 'image_to_3d'>
+type Task = Extract<ProfileKind, 'text_to_image' | 'image_edit' | 'text_to_video' | 'image_to_video'>
 export type RunningHubMode = { id: string; intent: 'text' | 'single' | 'firstlast' | 'character'; vendorTerm: string; hint: string; slots: Slot[]; params: Control[]; promptRequired: boolean; transportTaskKind: Task }
-export type RunningHubEndpoint = { endpoint: string; label: string; kind: 'image' | 'video' | 'model3d'; mode: RunningHubMode; create: HttpOperation }
+export type RunningHubEndpoint = { endpoint: string; label: string; kind: 'image' | 'video'; mode: RunningHubMode; create: HttpOperation }
 export type RunningHubSchema = { version: 1; modelKey: string; endpoints: RunningHubEndpoint[] }
 export type RunningHubSyncResult = { ok: boolean; added: number; updated: number; skipped: number; syncedAt?: string; message: string }
 export const rhRecord = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -17,8 +17,8 @@ const safeField = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-
 export function compileRunningHubEndpoint(raw: unknown): RunningHubEndpoint | null {
   const row = rhRecord(raw), endpoint = row.endpoint
   if (typeof endpoint !== 'string' || !/^[a-zA-Z0-9_-][a-zA-Z0-9_./-]*$/.test(endpoint) || endpoint.split('/').some(s => !s || s === '.' || s === '..')) return null
-  const kind = row.output_type === '3d' ? 'model3d' : row.output_type
-  if (!['image', 'video', 'model3d'].includes(String(kind)) || !Array.isArray(row.params)) return null
+  const kind = row.output_type
+  if ((kind !== 'image' && kind !== 'video') || !Array.isArray(row.params)) return null
   const params: Control[] = [], slots: Slot[] = [], body: Record<string, unknown> = {}, defaults: Record<string, Scalar> = {}
   let promptRequired = false
   for (const rawParam of row.params) {
@@ -66,11 +66,10 @@ export function compileRunningHubEndpoint(raw: unknown): RunningHubEndpoint | nu
     body[key] = `{{request.extras.${key}}}`
   }
   const task: Task = kind === 'image' ? (slots.length ? 'image_edit' : 'text_to_image')
-    : kind === 'model3d' ? (slots.length ? 'image_to_3d' : 'text_to_3d')
-      : slots.length ? 'image_to_video' : 'text_to_video'
+    : slots.length ? 'image_to_video' : 'text_to_video'
   const label = String(row.name_cn || row.display_name || endpoint).replace(/^RH\s+/, '')
   const intent = !slots.length ? 'text' : slots.some(s => s.kind === 'last_frame') ? 'firstlast' : slots.length === 1 && slots[0].max === 1 ? 'single' : 'character'
-  return normalizeRunningHubEndpoint({ endpoint, label, kind: kind as RunningHubEndpoint['kind'],
+  return normalizeRunningHubEndpoint({ endpoint, label, kind,
     mode: { id: !slots.length ? 'text' : kind === 'image' ? 'edit' : 'image', intent, vendorTerm: label, hint: '', slots, params, promptRequired, transportTaskKind: task },
     create: { method: 'POST', path: `/${endpoint}`, headers: { Authorization: 'Bearer {{user_api_key}}', 'Content-Type': 'application/json' }, body,
       defaultParams: defaults, response_mapping: { task_id: 'taskId', status: 'status', error_message: 'errorMessage' }, catalogSource: 'runninghub-registry' } })
@@ -98,6 +97,7 @@ function runningHubArchetype(schema: RunningHubSchema) {
 export function resolveSyncedRunningHubArchetype(modelKey: string, meta: unknown) {
   const schema = rhRecord(meta).runninghubSchema as RunningHubSchema | undefined
   if (schema?.version !== 1 || schema.modelKey !== modelKey || !schema.endpoints?.length) return null
+  if (schema.endpoints.some(endpoint => endpoint.kind !== 'image' && endpoint.kind !== 'video')) return null
   if (!cache.has(schema)) cache.set(schema, runningHubArchetype(schema))
   return cache.get(schema)!
 }

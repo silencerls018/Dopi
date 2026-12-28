@@ -19,7 +19,7 @@ const makeValidNode = (overrides: Partial<Record<string, unknown>> = {}) => ({
 
 describe("canvasTools schemas", () => {
   describe("canvasNodeKindSchema", () => {
-    it("accepts the 9 supported kinds", () => {
+    it("accepts the supported kinds", () => {
       for (const kind of [
         "text",
         "character",
@@ -29,13 +29,14 @@ describe("canvasTools schemas", () => {
         "video",
         "shot",
         "output",
-        "panorama",
       ]) {
         expect(canvasNodeKindSchema.safeParse(kind).success).toBe(true);
       }
     });
 
-    it("rejects unknown kinds", () => {
+    it("rejects retired and unknown kinds", () => {
+      expect(canvasNodeKindSchema.safeParse("panorama").success).toBe(false);
+      expect(canvasNodeKindSchema.safeParse("model3d").success).toBe(false);
       expect(canvasNodeKindSchema.safeParse("audio").success).toBe(false);
       expect(canvasNodeKindSchema.safeParse("").success).toBe(false);
       expect(canvasNodeKindSchema.safeParse(42).success).toBe(false);

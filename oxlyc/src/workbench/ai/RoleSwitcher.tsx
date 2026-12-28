@@ -23,7 +23,7 @@ export function RoleSwitcher({
   area: AssistantArea
   onBeforeChange?: () => void
   leadingLabel?: string
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const selectedId = useAssistantRoleId(area)
   const selected = getAssistantRole(selectedId)

@@ -6,7 +6,8 @@ import { EventEmitter } from 'node:events';
 // The in-memory vendor protocol fixture intentionally accepts changing native response shapes.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Frame = Record<string, any>;
-function fixture(options: { loggedIn?: boolean; nativeProject?: string; windowId?: number; minimizeFails?: boolean } = {}) {
+function fixture(options: { loggedIn?: boolean; nativeProject?: string; windowId?: number; minimizeFails?: boolean;
+  version?: string; rejectEffort?: boolean; missingLoginApi?: boolean } = {}) {
   const frames: Frame[] = [], requests: Frame[] = [];
   const socketRef: { current?: FakeSocket } = {};
   let subscription: Frame | undefined;
@@ -19,27 +20,32 @@ function fixture(options: { loggedIn?: boolean; nativeProject?: string; windowId
   }
   const client = { async request(request: Frame) {
     requests.push(request);
-    if (request.method === 'model_list') return { code: 0, data: { model_list: [{ name: 'Live', config_source: 1, status: true, ak: 'never-export-key' }] } };
+    if (request.method === 'model_list') return { code: 0, data: { model_list: [{ name: 'Live', config_source: 1, status: true, ak: 'never-export-key',
+      reasoning_effort_config: { support_thinking: true, options: ['low', 'high'], default_level: 'high' } }] } };
     if (request.method === 'get_or_create_project_v2') return { code: 0, data: { code: 0, data: { project_id: 'project-owned' } } };
     if (request.service === 'agent' && request.method === 'create') return { code: 0, data: { agent_id: 'agent-owned' } };
     return { code: 0, data: {} };
   }, requestForStream(request: Frame) { requests.push(request); return { subscribe(value: Frame) { subscription = value; }, cancel: vi.fn() }; } };
   const nativeWindow = { windowId: options.windowId ?? 42, minimizeWindow: vi.fn(async (_target: { targetWindowId: number }) => { if (options.minimizeFails) throw new Error('Window unavailable'); }), setBackgroundThrottling: vi.fn(async (_enabled: boolean) => undefined) };
   const container = { isInitialized: () => true, resolveOrUndefined: (id: string) => id === 'nativeHostService' ? nativeWindow : id === 'IICubeAiChatConnectionService' ? { getDefaultClient: async () => client }
-    : id === 'IICubeAuthService' ? { getCurrentLoginStatusSync: () => options.loggedIn === false ? 'not-login' : 'trae' } : undefined };
+    : id === 'IICubeAuthService' && !options.missingLoginApi ? { getCurrentLoginStatusSync: () => options.loggedIn === false ? 'not-login' : 'trae' } : undefined };
   const api = { project: { async createProject(data: Frame) { requests.push({ method: 'createProject', data }); return { code: 0, data: { local_project_id: 'project-owned' } }; } }, chat: {
     async createSession(data: Frame) { requests.push({ method: 'createSession', data }); return { code: 0, data: { chat_session_id: 'session-owned' } }; },
     async getSession(data: Frame) { requests.push({ method: 'getSession', data }); return { code: 0, data: { chat_session_id: 'session-owned', local_project_id: options.nativeProject || 'project-owned', status: 5 } }; },
     async sendMessage(data: Frame) { requests.push({ method: 'sendMessage', data }); return { code: 0, data: { message_id: 'user-owned' } }; },
     async subscribe(sessionId: string, _options: unknown, params: Frame) { requests.push({ method: 'subscribe', sessionId, params });
       const stream = { onEvent(callback: unknown) { subscription = { ...subscription, onEvent: callback }; return stream; }, onComplete(callback: unknown) { subscription = { ...subscription, onComplete: callback }; return stream; }, onError(callback: unknown) { subscription = { ...subscription, onError: callback }; return stream; }, cancel: vi.fn() }; return stream; },
+    async sendUserDecision(data: Frame) { requests.push({ method: 'sendUserDecision', data }); return { code: 0 }; },
     async stopSession(data: Frame) { requests.push({ method: 'stopSession', data }); return { code: 0 }; },
     async getMessages(data: Frame) { requests.push({ method: 'getMessages', data }); return { code: 0, data: { items: [{ role: 'user', message_id: 'pending-user' }] } }; },
   } };
-  const fixtureModule = { __webpack_require__: (id: number) => id === 49091 ? { m: { getInstance: () => container } }
-    : id === 57216 ? { mc: { getInstance: () => ({ resolve: () => ({ getClient: () => api }) }) } } : id === 58240 ? { u: Symbol('API') }
-      : id === 35960 ? { j: (model: Frame) => ({ config_name: model.name }) } : { IJ: () => ({ mentionContext: { only_mention: false } }) } };
-  const source = traeDesktopRendererSource('ws://127.0.0.1:1/test', 'C:/isolated').replace("await import('@byted-icube/ai-modules-chat/dist/index.mjs')", 'globalThis.fixtureModule');
+  const [containerId, serviceId, apiId, modelId] = options.version === '3.4.44' ? [249091, 257216, 858240, 935960] : [49091, 57216, 58240, 35960];
+  const fixtureModule = { __webpack_require__: (id: number) => id === containerId ? { m: { getInstance: () => container } }
+    : id === serviceId ? { mc: { getInstance: () => ({ resolve: () => ({ getClient: () => api }) }) } } : id === apiId ? { u: Symbol('API') }
+      : id === 294050 ? { VZ: () => ['none', 'high'], qz: () => 'high' }
+      : id === modelId ? { j: (model: Frame, _name: string, effort: string) => ({
+        config_name: model.name, reasoning_effort_level: options.rejectEffort ? 'high' : effort }) } : {} };
+  const source = traeDesktopRendererSource('ws://127.0.0.1:1/test', 'C:/isolated', options.version).replace("await import('@byted-icube/ai-modules-chat/dist/index.mjs')", 'globalThis.fixtureModule');
   vm.runInNewContext(source, { WebSocket: FakeSocket, fixtureModule, queueMicrotask, document: { visibilityState: 'hidden', hasFocus: () => false } });
   let serial = 0;
   return { frames, requests, client, api, nativeWindow, get subscription() { return subscription; },
@@ -51,6 +57,25 @@ function fixture(options: { loggedIn?: boolean; nativeProject?: string; windowId
     } };
 }
 describe('TRAE companion native protocol boundary', () => {
+  it('distinguishes a missing login interface from a valid signed-out client', async () => {
+    const f = fixture({ missingLoginApi: true, version: '3.4.44' });
+    await vi.waitFor(() => expect(f.frames).toContainEqual({ ready: true, compatible: false, reason: 'login-unavailable' }));
+    expect(f.requests).toHaveLength(0);
+  });
+  it.each([['3.4.18', 'low'], ['3.4.44', 'none']])('checks %s effort in native custom_model before creating an agent', async (version, effort) => {
+    const f = fixture({ version });
+    const model = (await f.call('models')).result.models[0];
+    expect(model.reasoning_effort_config.options).toEqual([effort, 'high']);
+    await f.call('create');
+    const params = { sessionId: 'session-owned', modelId: model.id, effort, message: 'hello' };
+    await f.call('prompt', params);
+    expect(f.requests.find(request => request.method === 'sendMessage')?.data.custom_model.reasoning_effort_level).toBe(effort);
+    const fail = fixture({ version, rejectEffort: true });
+    expect((await fail.call('models')).result.models[0].reasoning_effort_config.options).toEqual(['high']);
+    await fail.call('create');
+    expect((await fail.call('prompt', params)).error).toBeTruthy();
+    expect(fail.requests.some(request => request.method === 'sendMessage' || request.service === 'agent')).toBe(false);
+  });
   it('minimizes only its own window once, keeps background replies unthrottled, and parks idle work', async () => {
     const f = fixture(); await f.call('models'); await f.call('create');
     expect(f.nativeWindow.minimizeWindow).toHaveBeenCalledExactlyOnceWith({ targetWindowId: 42 });

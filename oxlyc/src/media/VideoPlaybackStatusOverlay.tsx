@@ -10,7 +10,7 @@ export function VideoPlaybackStatusOverlay({
   healingText: string
   failureText: string
   className?: string
-}): JSX.Element | null {
+}): React.JSX.Element | null {
   const text = healingText || failureText
   if (!text) return null
   return (

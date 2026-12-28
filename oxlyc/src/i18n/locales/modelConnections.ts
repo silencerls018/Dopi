@@ -1,4 +1,4 @@
-import { DOUBAO_DESKTOP_WINDOWS_ONLY, DOUBAO_DESKTOP_CONNECT_LABEL, TRAE_CN_DESKTOP_RELEASE } from '../../../electron/shared/canvasClientSetup'
+import { DOUBAO_DESKTOP_WINDOWS_ONLY, DOUBAO_DESKTOP_CONNECT_LABEL, TRAE_CN_DESKTOP_VERSIONS } from '../../../electron/shared/canvasClientSetup'
 
 export const zhModelConnections = {
   accounts: '本机智能体与账号', api: 'API 与模型', chooseMethod: '接入方式',
@@ -47,7 +47,7 @@ export const zhModelConnections = {
     codexCatalogFailed: 'Codex 模型列表读取失败', previousModelsOnly: '仅显示上次读取的模型，请重新读取后再发送。',
     manualUpdates: {
       doubao: '请在豆包桌面客户端内检查更新。',
-      traedesktop: `画布当前仅支持 TRAE CN ${TRAE_CN_DESKTOP_RELEASE.version}。请保留此版本。`,
+      traedesktop: `画布支持 TRAE CN ${TRAE_CN_DESKTOP_VERSIONS.join('、')}。升级前请确认新版本兼容。`,
       zcode: '请在 ZCode 桌面客户端内检查更新。',
     },
     retrySignIn: '重新登录', region: 'MiniMax 账号地区', cn: '中国大陆', global: '国际区',
@@ -71,7 +71,7 @@ export const zhModelConnections = {
       trae: '点击安装获取 TRAE CLI，再点击登录。首次打开时，请按官方提示完成初始化并使用有 CLI 权限的账号登录。',
       minimax: '安装官方 MiniMax Code CLI 后，选择账号地区并登录。',
       zcode: '画布助手使用 ZCode CLI 提供的模型。Start Plan 体验套餐仅限 ZCode 官方客户端。要在 DOPI 中对话，请在 ZCode 添加支持工具调用的 API 模型。',
-      traedesktop: `画布支持 TRAE CN 个人桌面版 ${TRAE_CN_DESKTOP_RELEASE.version}。安装后打开客户端，使用个人账号登录。`,
+      traedesktop: `画布支持 TRAE CN 个人桌面版 ${TRAE_CN_DESKTOP_VERSIONS.join('、')}。安装后打开客户端，使用个人账号登录。`,
     },
   },
   compatibility: {
@@ -129,7 +129,7 @@ export const enModelConnections = {
     codexCatalogFailed: 'Could not load Codex models', previousModelsOnly: 'Showing the previous list. Reload the models before sending.',
     manualUpdates: {
       doubao: 'Check for updates in the Doubao desktop app.',
-      traedesktop: `Keep TRAE CN ${TRAE_CN_DESKTOP_RELEASE.version}. It is the only desktop version supported by the canvas.`,
+      traedesktop: `The canvas supports TRAE CN ${TRAE_CN_DESKTOP_VERSIONS.join(' and ')}. Check compatibility before updating.`,
       zcode: 'Check for updates in the ZCode desktop app.',
     },
     retrySignIn: 'Sign in again', region: 'MiniMax account region', cn: 'Mainland China', global: 'Global',
@@ -153,7 +153,7 @@ export const enModelConnections = {
       trae: 'Select Install to get TRAE CLI, then select Sign in. Complete the first-run setup with an account that has CLI access.',
       minimax: 'Install the official MiniMax Code CLI, choose your account region, and sign in.',
       zcode: 'Canvas chat uses models exposed by the ZCode CLI. Start Plan is available only in the official client. To chat in DOPI, add a tool-capable API model in ZCode.',
-      traedesktop: `The canvas supports TRAE CN desktop ${TRAE_CN_DESKTOP_RELEASE.version}. Install the client, then sign in with your personal account.`,
+      traedesktop: `The canvas supports TRAE CN desktop ${TRAE_CN_DESKTOP_VERSIONS.join(' and ')}. Install the client, then sign in with your personal account.`,
     },
   },
   compatibility: {

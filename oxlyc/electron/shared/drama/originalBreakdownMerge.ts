@@ -60,6 +60,16 @@ function mergeField(old: unknown, next: unknown, path: string, warnings: Set<str
   }
   if (old === undefined) return next
   if (next === undefined || JSON.stringify(old) === JSON.stringify(next)) return old
+  if (path.startsWith('asset_versions.') && path.endsWith('.state_prompts') && Array.isArray(old) && Array.isArray(next)) {
+    const saved = new Map(records(old, path).map(item => [item.label, item]))
+    const added = records(next, path).filter(item => {
+      const existing = saved.get(item.label)
+      if (!existing) return true
+      if (JSON.stringify(existing) !== JSON.stringify(item)) warnings.add(path + '「' + String(item.label) + '」已保留原提示词。')
+      return false
+    })
+    return [...old, ...added]
+  }
   if (Array.isArray(old) && Array.isArray(next) && (/^meta\.(?:todos|notes|selfcheck|links)$/u.test(path) || path.endsWith('.states'))) {
     return unique([...old, ...next])
   }
@@ -259,15 +269,17 @@ export function mergeBreakdownUnit(base: RawProject | null, delta: RawProject, u
   const lookup = new Map(normalized.assets.map(a => [JSON.stringify([categoryFor[a.category], a.canonicalName]), a]))
   for (const cat of categories) {
     for (const row of assets[cat] as string[][]) {
-      if (!touched.get(cat)?.has(row[0])) continue
-      const uses = lookup.get(JSON.stringify([cat, row[0]]))!.usages.filter(u => currentScenes.has(u.sceneId))
-      if (generated && cat === '人物资产') {
-        const look = lookup.get(JSON.stringify([cat, row[0]]))!
+      const card = lookup.get(JSON.stringify([cat, row[0]]))
+      if (!card) continue
+      if (generated && cat === '人物资产' && !touched.get(cat)?.has(row[0])) {
+        const look = card
         const link = look.dependencies[0]
         const source = link?.editKind === 'wardrobe' && lookup.get(JSON.stringify([cat, link.sourceName]))
         if (source && source.ageStage && look.ageStage && source.ageStage !== look.ageStage)
           throw new Error('「' + row[0] + '」的换装底图属于其他年龄阶段，请引用同一阶段的底图。')
       }
+      if (!touched.get(cat)?.has(row[0])) continue
+      const uses = card.usages.filter(u => currentScenes.has(u.sceneId))
       const sceneIds = [...new Set(uses.map(u => u.sceneId))]
       if (sceneIds.length && !declared.get(cat)?.has(row[0])) row[1] = appendScope(row[1], '场次 ' + sceneIds.join('、'))
     }
@@ -283,9 +295,22 @@ export function priorDirectory(raw: RawProject | null) {
   const roles = records(raw.roles ?? [], 'roles').map(r => [r.key, r.name, r.type, r.reference_image ?? ''])
   const owner = new Map(records(raw.rows ?? [], 'rows').map(r => [r.asset, r.role_key]))
   const versions = dictionary(raw.asset_versions, 'asset_versions')
+  // Keep the compact positional rows stable for saved tasks. A separate sparse map
+  // carries continuity across units without sending prompts or image data.
+  const versionContext: Record<string, Record<string, RawProject>> = {}
+  for (const category of categories) {
+    const entries = Object.entries(dictionary(versions[category], category)).flatMap(([name, value]) => {
+      const spec = dictionary(value, name)
+      const info = Object.fromEntries(['age_stage', 'source_asset', 'states'].flatMap(key =>
+        spec[key] && (!Array.isArray(spec[key]) || spec[key].length) ? [[key, spec[key]]] : []))
+      return Object.keys(info).length ? [[name, info]] : []
+    })
+    if (entries.length) versionContext[category] = Object.fromEntries(entries)
+  }
   const meta = dictionary(raw.meta, 'meta')
   const visual = importedVisualProfile(meta.visual_profile)
-  return { project: raw.meta && { title: meta.title, style: meta.style, ...(visual && { visual_profile: visual.fields }) },
+  return { versionContext: Object.keys(versionContext).length ? versionContext : undefined,
+    project: raw.meta && { title: meta.title, style: meta.style, ...(visual && { visual_profile: visual.fields }) },
     roles, sceneIds: indexOfProject(raw).map(s => s.sc), canon: raw.canon, assets: Object.fromEntries(categories.map(c => {
       const specs = dictionary(versions[c], c)
       return [c, [...rowsByName(assets[c] ?? [], 'assets.' + c, true).keys()].map(n => {

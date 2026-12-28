@@ -41,13 +41,13 @@ function actionFor(event: CanvasChatActivity): Action | undefined {
  * Discovery, reading a file, and a fee reminder are not a delivered answer. */
 export function assertCanvasReplyDelivered(reply: string, events: Turn['events']) {
   if (reply.trim()) return
-  const { done, latest, incomplete } = completed(events)
+  const { done, latest, incomplete } = completedCanvasActions(events)
   if (incomplete.size && done.size)
     throw new Error('助手没有返回正文，部分操作已完成。请先核对未完成的操作，避免重复执行。')
   if (done.size) return
   for (const event of latest.values()) {
     if (event.status !== 'done') continue
-    if (event.question || event.pendingGeneration || event.promptPreview || event.scriptReceipt || event.dramaTaskId ||
+    if (event.question || event.pendingGeneration || event.promptPreview || event.dramaMissingProjectId || event.scriptReceipt || event.dramaTaskId ||
         !incomplete.size && noWrite(event) ||
         event.shotBlockingPlan || event.cardNameRequested || deliveredCanvasFile(event) ||
         event.toolName === 'oxlyc_install_canvas_skill' ||
@@ -62,7 +62,7 @@ export function assertCanvasReplyDelivered(reply: string, events: Turn['events']
 }
 
 /** Only evidence from the current turn counts. A repeated start must not undo a completed receipt. */
-function completed(events: Turn['events'], canvasId?: string) {
+export function completedCanvasActions(events: Turn['events'], canvasId?: string) {
   const latest = new Map<string, CanvasChatActivity>()
   for (const event of events) {
     if (event.status !== 'running' || !latest.has(event.id)) latest.set(event.id, event)
@@ -170,7 +170,7 @@ function effects(text: string, implicitNode = false) {
   if (/(?:设|选|作|定|改|换)为(?:新|正式)?定稿|已定稿|定稿成功|^定稿[了吧。!]*$/u.test(text)) found.add('final')
   if (words && /暂存|候选提示词|写词候选|提示词候选/u.test(text)) return found
   if (card && words && save) found.add('prompt')
-  else if (/入库|(?:加入|放到|放入|放进|加到|存到|添加到|保存到|写入|放回|存入).{0,14}(?:资产库|候选图)/u.test(text)) found.add('published')
+  else if (/入库|(?:替换|覆盖|换掉).{0,9}资产|资产库?.{0,5}已替换|(?:加入|放到|放入|放进|加到|存到|添加到|保存到|写入|放回|存入).{0,14}(?:资产库|候选图)/u.test(text)) found.add('published')
   else if (save && (node || words)) found.add('edited')
   const disconnect = /(?:断开|断掉|移除|删掉|解除|删除).{0,12}(?:连线|连接)|\bdisconnect(?:ed)?\b/iu.test(text)
   if (disconnect) found.add('disconnected')
@@ -223,11 +223,12 @@ export function verifiedTaskReply({ request, reply, events, selectedNodeIds, can
   const task = request.trim().slice(0, 500).replace(/(?:^|[，,。；;\n])\s*(?:请|先|暂时)?(?:不要|别|不用|不必|无需|禁止|不需要)[^，,。；;\n]*/gu, '')
   const jobs = events.filter(e => !e.kind && (e.toolName === 'oxlyc_generate' || e.toolName === 'oxlyc_generation_task'))
   const unfinished = jobs.at(-1)?.pendingGeneration && !jobs.some(e => e.references?.length)
-  if (!reply || !unfinished && isObservation(task) && !events.some(noWrite)) return reply
-  const requested = effects(task)
+  const instruction = task.trim().replace(/^关于“[^\r\n]{1,600}”：/u, '').trim()
+  if (!reply || !unfinished && isObservation(instruction) && !events.some(noWrite)) return reply
+  const requested = effects(instruction)
   if (unfinished) requested.add('generated')
   if (!requested.size) return reply
-  const { done, counts, resolved, incomplete, unchanged } = completed(events, canvasId)
+  const { done, counts, resolved, incomplete, unchanged } = completedCanvasActions(events, canvasId)
   const selection = selectedNodeIds?.length && /(?:选中|所选|选定|这些|这几个)(?:的)?(?:(?:文本|图片|视频|画布|音频|文字)?节点|[。!！\s]*$)/u.test(task)
     ? [...new Set(selectedNodeIds)] : []
   let fence = ''

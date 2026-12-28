@@ -563,28 +563,44 @@ it('refuses an unapproved request, unsupported reference media and stale paramet
   expect(runNativeMedia).not.toHaveBeenCalled();
 });
 
-it('isolates different edits in the same project and reuses identical image bytes across sources and video', async () => {
+it('continues after the canvas confirmation of a video with the accepted confirmation turn', async () => {
+  await setNativeMediaEnabled('doubao', 'image', true);
+  const { target, grant } = await pausedVideo();
+  const { token } = await reviewDoubaoVideo(target);
+  vi.mocked(resumeDoubaoMedia).mockImplementationOnce(async input => {
+    input.onConfirmation!(checkpoint);
+    input.onConfirmation!(ack);
+    return { conversationId: '492', url: 'https://media.byteimg.com/video' };
+  });
+  await confirmDoubaoVideo({ ...target, token, grantId: grant() });
+  expect((await finishedJob(target.taskId)).status).toBe('success');
+  const next = await runTask(editPayload([localImage()]));
+  expect((await finishedJob(next.id)).status).toBe('success');
+  expect(vi.mocked(submitDoubaoMedia).mock.calls.at(-1)?.[0].previousTurn).toEqual({
+    conversationId: '492', runId: ack.runId, localMessageId: ack.localMessageId,
+  });
+});
+
+it('uses one project chat across plain images, changing and reordered edits, and videos with and without references', async () => {
   await setNativeMediaEnabled('doubao', 'image', true);
   await setNativeMediaEnabled('doubao', 'video', true);
   const a = localImage();
   const copy = 'data:image/png;base64,' + fixture.png.toString('base64');
   const b = 'data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA';
   const submit = vi.mocked(submitDoubaoMedia);
-  const requests = [editPayload([a]), editPayload([b]), payload('image'), editPayload([copy]),
-    videoPayload({ referenceImages: [a] }), editPayload([b])];
-  const chats = ['201', '202', '203', '201', '201', '202'];
-  const turns = chats.map((conversationId, i) => ({ conversationId, runId: String(40 + i), localMessageId: 'edit-' + i }));
+  const requests = [payload('image'), editPayload([a]), editPayload([b]), editPayload([a, b]), editPayload([b, a]),
+    payload('video', { native_duration: 4 }), videoPayload({ referenceImages: [a] }), editPayload([copy]), payload('image')];
+  const turns = requests.map((_, i) => ({ conversationId: '201', runId: String(40 + i), localMessageId: 'edit-' + i }));
   for (const [i, request] of requests.entries()) {
     submit.mockImplementationOnce(async input => {
-      input.onSubmitted?.(chats[i], turns[i]);
-      return { conversationId: chats[i], url: 'https://media.byteimg.com/' + input.kind + '?test' };
+      input.onSubmitted?.(turns[i].conversationId, turns[i]);
+      return { conversationId: turns[i].conversationId, url: 'https://media.byteimg.com/' + input.kind + '?test' };
     });
     const result = await runTask(request);
     expect((await finishedJob(result.id)).status).toBe('success');
   }
-  expect(submit.mock.calls.map(([input]) => input.previousTurn)).toEqual([
-    undefined, undefined, undefined, turns[0], turns[3], turns[1],
-  ]);
+  expect(submit.mock.calls.map(([input]) => input.previousTurn)).toEqual([undefined, ...turns.slice(0, -1)]);
+  expect(fs.readdirSync(path.join(fixture.root, 'settings', 'doubao-media', 'conversations'))).toHaveLength(1);
 });
 
 it('sends ordered image edits with the selected Seedream version and no local paths, then recovers without resubmission', async () => {

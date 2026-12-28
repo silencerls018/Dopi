@@ -126,6 +126,21 @@ describe('generationCanvasSchema Phase E.2 groups', () => {
     expect(legacy.contentJson).toBeUndefined()
   })
 
+  it('keeps legacy panorama images and model files intact through a project reload', () => {
+    const nodes = [
+      { ...legacySnapshot.nodes[0], id: 'p', kind: 'panorama', title: '旧图片', size: { width: 640, height: 320 },
+        result: { id: 'p1', type: 'image', url: 'oxlyc-local://asset/p.jpg', createdAt: 1 }, meta: { yaw: 32 } },
+      { ...legacySnapshot.nodes[0], id: 'm', kind: 'model3d', title: '旧模型', size: { width: 320, height: 300 },
+        result: { id: 'm1', type: 'model3d', taskKind: 'model3d', url: 'oxlyc-local://asset/m.glb', createdAt: 2 },
+        history: [{ id: 'm0', type: 'model3d', url: 'oxlyc-local://asset/m0.glb', createdAt: 1 }] },
+    ]
+    const edges = [{ id: 'reference', source: 'p', target: 'm', mode: 'reference' }]
+    const parsed = generationCanvasSnapshotSchema.parse({ nodes, edges, selectedNodeIds: [] })
+    const restored = normalizeGenerationCanvasSnapshot(JSON.parse(JSON.stringify(parsed)))
+    expect(restored.nodes).toMatchObject(nodes)
+    expect(restored.edges).toMatchObject(edges)
+  })
+
   it('preserves scene3d trajectory data in node meta', () => {
     const parsed = generationCanvasNodeSchema.parse({
       id: 'scene3d-1',

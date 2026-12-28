@@ -43,12 +43,25 @@ it('skips reference resolution for plain text, hidden panels and invitations and
   expect(canRun).not.toHaveBeenCalled()
 })
 
+it('distinguishes image and video invitations without changing the short phrase on selection', () => {
+  const render = (kind: GenerationCanvasNode['kind'], selected = false) =>
+    renderToStaticMarkup(<NodeGenerationPlaceholder node={{ ...video, kind }} inline selected={selected} />)
+  const still = render('image')
+  const movie = render('video')
+  expect(still).toContain('data-empty-media="image"')
+  expect(movie).toContain('data-empty-media="video"')
+  expect(render('video', true)).toBe(movie)
+  expect(still.replace(/<[^>]*>/g, '')).toBe(movie.replace(/<[^>]*>/g, ''))
+  for (const kind of ['character', 'scene', 'keyframe'] as const) expect(render(kind)).toBe(still)
+})
+
 it('distinguishes missing and connected first frames and shows the numbered prompt when ready', () => {
   graph.nodes = [image, video]
   const render = (inline: boolean) => renderToStaticMarkup(<NodeGenerationPlaceholder node={video} inline={inline} selected={false} />)
   expect(render(false)).toContain('作为首帧')
   graph.edges = [tail]
   expect(render(true)).toContain('等待其生成完成')
+  expect(render(true)).not.toContain('data-empty-media')
   canRun.mockReturnValueOnce(true)
   expect(render(true)).toContain('参考  @图1\n\n声音 @音频1')
 })

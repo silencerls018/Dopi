@@ -11,9 +11,9 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { Stack, Group, Text } from '@mantine/core'
-import { IconArrowLeft, IconRefresh, IconMessage, IconPhoto, IconVideo, IconMicrophone, IconCube, IconPlus, IconCheck } from '@tabler/icons-react'
+import { IconArrowLeft, IconRefresh, IconMessage, IconPhoto, IconVideo, IconMicrophone, IconPlus, IconCheck } from '@tabler/icons-react'
 import { DesignButton, DesignCheckbox, DesignSearchInput, DesignTextInput } from '../../design'
-import { groupModelsByKind } from './modelChipGrouping'
+import { groupModelsByKind, isRetiredModelKind } from './modelChipGrouping'
 import { cn } from '../../utils/cn'
 import { ModelCategory } from './ModelCategory'
 import { ModelSelectionButton } from './ModelSelectionButton'
@@ -25,7 +25,6 @@ const KIND_ICON: Record<string, typeof IconMessage> = {
   image: IconPhoto,
   video: IconVideo,
   audio: IconMicrophone,
-  model3d: IconCube,
 }
 
 export function ModelPickerScreen({
@@ -55,9 +54,9 @@ export function ModelPickerScreen({
   onConfirm: (selected: PickerModel[], verifyGeneration: boolean) => void
   /** 手填未列出的 id 时，向宿主问类型（宿主包 bridge.guessKinds）；缺省按 text。 */
   onResolveKind?: (id: string) => Promise<string>
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
-  const [selected, setSelected] = React.useState<Set<string>>(() => new Set(initialSelected.map(m => m.id)))
+  const [selected, setSelected] = React.useState<Set<string>>(() => new Set(initialSelected.filter(m => !isRetiredModelKind(m.kind)).map(m => m.id)))
   const [manual, setManual] = React.useState<PickerModel[]>([])
   const [manualInput, setManualInput] = React.useState('')
   const [query, setQuery] = React.useState('')
@@ -70,7 +69,7 @@ export function ModelPickerScreen({
     const out: PickerModel[] = []
     for (const m of [...manual, ...initialSelected, ...candidates]) {
       const id = m.id.trim()
-      if (!id || seen.has(id)) continue
+      if (!id || seen.has(id) || isRetiredModelKind(m.kind)) continue
       seen.add(id)
       out.push({ id, kind: m.kind })
     }

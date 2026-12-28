@@ -686,7 +686,7 @@ export const createCanvasGraphActions: CanvasSliceCreator<CanvasGraphActions> = 
     // 纯排序变化无法用 upsert 表达 → 全量组数组后态(组对象很轻)
     emitCanvasGesture([{ type: 'canvas.groups.reordered', payload: { groups: get().groups } }])
   },
-  restoreGraph: (nodes, edges) => {
+  restoreGraph: (nodes, edges, options) => {
     // S6-5 整笔撤销补偿:按原 id 放回被删节点/边。幂等:已存在的 id 跳过(不覆盖现状态)。
     const existingNodeIds = new Set(get().nodes.map((node) => node.id))
     const existingEdgeIds = new Set(get().edges.map((edge) => edge.id))
@@ -696,6 +696,7 @@ export const createCanvasGraphActions: CanvasSliceCreator<CanvasGraphActions> = 
     pushUndoSnapshot(get())
     set((state) => {
       state.nodes = [...state.nodes, ...addNodes]
+      if (options?.origin === 'creation' && addNodes.length) state.transientCreatedNodeIds = addNodes.map(node => node.id)
       state.edges = [...state.edges, ...addEdges]
       bumpPersistRevision(state)
       Object.assign(state, getHistoryFlags())

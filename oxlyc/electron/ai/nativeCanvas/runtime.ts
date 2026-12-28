@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { beginCanvasAssistantTurn } from '../../capabilityCore/canvasAssistantScope';
-import { CodexRpc, safeCodexError, type CodexRpcFrame, type RpcLaunch } from '../codexAgent/rpcClient';
+import { assertCodexThreadSelection, CodexRpc, safeCodexError, type CodexRpcFrame, type RpcLaunch } from '../codexAgent/rpcClient';
 import { resolveCodexAgentEntry } from '../codexAgent/service';
 import { replyWaitNotice } from './replyWaitNotice';
 import { CodexCanvasReply } from './codexCanvasReply';
@@ -67,9 +67,10 @@ type Dependencies = {
 };
 
 /** Each turn owns an app-server process, so restricted turns can omit the shell at launch. */
-export function nativeCanvasCodexArgs(reasoningEffort = 'medium', readOnly = true): string[] {
+export function nativeCanvasCodexArgs(reasoningEffort?: string, readOnly = true): string[] {
   return ['app-server', '-c', 'model_provider="openai"', '-c', 'forced_login_method="chatgpt"',
-    '-c', `model_reasoning_effort=${JSON.stringify(reasoningEffort)}`, '-c', 'notify=[]', '-c', 'project_doc_max_bytes=0',
+    ...(reasoningEffort ? ['-c', `model_reasoning_effort=${JSON.stringify(reasoningEffort)}`] : []),
+    '-c', 'notify=[]', '-c', 'project_doc_max_bytes=0',
     '-c', 'web_search="disabled"', '-c', 'sandbox_workspace_write.network_access=false',
     ...[...(readOnly ? ['shell_tool', 'unified_exec'] : []), 'apps', 'plugins', 'browser_use', 'computer_use', 'image_generation', 'multi_agent']
       .flatMap(feature => ['--disable', feature])];
@@ -101,7 +102,7 @@ async function resumeCanvasThread(rpc: CodexRpc, threadId: string, config: Recor
     const result = await rpc.request('thread/resume', { ...config, threadId, excludeTurns: true });
     const thread = result.thread as { id?: string } | undefined;
     if (thread?.id !== threadId) throw new Error('Codex 返回了不匹配的原生会话');
-    return threadId;
+    return result;
   } catch (error) {
     const reason = safeCodexError(error).message.replace(/^Codex：/, '');
     if (reason !== `thread ${threadId} already has an active writer`) {
@@ -133,7 +134,7 @@ async function resumeCanvasThread(rpc: CodexRpc, threadId: string, config: Recor
   const result = await rpc.request('thread/fork', { ...config, threadId, lastTurnId: latest.id, excludeTurns: true, ephemeral: false });
   const fork = result.thread as { id?: string; forkedFromId?: string } | undefined;
   if (!fork?.id || fork.id === threadId || fork.forkedFromId !== threadId) throw new Error('Codex 返回了不匹配的历史分支');
-  return fork.id;
+  return result;
 }
 
 /** No model call is made until turn/start; RPC fixtures exercise the complete lifecycle offline. */
@@ -228,7 +229,7 @@ export async function runNativeCanvasTurn(input: NativeCanvasTurnInput, dependen
       const selectedSkills = `Current selected Skills: ${preparedSkills.map(skill => `${skill.name} (${skill.path})`).join(', ') || '(none)'}.`;
       const windowsSkillRead = process.platform === 'win32' ? ['If PowerShell displays CJK reference text incorrectly, use Get-Content -LiteralPath <path> -Raw -Encoding UTF8 | ConvertTo-Json -EscapeHandling EscapeNonAscii. Avoid changing console encoding in restricted language mode.'] : [];
       const common = {
-        config: { ...config, model_reasoning_effort: input.reasoningEffort || 'medium', ...(skillRelay ? {
+        config: { ...config, ...(input.reasoningEffort && { model_reasoning_effort: input.reasoningEffort }), ...(skillRelay ? {
           mcp_servers: { ...config.mcp_servers, oxlyc_creative_skills: { enabled: true, required: true,
             url: skillRelay.server.url, http_headers: Object.fromEntries(skillRelay.server.headers.map(header => [header.name, header.value])),
             enabled_tools: relayTools.map(tool => tool.name), startup_timeout_sec: 15,
@@ -252,17 +253,16 @@ export async function runNativeCanvasTurn(input: NativeCanvasTurnInput, dependen
           '仅处理本轮提供的资料，使用应用提供的工具。禁止运行命令或修改本机文件。',
         ]).join('\n'), input.hostContext),
       };
-      let id: string | undefined;
-      if (saved) id = await resumeCanvasThread(connection, saved.nativeThreadId, common, controller.signal, input.onEvent);
-      else {
-        const response = await connection.request('thread/start', { ...common, allowProviderModelFallback: false,
+      const response = saved
+        ? await resumeCanvasThread(connection, saved.nativeThreadId, common, controller.signal, input.onEvent)
+        : await connection.request('thread/start', { ...common, allowProviderModelFallback: false,
           ephemeral: preview, environments: readOnly ? [] : [{ environmentId: 'local', cwd: workspace, runtimeWorkspaceRoots: [workspace] }], selectedCapabilityRoots: [],
           dynamicTools: registered.map(tool => ({ type: 'function', name: tool.name, description: tool.description || tool.name, inputSchema: tool.inputSchema })),
         });
-        id = (response.thread as { id?: string } | undefined)?.id;
-      }
+      const id = (response.thread as { id?: string } | undefined)?.id;
       if (!id) throw new Error('Codex 返回了不匹配的原生会话');
       ownedThreadId = id;
+      assertCodexThreadSelection(response, input.model, input.reasoningEffort);
       // Fail before inference if this Codex version did not discover the required relay.
       if (skillRelay) await abortable(skillRelay.listed, controller.signal);
       if (controller.signal.aborted) throw new Error('已停止');
@@ -330,15 +330,14 @@ function runSession(rpc: CodexRpc, mcp: CanvasMcpClient, tools: Array<{ name: st
       }
     };
     const abort = () => finish(new Error('已停止'));
-    const exposeSteer = () => {
-      if (settled || !nativeThreadId || !turnId) return;
+    const exposeSteer = (expectedTurnId: string) => {
+      if (settled || !nativeThreadId || !expectedTurnId || expectedTurnId !== turnId) return;
       input.onSteerReady?.(async (messageId, message) => {
-        if (settled || controller.signal.aborted) throw new Error('本轮已结束，消息仍保留在队列中');
-        const expectedTurnId = turnId;
+        if (settled || controller.signal.aborted || expectedTurnId !== turnId) throw new Error('本轮已结束，消息仍保留在队列中');
         const result = await rpc.request('turn/steer', { threadId: nativeThreadId, expectedTurnId, clientUserMessageId: messageId,
-          input: [{ type: 'text', text: message, text_elements: [] }] });
+          input: [{ type: 'text', text: message, text_elements: [] }] }, { timeoutMs: Math.min(10_000, timeoutMs), signal: controller.signal });
         if (result.turnId !== expectedTurnId) throw new Error('Codex 未确认追加到当前轮次，请核对聊天记录后再重试');
-        progress();
+        if (!settled) progress();
       });
     };
     const markStarted = () => {
@@ -436,7 +435,12 @@ function runSession(rpc: CodexRpc, mcp: CanvasMcpClient, tools: Array<{ name: st
       }
       if (p.threadId !== nativeThreadId) return;
       const turn = p.turn as { id?: string; status?: string; error?: { message?: string } } | undefined;
-      if (frame.method === 'turn/started' && turn?.id) { turnId = turn.id; exposeSteer(); if (markStarted()) progress(); return; }
+      if (frame.method === 'turn/started' && turn?.id) {
+        if (turnId && turnId !== turn.id) return;
+        turnId = turn.id;
+        if (markStarted()) progress();
+        return;
+      }
       if (p.turnId !== undefined && turnId && p.turnId !== turnId) return;
       if (frame.method === 'item/agentMessage/delta') {
         if (finalReplyOnly && typeof p.delta === 'string') {
@@ -493,12 +497,13 @@ function runSession(rpc: CodexRpc, mcp: CanvasMcpClient, tools: Array<{ name: st
           approvalPolicy: 'on-request', approvalsReviewer: 'user',
           sandboxPolicy: { type: 'workspaceWrite', writableRoots: [prepared.workspace], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true },
         }),
-        effort: input.reasoningEffort || 'medium',
+        ...(input.reasoningEffort && { effort: input.reasoningEffort }),
         ...(input.model ? { model: input.model } : {}) });
       if (!settled) {
-        if (!turnId) turnId = String((response.turn as { id?: string } | undefined)?.id || '');
-        exposeSteer();
-        markStarted();
+        const started = response.turn as { id?: string; status?: string } | undefined;
+        if (!turnId && typeof started?.id === 'string') turnId = started.id;
+        // Bind guidance to the RPC receipt for our own turn, never an unrelated notification.
+        if (markStarted() && started?.id && (!started.status || started.status === 'inProgress')) exposeSteer(started.id);
       }
     })().catch(error => finish(safeCodexError(error)));
   });

@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import i18n from '../../i18n'
 import { Fragment, useMemo, useState } from 'react'
 import { IconArrowUpRight, IconDownload, IconMovie, IconPhoto, IconPlayerPlay, IconVideo } from '@tabler/icons-react'
 import type { GenerationCanvasNode } from '../generationCanvas/model/generationCanvasTypes'
@@ -17,21 +19,22 @@ type Props = {
 
 function shotLabel(node: GenerationCanvasNode) {
   const unit = crewSceneUnitNumber(node)
-  const label = unit !== undefined ? '第 ' + String(unit).padStart(2, '0') + ' 段' : node.shotIndex ? '镜 ' + node.shotIndex : ''
+  const label = unit !== undefined ? i18n.t('runtime.sceneProduction.segment', { index: String(unit).padStart(2, '0') }) : node.shotIndex ? i18n.t('runtime.sceneProduction.numberedShot', { index: node.shotIndex }) : ''
   const title = unit !== undefined
     ? node.title.replace(/^第\s*0*\d+\s*段\s*[·｜|]?\s*/u, '').replace(/[｜|]\s*unit-\d+$/u, '')
     : node.title
   const technical = /^[a-f0-9]{32,}(?:\.\w+)?$/i.test(title)
-  const short = technical ? (node.kind === 'image' ? '图片' : '镜头') : title
+  const short = technical ? (node.kind === 'image' ? i18n.t('runtime.sceneProduction.image') : i18n.t('runtime.sceneProduction.shot')) : title
   return { label, title: short, row: unit !== undefined ? label : [label, short].filter(Boolean).join(' · ') }
 }
 
 function shotState(node: GenerationCanvasNode) {
-  const state = { queued: '已排队', running: '正在生成', recoverable: '任务待找回', error: '本次生成失败', success: '', idle: '' }[node.status || 'idle']
-  return [state || sceneShotOutput(node), node.locked && '已锁定'].filter(Boolean).join(' · ')
+  const state = { queued: i18n.t('runtime.sceneProduction.queued'), running: i18n.t('runtime.sceneBlocking.generating'), recoverable: i18n.t('runtime.sceneProduction.recoverTask'), error: i18n.t('runtime.sceneProduction.generationFailed'), success: '', idle: '' }[node.status || 'idle']
+  return [state || sceneShotOutput(node), node.locked && i18n.t('runtime.sceneProduction.locked')].filter(Boolean).join(' · ')
 }
 
 export function SceneProductionShots({ projectId, canvasId, doc, sceneId, onInspect, onGenerate, onReviewAsset, onOpenShot, onOpenCanvas, onOpenVideo }: Props) {
+  const { t, i18n: { language } } = useTranslation()
   const project = useProjectCanvasStore()
   const active = canvasId === project.activeCanvasId
   const liveNodes = useGenerationCanvasStore(state => state.nodes)
@@ -51,28 +54,28 @@ export function SceneProductionShots({ projectId, canvasId, doc, sceneId, onInsp
     if (!canvas || !nodes || !edges || !node) return
     const entries = active ? project.canvases : project.canvases.map(entry => entry.id === project.activeCanvasId
       ? { ...entry, snapshot: { ...entry.snapshot, nodes: liveNodes, edges: liveEdges } } : entry)
-    return sceneShotReferences(node, nodes, edges, canvas, entries, sceneId, directory)
-  }, [active, canvas, nodes, edges, liveNodes, liveEdges, node, project, sceneId, directory])
+    return sceneShotReferences(node, nodes, edges, canvas, entries, sceneId, directory, language)
+  }, [active, canvas, nodes, edges, liveNodes, liveEdges, node, project, sceneId, directory, language])
 
-  if (!canvas || !ready && active) return <p role="status">正在读取场次画布…</p>
-  if (!node || !model) return <section className="scene-shot-empty"><IconMovie size={28} aria-hidden="true" /><h3>本场还没有镜头</h3>
-    <p>在场次画布添加镜头或视频节点后，就能在这里核对引用。</p>
-    <button type="button" className="primary" onClick={onOpenCanvas}>进入画布添加镜头</button>
+  if (!canvas || !ready && active) return <p role="status">{t('runtime.sceneProduction.loadingCanvas')}</p>
+  if (!node || !model) return <section className="scene-shot-empty"><IconMovie size={28} aria-hidden="true" /><h3>{t('runtime.sceneProduction.noShots')}</h3>
+    <p>{t('runtime.sceneProduction.addShots')}</p>
+    <button type="button" className="primary" onClick={onOpenCanvas}>{t('runtime.sceneProduction.openAdd')}</button>
   </section>
   const selected = shotLabel(node)
   const mixed = lists.videos.length > 0 && lists.images.length > 0
   const firstOther = shots.findIndex(shot => crewSceneUnitNumber(shot) === undefined)
   const hasVideo = lists.videos.some(shot => [shot.result, ...(shot.history ?? [])].some(r => r?.type === 'video' && r.url))
-  return <section className="scene-production-shots" aria-label="本场镜头与引用">
+  return <section className="scene-production-shots" aria-label={t('runtime.sceneProduction.shotsReferences')}>
     <section className="scene-shot-index">
-      <h3>本场镜头{!mixed && <small> {shots.length}</small>}</h3>
-      {mixed && <div className="scene-shot-tabs" role="group" aria-label="镜头类型">
-        <button type="button" aria-pressed={kind === 'videos'} onClick={() => setTab('videos')}>视频 {lists.videos.length}</button>
-        <button type="button" aria-pressed={kind === 'images'} onClick={() => setTab('images')}>图片 {lists.images.length}</button>
+      <h3>{t('runtime.sceneProduction.shots')}{!mixed && <small> {shots.length}</small>}</h3>
+      {mixed && <div className="scene-shot-tabs" role="group" aria-label={t('runtime.sceneProduction.shotType')}>
+        <button type="button" aria-pressed={kind === 'videos'} onClick={() => setTab('videos')}>{t('runtime.sceneProduction.video')} {lists.videos.length}</button>
+        <button type="button" aria-pressed={kind === 'images'} onClick={() => setTab('images')}>{t('runtime.sceneProduction.image')} {lists.images.length}</button>
       </div>}
-      <nav key={kind} aria-label="选择本场镜头">
+      <nav key={kind} aria-label={t('runtime.sceneProduction.selectShot')}>
         {shots.map((shot, i) => <Fragment key={shot.id}>
-          {firstOther > 0 && i === firstOther && <small className="scene-shot-other">其他视频</small>}
+          {firstOther > 0 && i === firstOther && <small className="scene-shot-other">{t('runtime.sceneProduction.otherVideos')}</small>}
           <button type="button" aria-pressed={shot.id === node.id} title={shot.title}
             onClick={() => setChosen(prev => ({ ...prev, [kind]: shot.id }))}>
             {kind === 'videos' ? <IconVideo size={16} aria-hidden="true" /> : <IconPhoto size={16} aria-hidden="true" />}
@@ -81,20 +84,20 @@ export function SceneProductionShots({ projectId, canvasId, doc, sceneId, onInsp
           </button>
         </Fragment>)}
       </nav>
-      {hasVideo && <div className="scene-production-video" role="group" aria-label="本场视频">
-        <button type="button" aria-label="审看本场视频" onClick={() => onOpenVideo('review')}><IconPlayerPlay size={15} />审片</button>
-        <button type="button" aria-label="导出本场视频素材" onClick={() => onOpenVideo('export')}><IconDownload size={15} />导出</button>
+      {hasVideo && <div className="scene-production-video" role="group" aria-label={t('runtime.sceneProduction.videos')}>
+        <button type="button" aria-label={t('runtime.sceneProduction.reviewClips')} onClick={() => onOpenVideo('review')}><IconPlayerPlay size={15} />{t('runtime.sceneProduction.review')}</button>
+        <button type="button" aria-label={t('runtime.sceneProduction.exportScene')} onClick={() => onOpenVideo('export')}><IconDownload size={15} />{t('runtime.sceneProduction.export')}</button>
       </div>}
     </section>
-    <section className="scene-shot-detail" aria-label={node.title + '详情'} key={node.id}>
+    <section className="scene-shot-detail" aria-label={t('runtime.sceneProduction.details', { name: node.title })} key={node.id}>
       <header>
-        <div><small>{[selected.label, shotState(node)].filter(Boolean).join(' · ')}</small><h4>{selected.title || selected.row}</h4></div>
-        <button type="button" className="primary" onClick={() => onOpenShot(node.id)}>进入镜头<IconArrowUpRight size={16} aria-hidden="true" /></button>
+        <div><small>{[selected.label, shotState(node)].filter(Boolean).join(' · ')}</small><h4 title={node.title}>{selected.title || selected.row}</h4></div>
+        <button type="button" className="primary" onClick={() => onOpenShot(node.id)}>{t('runtime.sceneProduction.openShot')}<IconArrowUpRight size={16} aria-hidden="true" /></button>
       </header>
       <SceneShotReferences {...{ projectId, sceneId, canvasId, doc, node, model, directory, onInspect, onGenerate, onReviewAsset }} />
-      {node.result?.url && node.result.type === 'video' && <video controls preload="metadata" src={node.result.url} aria-label={node.title + '成片'} />}
-      {node.result?.url && node.result.type === 'image' && <img className="scene-shot-output" src={node.result.url} alt={node.title + '成图'}
-        data-drama-preview-src={node.result.url} data-drama-preview-label={node.title + '成图'} data-drama-preview-name={node.title} />}
+      {node.result?.url && node.result.type === 'video' && <video controls preload="metadata" src={node.result.url} aria-label={t('runtime.sceneProduction.videoResult', { name: node.title })} />}
+      {node.result?.url && node.result.type === 'image' && <img className="scene-shot-output" src={node.result.url} alt={t('runtime.sceneProduction.imageResult', { name: node.title })}
+        data-drama-preview-src={node.result.url} data-drama-preview-label={t('runtime.sceneProduction.imageResult', { name: node.title })} data-drama-preview-name={node.title} />}
     </section>
   </section>
 }

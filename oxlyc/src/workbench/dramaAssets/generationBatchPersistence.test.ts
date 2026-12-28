@@ -5,6 +5,7 @@ import { generateDramaImage, recoverDramaImage } from './generationTransport'
 import { CatalogTaskFailure } from '../generationCanvas/runner/catalogTaskFailure'
 import { resumeDramaImageBatch, runPersistentDramaBatch, savedDramaBatchAssetIds } from './generationBatchPersistence'
 import { buildDramaGenerationPlan } from './generation'
+import { studioPlan, submitStudio } from './studio/submitStudio'
 import { mintSpendGrant } from '../api/taskApi'
 import type { DramaAsset } from './model'
 
@@ -40,6 +41,46 @@ function options(session: LibrarySession) {
   return { projectId: session.projectId, assets: disk.library.assets, assetIds: ['A', 'B', 'C'], modelKey: 'confirmed-model', vendor: 'test-vendor',
     readRecords: session.records, onUpdate: session.record, bindImage: bindDramaImage }
 }
+
+it.each([false, true])('只补勾选项的批次拒绝串用预览，恢复时不会扩展到新依赖，来自全剧清单 %s', async projectMissing => {
+  const target = { modelKey: 'confirmed-model', label: '图像模型', parameters: {} }
+  const context = { ids: ['A', 'B'], initialIds: projectMissing ? ['A', 'B', 'C'] : ['A', 'B'],
+    pause: false, force: false, writesPrompts: false, selection: '', projectMissing, selectionOnly: !projectMissing, target }
+  disk.pendingImageWriting = { id: 'strict', context, ready: { basis: 'valid', writer: '', target,
+    prompts: [['A', { ...edited, prompt: 'A' }], ['B', { ...edited, prompt: 'B' }]] } }
+  const first = await open()
+  const batchOptions = { ...options(first), missingOnly: true, selectionOnly: true, assetIds: ['A', 'B'] }
+  await expect(runPersistentDramaBatch(first, { ...batchOptions, selectionOnly: false }, 'strict')).rejects.toThrow('预览已更新')
+  await expect(runPersistentDramaBatch(first, { ...batchOptions, assetIds: ['A', 'C'] }, 'strict')).rejects.toThrow('资产范围')
+  expect(mintSpendGrant).not.toHaveBeenCalled()
+  expect(disk.pendingImageWriting?.id).toBe('strict')
+  vi.mocked(generateDramaImage).mockRejectedValueOnce(new Error('fetch failed')).mockResolvedValue('image-A')
+  await runPersistentDramaBatch(first, batchOptions, 'strict')
+  const [saved] = Object.values(disk.generationBatches!)
+  expect(saved.settings.selectionOnly).toBe(true)
+  expect(saved.remaining).toEqual(['A', 'B'])
+  expect(disk.pendingImageWriting).toBeUndefined()
+  disk.library.assets[1].dependencies.push({ sourceId: 'C', sourceName: 'C', editPrompt: '保持构图' })
+  const resumed = await resumeDramaImageBatch(await open(), saved.id)
+  expect(resumed?.blocked).toContainEqual({ id: 'B', reason: expect.stringContaining('一起勾选') })
+  expect(disk.generationBatches?.[saved.id].remaining).toEqual(['B'])
+  expect(vi.mocked(generateDramaImage).mock.calls.map(([job]) => job.asset.id)).toEqual(['A', 'A'])
+})
+
+it('persists the confirmed per-asset aspect settings for new and interrupted deliveries', async () => {
+  const first = await open()
+  const aspectByAsset = { A: { ratio: '9:16' }, B: { ratio: '21:9' }, C: { ratio: '16:9' } }
+  const received: unknown[] = []
+  vi.mocked(generateDramaImage).mockImplementation(async request => {
+    received.push(request.imageSettings)
+    if (received.length === 2) throw new Error('fetch failed')
+    return 'image-' + request.asset.id
+  })
+  await runPersistentDramaBatch(first, { ...options(first), imageSettings: { resolution: '2K' }, aspectByAsset })
+  const [batch] = Object.values(disk.generationBatches!)
+  await resumeDramaImageBatch(await open(), batch.id)
+  expect(received).toEqual(['9:16', '21:9', '21:9', '16:9'].map(ratio => ({ resolution: '2K', ratio })))
+})
 
 it('only consumes the confirmed preview and rejects a missing or invalidated checkpoint before spending', async () => {
   const target = { modelKey: 'confirmed-model', label: '测试模型', parameters: {} }
@@ -163,6 +204,65 @@ it('明确失败后可重新选模型重试该项，原批次保留其余资产�
   expect(disk.generationBatches).toEqual({})
 })
 
+const edited = { prompt: 'Updated prompt.', profile: { mode: 'asset' as const, source: '本次手动编辑', fingerprint: '' } }
+const replacement = { vendor: 'other-vendor', modelKey: 'other-model', parameters: { ratio: '16:9' } }
+
+it('重新打开资产档案后，仅重试有任务号但已明确被拒的卡，保留定稿和原批剩余任务', async () => {
+  const previous = { mediaKey: 'original', url: 'original', projectId: 'test-project', name: '定稿' }
+  disk.generation.A = { status: 'ready', selected: previous, history: [previous] }
+  const first = await open()
+  vi.mocked(generateDramaImage).mockImplementationOnce(async request => {
+    request.onQuery({ taskId: 'libtv-node:test', vendor: 'test-vendor', modelKey: 'confirmed-model', taskKind: 'text_to_image' })
+    throw new CatalogTaskFailure('API 业务失败 [1200000136]: 算力不足')
+  }).mockResolvedValue('new-image')
+  await runPersistentDramaBatch(first, { ...options(first), regenerateIds: ['A'] })
+  const original = Object.values(disk.generationBatches!)[0]
+  const session = await open()
+  const doc = session.snapshot().document!
+  const [card, waiting] = doc.library.assets
+  expect(studioPlan(session.projectId, doc, card, edited).reason).toBe('')
+  expect(studioPlan(session.projectId, doc, waiting, edited).reason).toContain('继续本批出图')
+  expect(disk.generationBatches?.[original.id]).toEqual(original)
+  expect(mintSpendGrant).toHaveBeenCalledTimes(1)
+  await submitStudio(session, doc, card, edited, replacement)
+  const calls = vi.mocked(generateDramaImage).mock.calls.map(([job]) => job)
+  expect(calls).toHaveLength(2)
+  expect(calls[1]).toMatchObject({ vendor: replacement.vendor, modelKey: replacement.modelKey,
+    imageSettings: replacement.parameters, writing: { prompt: edited.prompt }, asset: { id: 'A' } })
+  expect(calls[1].runId).not.toBe(calls[0].runId)
+  expect(calls[1].replay).toBeFalsy()
+  expect(disk.generation.A.selected).toEqual(previous)
+  expect(disk.generation.A.history.map(item => item.url)).toEqual(['new-image', 'original'])
+  expect(disk.generationBatches?.[original.id]).toMatchObject({ settings: original.settings, remaining: ['B', 'C'] })
+})
+
+it.each([1, 3])('丢失提交响应后，换模型不能绕过原任务确认（每项 %i 张）', async count => {
+  const session = await open()
+  vi.mocked(generateDramaImage).mockRejectedValueOnce(new Error('fetch failed'))
+  await runPersistentDramaBatch(session, { ...options(session), assetIds: ['A'], imageSettings: { generationVariantCount: count } })
+  const doc = session.snapshot().document!
+  const original = structuredClone(doc.generationBatches)
+  await expect(submitStudio(session, doc, doc.library.assets[0], edited, replacement)).rejects.toThrow('继续本批出图')
+  expect(savedDramaBatchAssetIds(doc, true).has('A')).toBe(true)
+  expect(mintSpendGrant).toHaveBeenCalledTimes(1)
+  expect(generateDramaImage).toHaveBeenCalledTimes(1)
+  expect(disk.generationBatches).toEqual(original)
+})
+
+it('图片授权在提交前失败不会锁死当前卡或解锁同一批尚未执行的卡', async () => {
+  const session = await open()
+  vi.mocked(mintSpendGrant).mockRejectedValueOnce(new Error('图片授权失败'))
+  await expect(runPersistentDramaBatch(session, options(session))).rejects.toThrow('图片授权失败')
+  expect(generateDramaImage).not.toHaveBeenCalled()
+  const doc = session.snapshot().document!
+  expect(studioPlan(session.projectId, doc, doc.library.assets[0], edited).reason).toBe('')
+  expect(studioPlan(session.projectId, doc, doc.library.assets[1], edited).reason).toContain('继续本批出图')
+  vi.mocked(generateDramaImage).mockResolvedValue('image-A')
+  await submitStudio(session, doc, doc.library.assets[0], edited, replacement)
+  expect(generateDramaImage).toHaveBeenCalledTimes(1)
+  expect(disk.generation.A.selected?.url).toBe('image-A')
+})
+
 it('再次生成全剧缺失素材时，跳过中断批次、它的待执行项及依赖，仍能提交独立缺失项', async () => {
   disk.library.assets[2].dependencies = [{ sourceId: 'B', sourceName: 'B', editPrompt: '参考 B' }]
   disk.library.assets.push(makeAsset('D'))
@@ -180,6 +280,37 @@ it('再次生成全剧缺失素材时，跳过中断批次、它的待执行项�
   expect((await runPersistentDramaBatch(session, missing)).completed).toEqual(['D'])
   expect(disk.generationBatches).toEqual(original)
   expect(vi.mocked(generateDramaImage).mock.calls.map(([request]) => request.asset.id)).toEqual(['A', 'D'])
+})
+
+it('只补无图时保护历史候选及等待其定稿的下游，不会为候选创建任务', async () => {
+  const image = { mediaKey: 'prior', url: 'prior', name: 'prior', projectId: 'test-project' }
+  disk.generation.A = { status: 'failed', history: [image] }
+  disk.library.assets[1].dependencies = [{ sourceId: 'A', sourceName: 'A', editPrompt: '参考 A' }]
+  const session = await open()
+  vi.mocked(generateDramaImage).mockResolvedValue('image-C')
+  const summary = await runPersistentDramaBatch(session, { ...options(session), missingOnly: true })
+  expect(summary.completed).toEqual(['C'])
+  expect(summary.pausedIds).toEqual(['B'])
+  expect(disk.generation.A.history).toEqual([image])
+  expect(mintSpendGrant).toHaveBeenCalledTimes(1)
+  expect(mintSpendGrant).toHaveBeenCalledWith(['C'], 1)
+})
+
+it('补图清单恢复执行前新上传的候选不会被重画，显式重做仍可用', async () => {
+  const image = { mediaKey: 'prior', url: 'prior', name: 'prior', projectId: 'test-project' }
+  const first = await open()
+  vi.mocked(generateDramaImage).mockRejectedValueOnce(new CatalogTaskFailure('模型不可用'))
+    .mockImplementation(async request => 'image-' + request.asset.id)
+  await runPersistentDramaBatch(first, { ...options(first), missingOnly: true })
+  const batch = Object.values(disk.generationBatches!)[0].id
+  disk.generation.B = { status: 'review', history: [image] }
+  const session = await open()
+  await resumeDramaImageBatch(session, batch)
+  expect(vi.mocked(generateDramaImage).mock.calls.map(([request]) => request.asset.id)).toEqual(['A', 'A', 'C'])
+  expect(disk.generation.B.history).toEqual([image])
+  expect(disk.generationBatches).toEqual({})
+  await runPersistentDramaBatch(session, { ...options(session), assetIds: ['B'], regenerateIds: ['B'] })
+  expect(disk.generation.B.history.map(item => item.url)).toEqual(['image-B', 'prior'])
 })
 
 it('已保存批次第一项被归档时保留进度，后面的资产不会越过它提交', async () => {

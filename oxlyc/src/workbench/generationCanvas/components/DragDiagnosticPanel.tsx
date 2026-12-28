@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import { createDragDiagnosticTrace } from './dragDiagnosticTrace'
 
 /** Diagnostic only: portal outside the scaled canvas, raw DOM movement, no store. */
-export function DragDiagnosticPanel(): JSX.Element {
+export function DragDiagnosticPanel(): React.JSX.Element {
   useTranslation()
   const [report, setReport] = React.useState('拖动空节点或蓝色方块，松手显示测量结果')
   const [attribution, setAttribution] = React.useState('等待拖动：记录长帧归因，不改变拖动逻辑')

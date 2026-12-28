@@ -5,7 +5,7 @@ import { saveAudioClassifications } from './audioClassifications'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
 import { toast } from '../../ui/toast'
 
-export function AudioClassificationMenu({ asset, onClose }: { asset: AssetRef; onClose: () => void }): JSX.Element | null {
+export function AudioClassificationMenu({ asset, onClose }: { asset: AssetRef; onClose: () => void }): React.JSX.Element | null {
   useTranslation()
   if (asset.kind !== 'audio') return null
   const classify = async (tag: AssetAudioTag | null) => {

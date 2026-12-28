@@ -64,7 +64,9 @@ it('resumes the exact original creation choice even if the model rechecks as edi
   let reply: string
   try {
     before.review()
-    expect(() => before.check({}, 'canvas.setPrompt')).toThrow('选择按钮')
+    expect(() => before.check({}, 'canvas.setPrompt')).toThrow(expect.objectContaining({
+      reason: 'awaiting_user', message: expect.stringMatching(/《回家》.*继续新建内容，还是要另外修改内容？\n.*继续新建内容 \/ 另外修改内容/u),
+    }))
     const question = before.events.find(e => e.question)?.question
     if (!question) throw new Error('Expected an app-owned continuation choice')
     const original = question.options.find(option => option.id === 'original')!

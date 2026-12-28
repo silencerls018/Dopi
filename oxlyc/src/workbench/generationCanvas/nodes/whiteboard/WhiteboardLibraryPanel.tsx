@@ -31,7 +31,7 @@ function LibraryResultCard({
   item: WhiteboardResultLibraryItem & { fromCanvas?: boolean }
   onAssetDragEnd: () => void
   onAssetDragStart: (event: React.DragEvent<HTMLElement>, payload: LibraryDragPayload) => void
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   return (
     <div
@@ -69,7 +69,7 @@ export function WhiteboardLibraryPanel({
   onDeleteTarget,
   onSelectAsset,
   onToggleLayerVisibility,
-}: WhiteboardLibraryPanelProps): JSX.Element {
+}: WhiteboardLibraryPanelProps): React.JSX.Element {
   const { t } = useTranslation()
   // IA 归位（2026-07-29 拍板 A）：「画板」页签只列真在板上的资产（每张都有眼睛/删除操作排）；
   // 画布成图并进「结果」页签当拖拽素材源——此前混排进画板页签、长得一样却删不掉，即群反馈

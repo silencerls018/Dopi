@@ -65,7 +65,7 @@ export default function ImageCropGridOverlay({
   onConfirm: (result: CropGridResult) => void
   onCancel: () => void
   children?: React.ReactNode
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const boxRef = React.useRef<HTMLDivElement>(null)
   const dragRef = React.useRef<ActiveDrag | null>(null)

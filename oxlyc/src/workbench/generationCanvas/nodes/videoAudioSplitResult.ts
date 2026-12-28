@@ -33,7 +33,7 @@ export function addVideoAudioSplitResult(job: VideoAudioSplitJob): 'added' | 'ex
         : { action: 'split-audio-video', audioTrackIndex: job.audioTrackIndex }) } } }
 
   node.position = layoutCanvasDrafts([node], store.nodes, { anchor: canvasDraftAnchor(source), groups: store.groups })[0]
-  store.restoreGraph([node], [])
+  store.restoreGraph([node], [], { origin: 'creation' })
   store.selectNodes([id])
   return 'added'
 }

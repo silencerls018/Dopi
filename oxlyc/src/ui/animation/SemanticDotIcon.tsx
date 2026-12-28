@@ -12,14 +12,14 @@ export function SemanticDotIcon({ kind, size = 20, badge = false, active = true,
   active?: boolean
   /** Ongoing status feedback runs without hovering; ordinary actions opt out. */
   autoplay?: boolean
-}): JSX.Element {
+}): React.JSX.Element {
   if (kind === 'loading') return <LoadingExpressionGlyph size={size} badge={badge} active={active} autoplay={autoplay} />
   return <ActionDotIcon kind={kind} size={size} badge={badge} active={active} autoplay={autoplay} />
 }
 
 function ActionDotIcon({ kind, size, badge, active, autoplay }: {
   kind: Exclude<SemanticDotKind, 'loading'>; size: number; badge: boolean; active: boolean; autoplay: boolean
-}): JSX.Element {
+}): React.JSX.Element {
   const preference = useWorkDotPreference()
   const { ref, animated } = useDotHover(preference.enabled && active, autoplay)
   const { sequences, css } = useMemo(() => semanticDotKeyframes(semanticDotFrames(kind)), [kind])

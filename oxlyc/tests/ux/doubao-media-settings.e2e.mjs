@@ -62,7 +62,7 @@ await withProductionFixture('tests/ux/settings-performance.fixture.tsx', 'doubao
   await select('豆包')
   await waitSwitches(false, false, false)
   await waitProjectChat(true)
-  await panel.getByText(/每个项目使用独立对话/).waitFor()
+  await panel.getByText(/每个项目使用独立对话。图片和视频共用同一对话/).waitFor()
   await panel.getByText('Seedream 4.5', { exact: true }).waitFor()
   assert.equal(await panel.getByText('Seedream 4.0', { exact: true }).count(), 0)
   assert.equal(await panel.getByText('Seedance 2.0 Fast', { exact: true }).count(), 0)

@@ -20,7 +20,7 @@ type Props = {
 const TYPE_OPTIONS: PromptMediaType[] = ['image', 'video']
 
 // 我的库新建/编辑表单(内联在画廊顶部)。标题选填、提示词必填、图/视频自选。
-export function UserPromptComposer({ initial, onSubmit, onCancel }: Props): JSX.Element {
+export function UserPromptComposer({ initial, onSubmit, onCancel }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const [title, setTitle] = React.useState(initial?.title ?? '')
   const [prompt, setPrompt] = React.useState(initial?.prompt ?? '')

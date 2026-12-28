@@ -238,10 +238,10 @@ export async function verifyCrossCanvasBlocking(app) {
     assert.match(image.result.url, /^oxlyc-local:\/\//u)
     deliveredUrl = image.result.url
     const videoAfter = b.find(node => node.id === video.id)
-    const roleLine = /\r?\n起止站位图：@\[asset:([^\]\r\n]+)\][^\r\n]*最终视频中不得出现。[^\r\n]*/gu
+    const roleLine = /\r?\n@\[asset:([^\]\r\n]+)\] 这是人物站位参考图（开场与结尾）。[^\r\n]*严禁在视频的任何一帧中展示本图或其局部，包括首帧、尾帧和转场。[^\r\n]*最终视频中不得出现。[^\r\n]*/gu
     assert.deepEqual([...videoAfter.prompt.matchAll(roleLine)].map(match => decodeURIComponent(match[1])), [deliveredUrl])
-    assert.match(videoAfter.prompt, /起止站位图：[^\r\n]*碰手套止。NOAH（红色线）在门左，面向球门。/u)
-    assert.equal(videoAfter.prompt.replace(roleLine, ''), shot + '\n\n[素材引用]', 'the delivered image caption replaces only the exact host-authored cue')
+    assert.match(videoAfter.prompt, /这是人物站位参考图（开场与结尾）[^\r\n]*碰手套止。NOAH（红色线）在门左，面向球门。/u)
+    assert.equal(videoAfter.prompt.replace(roleLine, ''), shot + '\n\n【人物站位参考图｜严禁入镜】', 'the diagram gets a separate final section when no image list exists')
     const shotEdges = doc.payload.generationCanvases.find(scene => scene.id === target.canvasId).snapshot.edges
       .filter(edge => edge.source === imageId || edge.target === imageId)
     assert.equal(shotEdges.length, 1, 'a shared start/end image makes one material connection')
@@ -277,36 +277,25 @@ export async function verifyCrossCanvasBlocking(app) {
   await show.click()
   await edge.waitFor()
   const selectedImage = page.locator('[data-node-id="' + imageId + '"][data-selected="true"]').first()
-  const imageUsage = selectedImage.getByRole('region', {name:'镜头用途'})
-  const videoLink = imageUsage.getByRole('button', {name:/定位到 .*雨夜入场.*起止站位/u})
-  await videoLink.waitFor()
-  assert.equal(await imageUsage.getByRole('button').count(), 1, 'a shared start and end has one use in this video')
+  assert.match(await selectedImage.locator('[data-drawing-role="first"]').innerText(), /首图\s*01B 雨夜入场站位图/u)
   const assertClearEditor = async card => {
-    const aligned = await card.evaluate(root => {
-      const usage = root.querySelector('[data-shot-blocking-usage]').getBoundingClientRect()
-      return ['.ProseMirror','[data-inline-generate]'].every(selector => {
-        const control = root.querySelector(selector)?.getBoundingClientRect()
-        return control && control.width > 0 && control.height > 0 && usage.bottom <= control.top + 1
-      })
-    })
-    assert.ok(aligned, 'the usage row stays above both the prompt editor and generation controls')
+    await card.locator('.ProseMirror').waitFor()
+    await card.locator('[data-inline-generate]').waitFor()
+    assert.equal(await card.locator('[data-shot-blocking-usage]').count(), 0)
+    assert.equal(await card.getByRole('region', { name: /^(镜头用途|站位参考)$/u }).count(), 0)
   }
   await assertClearEditor(selectedImage)
-  await videoLink.click()
+  await page.getByRole('button', {name:'适应视图',exact:true}).click()
+  await page.locator('[data-node-id="' + videoId + '"] .generation-canvas-v2-node__preview').first().click()
   const selectedVideo = page.locator('[data-node-id="' + videoId + '"][data-selected="true"]').first()
   await selectedVideo.waitFor()
-  const imageLink = selectedVideo.getByRole('region',{name:'站位参考'}).getByRole('button',{name:/定位到 .*站位.*起止站位/u})
-  await imageLink.waitFor()
   await assertClearEditor(selectedVideo)
-  await imageLink.click()
-  await selectedImage.waitFor()
-  await videoLink.click()
-  await selectedVideo.waitFor()
   const editor = selectedVideo.locator('.ProseMirror')
-  if (!await editor.isVisible()) await selectedVideo.locator('.generation-canvas-v2-node__preview').click()
   const chip = editor.locator('[data-asset-mention][role="button"]')
   await chip.waitFor()
   assert.equal(await chip.count(), 1, 'the single still start/end image has one native editor chip')
+  assert.equal((await editor.innerText()).split('【人物站位参考图｜严禁入镜】').length, 2)
+  assert.equal((await editor.innerText()).split('这是人物站位参考图（开场与结尾）。仅参考人物的相对位置、朝向和走位。严禁在视频的任何一帧中展示本图或其局部，包括首帧、尾帧和转场。').length, 2)
   await chip.click()
   const viewer = page.locator('.image-preview-dialog[role="dialog"]')
   const displayed = viewer.locator('img.image-preview-dialog__image')
@@ -343,7 +332,12 @@ export async function verifyCrossCanvasBlocking(app) {
   await active.filter({ hasText: /^01B$/ }).waitFor()
   await page.locator('[data-node-id="' + imageId + '"]').first().waitFor()
   assert.equal(await page.locator('.generation-canvas-v2__edge[data-source-id="' + imageId + '"][data-target-id="' + videoId + '"]').count(), 0)
-  console.log('PASS · 选中站位图可见镜头用途并往返定位，视频 @ 打开交付原图，普通参考边可隐藏、显示和剪断，重开后保留断线')
+  const reopened = await page.evaluate(async ({projectId,videoId}) => {
+    const doc = await window.oxlycDesktop.projects.read(projectId)
+    return doc.payload.generationCanvases.find(scene => scene.id === 'canvas-01b').snapshot.nodes.find(node => node.id === videoId).prompt
+  },{projectId,videoId})
+  assert.equal(reopened.split('严禁在视频的任何一帧中展示本图或其局部').length,2)
+  console.log('PASS · 站位图和视频节点均无用途栏，视频 @ 打开交付原图，普通参考边可隐藏、显示和剪断，重开后保留断线')
 }
 
 export async function verifyRestartedShotModelPicker(app) {

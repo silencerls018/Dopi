@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import { flowLabel } from './assetFlowLabels'
 import { useId, useLayoutEffect, useRef } from 'react'
 import { IconCheck, IconFilePlus, IconFolder, IconFolderPlus } from '@tabler/icons-react'
 import './writingSkillList.css'
@@ -21,6 +23,7 @@ type Props = {
 }
 
 export function WritingSkillList({ label, value, groups, disabled, onChange, onImport }: Props) {
+  useTranslation()
   const groupId = useId()
   const viewport = useRef<HTMLDivElement>(null)
   const selected = useRef<HTMLLabelElement>(null)
@@ -58,8 +61,8 @@ export function WritingSkillList({ label, value, groups, disabled, onChange, onI
         </div>)}
       </div>
       <div className="drama-skill-import">
-        <button type="button" disabled={disabled} onClick={() => onImport('file')}><IconFilePlus size={15} aria-hidden="true" />导入文件</button>
-        <button type="button" disabled={disabled} onClick={() => onImport('directory')}><IconFolderPlus size={15} aria-hidden="true" />导入文件夹</button>
+        <button type="button" disabled={disabled} onClick={() => onImport('file')}><IconFilePlus size={15} aria-hidden="true" />{flowLabel('导入文件')}</button>
+        <button type="button" disabled={disabled} onClick={() => onImport('directory')}><IconFolderPlus size={15} aria-hidden="true" />{flowLabel('导入文件夹')}</button>
       </div>
     </div>
   </div>

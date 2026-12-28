@@ -6,7 +6,7 @@ import { DotMatrixIcon } from '../app-shell/DotMatrixIcon'
 
 type ThemeToggleButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement>
 
-export function ThemeToggleButton({ className, ...props }: ThemeToggleButtonProps): JSX.Element {
+export function ThemeToggleButton({ className, ...props }: ThemeToggleButtonProps): React.JSX.Element {
   const { t } = useTranslation()
   const { isDark, toggleColorScheme } = useOxlycColorScheme()
   const label = isDark ? t('theme.switchToLight') : t('theme.switchToDark')

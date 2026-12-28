@@ -9,7 +9,7 @@ import { LightweightGenerationNode } from './LightweightGenerationNode'
 
 vi.mock('react-i18next', async (importOriginal) => ({ ...await importOriginal<typeof import('react-i18next')>(), useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('../stickers/NodeStickers', () => ({ NodeStickers: () => null }))
-vi.mock('../nodes/CanvasNodeTitle', () => ({ CanvasNodeTitle: ({ value }: { value: string }) => <span>{value}</span> }))
+vi.mock('../nodes/CanvasNodeTitle', () => ({ CanvasNodeTitle: ({ node }: { node: GenerationCanvasNode }) => <span>{node.title}</span> }))
 vi.mock('../nodes/NodeVisualTagOutline', () => ({ NodeVisualTagOutline: () => null }))
 vi.mock('../nodes/NodeVisualTagMenu', () => ({ useNodeVisualTagMenu: () => ({ onContextMenu: () => {}, menu: null }) }))
 vi.mock('../nodes/useNodeDragResize', () => ({ useNodeDragResize: () => ({ handlePointerDown: () => {}, handlePointerMove: () => {}, handlePointerUp: () => {} }) }))
@@ -30,6 +30,15 @@ function render(node: GenerationCanvasNode) {
 beforeEach(() => useCanvasComposerPreference.setState({ pinned: true }))
 
 describe('overview media cards', () => {
+  it.each(['image', 'video'] as const)('keeps the %s tint only for idle empty nodes', kind => {
+    const empty = { ...makeNode(kind), status: 'idle' as const, result: undefined }
+    expect(render(empty)).toContain(`data-empty-media="${kind}"`)
+    for (const status of ['running', 'queued', 'error'] as const) {
+      expect(render({ ...empty, status })).not.toContain('data-empty-media')
+    }
+    expect(render({ ...makeNode(kind), status: 'idle' })).not.toContain('data-empty-media')
+  })
+
   it('uses the existing deferred bitmap path and preserves media geometry with a pinned composer', () => {
     const node = makeNode('image')
     const before = JSON.stringify(node)
@@ -45,6 +54,19 @@ describe('overview media cards', () => {
     expect(html).toContain('Generating preview')
     expect(html).not.toContain('<textarea')
     expect(JSON.stringify(node)).toBe(before)
+  })
+
+  it('shows old photos and files without reviving stale jobs on zoom out', () => {
+    const base = { ...makeNode('image'), result: undefined }
+    const photo = { ...base, kind: 'panorama' as const, meta: { imageUrl: 'old.jpg' } }
+    const file = { ...base, kind: 'model3d' as const, history: [{ id: 'old', type: 'model3d' as const, url: 'old.glb', createdAt: 1 }] }
+    expect(render(photo)).toContain('data-cached-image="old.jpg"')
+    expect(render(file)).not.toContain('data-cached-image')
+    for (const node of [photo, file]) {
+      expect(render(node)).toContain('data-lightweight-status="success"')
+      expect(node.status).toBe('running')
+      expect(node.result).toBeUndefined()
+    }
   })
 
   it('uses the existing static cover path without mounting a video decoder', () => {

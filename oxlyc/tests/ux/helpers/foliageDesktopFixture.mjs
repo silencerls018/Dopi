@@ -18,8 +18,10 @@ export async function withFoliageDesktopFixture(entry, name, run) {
     define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': JSON.stringify({ MODE: 'production', PROD: true, DEV: false }) },
     loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.png': 'dataurl', '.webp': 'dataurl', '.svg': 'dataurl', '.ico': 'dataurl' } })
   const assets = new Map([
+    ['/canvas-scenes/light/galaxy.webp', [path.join(root, 'public/canvas-scenes/light/galaxy.webp'), 'image/webp']],
     ...['neon-harbor', 'daybreak', 'vesper', 'nebula', 'nebula-volume'].map(name => [`/canvas-scenes/${name}.webp`, [path.join(root, 'public/canvas-scenes', name + '.webp'), 'image/webp']]),
     ['/canvas-scenes/vesper.glb', [path.join(root, 'public/canvas-scenes/vesper.glb'), 'model/gltf-binary']],
+    ['/canvas-scenes/nebula-flight.bin', [path.join(root, 'public/canvas-scenes/nebula-flight.bin'), 'application/octet-stream']],
     ['/bundle.js', [path.join(output, 'bundle.js'), 'text/javascript']], ['/bundle.css', [path.join(output, 'bundle.css'), 'text/css']],
     ['/style.css', [path.join(root, 'public/tailwind.generated.css'), 'text/css']], ['/oxlyc-logo.svg', [path.join(root, 'public/oxlyc-logo.svg'), 'image/svg+xml']],
   ])

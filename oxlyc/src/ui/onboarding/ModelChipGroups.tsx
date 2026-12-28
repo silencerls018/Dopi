@@ -39,10 +39,10 @@ type ModelChipGroupsProps = {
   onDelete?: (model: ChipModel) => void
 }
 
-export function ModelChipGroups({ models, connected, onToggle, onToggleMany, onDelete }: ModelChipGroupsProps): JSX.Element | null {
+export function ModelChipGroups({ models, connected, onToggle, onToggleMany, onDelete }: ModelChipGroupsProps): React.JSX.Element | null {
   const { t } = useTranslation()
   const groups = React.useMemo(() => groupModelsByKind(models), [models])
-  if (models.length === 0) return null
+  if (groups.length === 0) return null
   const selectable = (rows: ChipModel[]) => rows.filter(model => !isAdapterModelLocked(model.meta))
   const selection = (rows: ChipModel[], scope: string) => {
     const allowed = selectable(rows), selected = allowed.filter(model => model.enabled).length
@@ -51,20 +51,20 @@ export function ModelChipGroups({ models, connected, onToggle, onToggleMany, onD
   }
   return (
     <>
-      {onToggleMany && <div className="flex justify-end">{selection(models, t('onboardingProviders.modelControls.allModels'))}</div>}
+      {onToggleMany && <div className="flex justify-end">{selection(groups.flatMap(group => group.models), t('onboardingProviders.modelControls.allModels'))}</div>}
       {groups.map(({ kind, models: list }) => {
         const enabledN = list.filter((m) => m.enabled).length
         // 可切换模式下已启用排前（用户 2026-07-17）；纯展示卡保持 seed 原序。
         const ordered = onToggle ? sortEnabledFirst(list) : list
         return (
           <ModelCategory key={kind} label={<span>
-              {kind in { text: 1, image: 1, video: 1, audio: 1, model3d: 1 }
+              {kind in { text: 1, image: 1, video: 1, audio: 1 }
                 ? t(`onboardingProviders.modelControls.kind.${kind}` as 'onboardingProviders.modelControls.kind.text')
                 : kind}{' '}
               <span className="font-normal text-oxlyc-ink-40">
                 {onToggle ? `${enabledN} / ${list.length}` : list.length}
               </span>
-            </span>} actions={selection(list, kind in { text: 1, image: 1, video: 1, audio: 1, model3d: 1 }
+            </span>} actions={selection(list, kind in { text: 1, image: 1, video: 1, audio: 1 }
               ? t(`onboardingProviders.modelControls.kind.${kind}` as 'onboardingProviders.modelControls.kind.text') : kind)}>
             {() => <div className="flex flex-wrap gap-2">
               {ordered.map(m => <ModelChip key={`${m.vendorKey}-${m.modelKey}`} model={m} connected={connected} onToggle={onToggle} onDelete={onDelete} />)}

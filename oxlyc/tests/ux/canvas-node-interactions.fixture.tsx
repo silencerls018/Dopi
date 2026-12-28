@@ -5,6 +5,7 @@ import '@mantine/core/styles.css'
 import i18n from '../../src/i18n'
 import '../../src/theme/oxlyc-tokens.css'
 import '../../src/workbench/workbench.css'
+import '../../src/workbench/creation/creation-background.css'
 import '../../src/workbench/generationCanvas/styles/generationCanvas.css'
 import '../../src/workbench/generationCanvas/styles/cosmicGroups.css'
 import GenerationCanvas from '../../src/workbench/generationCanvas/components/GenerationCanvas'
@@ -27,7 +28,10 @@ window.oxlycDesktop = {
   projects: { list: async () => [] }, assets: { list: async () => ({ items: [] }) },
   previewCache: { lookup: async (jobs: { url: string }[]) => jobs.map(job => ({ url: job.url })), info: async () => ({ retainOnDisable: true }) },
 } as unknown as DesktopBridge
-await i18n.changeLanguage('zh-CN')
+const params = new URLSearchParams(location.search)
+const scheme = params.get('scheme') === 'light' ? 'light' : 'dark'
+if (params.has('scheme')) document.documentElement.dataset.theme = scheme
+await i18n.changeLanguage(params.get('language') === 'en' ? 'en' : 'zh-CN')
 const zoom = Number(new URLSearchParams(location.search).get('zoom') || 1)
 workbench.setState({ activeCategoryId: 'shots', categoryViewports: { shots: { zoom, offset: { x: 100, y: 120 } } } })
 useProjectCanvasStore.setState({ projectId: 'interaction-fixture', activeCanvasId: 'main' })
@@ -41,6 +45,6 @@ function load() {
 }
 load()
 Object.assign(window, { interactionTest: { canvas, workbench, load, audit, setCanvasPerformanceMode } })
-createRoot(document.getElementById('root')!).render(<MantineProvider forceColorScheme="dark">
+createRoot(document.getElementById('root')!).render(<MantineProvider forceColorScheme={scheme}>
   <div className="workbench-shell" style={{ position: 'fixed', inset: 0, display: 'block' }}><GenerationCanvas /></div>
 </MantineProvider>)

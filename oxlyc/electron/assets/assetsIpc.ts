@@ -2,6 +2,7 @@
 // 文件夹读写 + 本地文件导入 + 素材下载 + 自动另存/设置（集中设置页「文件与保存」）。
 import { dialog, ipcMain } from "electron";
 import { projectIdFromUrl } from "../ai/canvasProjectWindow";
+import { mediaBusyNotice } from './mediaBusyNotice';
 import { getAutoSavePrefs, setAutoSavePrefs, type AutoSavePrefs } from "./downloadPrefs";
 
 export function registerAssetsIpc(): void {
@@ -17,7 +18,12 @@ export function registerAssetsIpc(): void {
     const root = projectDirById(payload.projectId);
     if (!root) throw new Error('Project not found');
     if (payload.tag != null && !['character', 'scene', 'prop'].includes(payload.tag)) throw new Error('Invalid classification');
-    const updated = organizeMedia(root, payload.relativePath, payload.title, payload.tag);
+    let updated;
+    try {
+      updated = organizeMedia(root, payload.relativePath, payload.title, payload.tag);
+    } catch (error) {
+      return mediaBusyNotice(error, payload.tag !== undefined);
+    }
     if (updated) broadcastAssetsUpdated(payload.projectId);
     return updated;
   });

@@ -18,7 +18,12 @@ export function createCanvasTurnEvidence(canvasId: string, request: string, sele
     // Capture at send time. A rejected steer never splits the original turn.
     prepare(next: string) {
       const before = new Set(byId.keys())
-      return () => { request = next; previous = before }
+      return () => {
+        const prior = request, priorIds = previous
+        request = next
+        previous = before
+        return () => { request = prior; previous = priorIds }
+      }
     },
   }
 }

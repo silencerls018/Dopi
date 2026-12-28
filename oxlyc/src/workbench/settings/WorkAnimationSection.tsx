@@ -11,7 +11,7 @@ import { DEFAULT_WORK_DOTS, WORK_DOT_STYLES, type WorkDotStyle } from '../../ui/
 import { setWorkDotPreference, useWorkDotPreference } from '../../ui/animation/workDotMatrixPreference'
 import { AppearanceSpeed } from './AppearanceSpeed'
 
-export function WorkAnimationSection(): JSX.Element {
+export function WorkAnimationSection(): React.JSX.Element {
   const { t } = useTranslation()
   const preference = useWorkDotPreference()
   const performance = useCanvasPerformanceStore((state) => state.enabled)

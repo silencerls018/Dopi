@@ -72,7 +72,7 @@ export function reactionToNode(node: GenerationCanvasNode, occasion: Occasion,
     say('peek', '一、二，三四……', 'One, two, three, four…'),
     say('laugh', '我的脚先听懂了！', 'My feet got it first!'),
   ]
-  if (kind === 'scene3d' || kind === 'model3d' || kind === 'panorama') return [
+  if (kind === 'scene3d') return [
     say('wow', '这里面能住人吗？', 'Is there room in there?'),
     say('wink', '我带花圃一起搬。', 'I’ll bring the garden!'),
   ]

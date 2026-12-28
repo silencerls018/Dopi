@@ -7,6 +7,7 @@ export type McpClientKey = 'claude' | 'codex' | 'cursor'
 export type McpPolicy = { readOnly: boolean; canvasProfile: boolean }
 export type McpClientInfo = {
   installed: boolean
+  configIssue?: 'unreadable' | 'unsupported'
   configPath: string
   snippet: string
   policy?: McpPolicy

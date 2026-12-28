@@ -66,7 +66,8 @@ await withProductionFixture('tests/ux/canvas-node-interactions.fixture.tsx', 'ca
       }, { id: created.id, ratio: width / height }, { timeout: 5000 })
     }
     const source = await node('source').boundingBox()
-    await node(created.id).and(page.locator(':not([data-appear="true"])')).waitFor()
+    assert.ok(source, 'Adding a different media kind must keep the existing source on screen')
+    await node(created.id).waitFor()
     const references = node(created.id).locator('[data-asset-reference-tile], .node-inline-composer__thumbnail')
     await references.first().waitFor()
     const target = await node(created.id).boundingBox()
@@ -87,6 +88,8 @@ await withProductionFixture('tests/ux/canvas-node-interactions.fixture.tsx', 'ca
       assert.ok(await preview.isVisible())
       assert.doesNotMatch(await preview.innerText(), /等待其生成完成|作为首帧/)
       const frames = node(created.id).locator('[data-asset-reference-singles]')
+      // The static thumbnail paints first, then the full reference editor.
+      await frames.first().waitFor({ state: 'visible', timeout: 5000 })
       assert.equal(await frames.locator('[data-asset-reference-tile]').count(), 1)
       assert.match(await frames.locator('[data-add-asset]').getAttribute('aria-label'), /尾帧/)
       assert.equal(await references.count(), 1, 'A filled first frame should appear only once in the reference panel')

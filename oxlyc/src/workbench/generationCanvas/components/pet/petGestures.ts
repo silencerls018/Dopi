@@ -1,5 +1,30 @@
 type Zone = 'head' | 'left' | 'right'
 
+// Screen coordinates increase downwards, so positive angles turn clockwise.
+// Accumulate signed travel to cancel backtracking, including across ±π.
+export function createPetCircle() {
+  let previous = 0, started = 0, last = 0, turn = 0, points = 0, cooldown = 0
+  function reset() { points = turn = 0 }
+  function sample(x: number, y: number, time: number) {
+    const r2 = x * x + y * y
+    if (!Number.isFinite(time) || time < cooldown || r2 < 24 ** 2 || r2 > 82 ** 2) { reset(); return }
+    const angle = Math.atan2(y, x)
+    let step = angle - previous
+    if (Math.abs(step) > Math.PI) step -= Math.sign(step) * Math.PI * 2
+    if (time - last > 350 || time < last || time - started > 2300 || Math.abs(step) > 1.25) reset()
+    if (!points) started = time
+    else turn += step
+    previous = angle
+    last = time
+    if (++points < 12 || time - started < 220 || Math.abs(turn) < 1.9 * Math.PI) return
+    const direction = turn > 0 ? 'clockwise' : 'counterclockwise'
+    cooldown = time + 4000
+    reset()
+    return direction
+  }
+  return { sample, reset }
+}
+
 // Coordinates are local CSS pixels in the stationary 98 × 98 pet button.
 function zoneAt(x: number, y: number): Zone | null {
   const dx = x - 49, dy = y - 49

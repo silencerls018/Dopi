@@ -22,7 +22,7 @@ type Props = {
   onTextChange: (value: string | undefined) => void
 }
 
-export default function ArchivedPromptViewer({ selection, onClose, onTextChange }: Props): JSX.Element {
+export default function ArchivedPromptViewer({ selection, onClose, onTextChange }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const [sending, setSending] = React.useState(false)
   const [copied, setCopied] = React.useState(false)

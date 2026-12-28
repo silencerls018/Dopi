@@ -37,7 +37,7 @@ type UseCanvasViewportGesturesArgs = {
   smoothWheelZoom?: boolean
   viewportKey?: string
   readOnly: boolean
-  stageRef: React.RefObject<HTMLDivElement>
+  stageRef: React.RefObject<HTMLDivElement | null>
   offsetRef: React.MutableRefObject<Offset>
   zoomRef: React.MutableRefObject<number>
   setViewport: React.Dispatch<React.SetStateAction<Viewport>>

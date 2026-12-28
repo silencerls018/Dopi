@@ -12,7 +12,7 @@ const read = (file: string): string => fs.readFileSync(path.join(dir, file), 'ut
 describe('任务面板入口常驻契约', () => {
   it('空队列时仍渲染标题栏里的任务按钮', () => {
     const buttonSource = read('TaskCenterButton.tsx')
-    expect(buttonSource).toMatch(/export function TaskCenterButton[\s\S]*?: JSX\.Element\s*\{/)
+    expect(buttonSource).toMatch(/export function TaskCenterButton[\s\S]*?: React\.JSX\.Element\s*\{/)
     expect(buttonSource).not.toMatch(/return null/)
 
     const actionsSource = read('../../ui/app-shell/WorkbenchTitlebarActions.tsx')

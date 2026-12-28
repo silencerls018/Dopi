@@ -8,6 +8,7 @@ import { assertCanvasAssistantTurn, resolveCanvasAssistantAttachment } from './c
 import { canvasAttachmentResult, type CanvasAttachmentResult, type CanvasAttachmentContent } from './canvasAttachmentResult'
 import { resizeAttachmentImage, probeAttachmentVideo, sampleAttachmentVideo } from './canvasAttachmentMedia'
 import { isArchiveFile, readArchiveFiles } from '../files/archiveReader'
+import type { AnalysisAttachmentSource } from '../dramaAssets/analysisSource'
 
 const within = (root: string, file: string) => {
   const relative = path.relative(root, file)
@@ -49,7 +50,7 @@ export async function resolveCanvasAttachmentFile(attachment: CanvasAssistantAtt
 }
 
 /** Bind the complete validated document, without paginating or sending its text through the model. */
-export async function readCanvasAnalysisAttachment(params: Record<string, unknown>, resolve = resolveCanvasAttachmentFile) {
+async function readAnalysisDocument(params: Record<string, unknown>, resolve: typeof resolveCanvasAttachmentFile) {
   const { attachment, signal } = resolveCanvasAssistantAttachment(params, 'read')
   if (!isCanvasDocument(attachment)) throw new Error('请从当前画布对话中选择一份剧本文档。')
   const assertActive = () => { assertCanvasAssistantTurn(params); signal.throwIfAborted() }
@@ -63,7 +64,29 @@ export async function readCanvasAnalysisAttachment(params: Record<string, unknow
   assertActive()
   const script = await extractScriptDocumentText(bytes, attachment.fileName, attachment.contentType)
   assertActive()
-  return { attachmentId: attachment.id, attachmentUrl: attachment.url, title: attachment.fileName, script, assertActive }
+  const source = { attachmentId: attachment.id, attachmentUrl: attachment.url, title: attachment.fileName, script, assertActive }
+  return { source, bytes, designBrief: attachment.designBrief }
+}
+
+export async function readCanvasAnalysisAttachment(params: Record<string, unknown>, resolve = resolveCanvasAttachmentFile) {
+  return (await readAnalysisDocument(params, resolve)).source
+}
+
+export async function readCanvasAnalysisBundle(params: Record<string, unknown>, mainId: string, referenceIds: string[],
+  resolve = resolveCanvasAttachmentFile): Promise<AnalysisAttachmentSource> {
+  const main = await readCanvasAnalysisAttachment({ ...params, attachmentId: mainId }, resolve)
+  const { analysisDesign } = await import('../dramaAssets/analysisDesign')
+  const designs = []
+  let designBrief: string | undefined
+  for (const attachmentId of new Set(referenceIds)) {
+    main.assertActive()
+    const { source, bytes, designBrief: brief } = await readAnalysisDocument({ ...params, attachmentId }, resolve)
+    designBrief ??= brief
+    if (source.attachmentUrl === main.attachmentUrl) throw new Error('主剧本和设计参考必须是不同的文档。')
+    designs.push(analysisDesign(source.title, source.attachmentUrl, source.script, bytes, designs.length + 1))
+  }
+  main.assertActive()
+  return { ...main, designs, designBrief }
 }
 
 export type AttachmentReaderDependencies = {

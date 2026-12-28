@@ -16,7 +16,7 @@ export function useAudioBoardCreation({ enabled, stageRef, zoomRef, offsetRef, c
   enabled: boolean
   filter: AssetBrowserTab
   onImported?: (target: AudioRevealTarget) => void
-  stageRef: React.RefObject<HTMLDivElement>
+  stageRef: React.RefObject<HTMLDivElement | null>
   zoomRef: React.MutableRefObject<number>
   offsetRef: React.MutableRefObject<{ x: number; y: number }>
   clearSelection: () => void

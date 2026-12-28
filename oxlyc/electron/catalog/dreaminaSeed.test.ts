@@ -4,6 +4,10 @@ import type { CatalogState } from "./types";
 import { selectTaskMapping } from "./types";
 import { applyBuiltinSeeds } from "./seedBuiltins";
 import { getArchetypeById } from "../../src/config/modelArchetypes";
+import { buildModelControls } from "../../src/workbench/generationCanvas/nodes/controls/parameterControlModel";
+import { generationControlPatch } from "../../src/workbench/generationCanvas/components/generationSettingsModel";
+import { renderTemplateValue } from "../ai/requestPipeline";
+import { taskTemplateParams } from "./taskParams";
 
 function emptyCatalog(): CatalogState {
   return { version: 3, vendors: [], models: [], mappings: [], apiKeysByVendor: {} };
@@ -42,6 +46,19 @@ describe("即梦 dreamina 全量接线", () => {
     // 子命令正确
     expect(t2v?.create.process?.args?.[0]).toBe("text2video");
     expect(t2i?.create.process?.args?.[0]).toBe("text2image");
+  });
+
+  it.each(["16:9", "1:2", "9:21"])("即梦文生图和改图将 %s 原样传给 --ratio", (ratio) => {
+    const archetype = getArchetypeById("dreamina-image")!;
+    for (const mode of archetype.modes) {
+      const controls = buildModelControls({ parameterControls: mode.params }, true, false);
+      const control = controls.find(item => item.key === "ratio")!;
+      expect(control.options.filter(item => (typeof item === "string" ? item : item.value) === ratio)).toHaveLength(1);
+      const params = taskTemplateParams({ extras: generationControlPatch(control, ratio) });
+      const mapping = selectTaskMapping(state.mappings, "dreamina", mode.transportTaskKind!, "dreamina-image");
+      const args = mapping!.create.process!.args.map(template => renderTemplateValue(template, { request: { params } }));
+      expect(args).toContain(`--ratio=${ratio}`);
+    }
   });
 
   it("image_to_video 合并 mapping：子命令取 dreamina_cmd + fileParams 覆盖 i2v/首尾帧/全能参考输入", () => {

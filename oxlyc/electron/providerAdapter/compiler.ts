@@ -1,4 +1,4 @@
-import { generateObject, NoObjectGeneratedError, type LanguageModelV1 } from "ai";
+import type { LanguageModelV1 } from "ai";
 import type { AdapterAuthType, ProviderAdapterCompilation, ProviderAdapterDraft } from "./types";
 import { adapterModelContractSchema, validateProviderAdapterDraft } from "./validator";
 import { redactAdapterSecrets, sanitizedAdapterJson } from "./redaction";
@@ -34,11 +34,11 @@ Security rules:
 - Templates may read only {{user_api_key}}, {{model.modelKey}}, {{request.prompt}}, {{request.params.*}}, and {{providerMeta.*}}.
 
 Mapping rules:
-- Use taskKind chat/prompt_refine for text, text_to_image/image_edit for image, text_to_video/image_to_video for video, text_to_audio/image_to_audio/transcribe for audio, and text_to_3d/image_to_3d for 3D.
+- Use taskKind chat/prompt_refine for text, text_to_image/image_edit for image, text_to_video/image_to_video for video, and text_to_audio/image_to_audio/transcribe for audio.
 - For image and video models, actively inspect the supplied evidence for both prompt-only and reference-input modes. Include every documented mode separately, but never infer a mode from the model kind alone.
 - Every reference-input mode must declare referenceParam and referenceShape (single or array): the request.params key and value shape that receive the reference URL.
 - create/query are plain HTTP declarations: method, path, optional headers/query/body, response_mapping and provider_meta_mapping.
-- response_mapping keys are oxlyc canonical names only: task_id, status, assets, image_url, video_url, model_url, text, error_message. Values are source response dot paths.
+- response_mapping keys are oxlyc canonical names only: task_id, status, assets, image_url, video_url, text, error_message. Values are source response dot paths.
 - Async APIs declare create plus query and statusMapping. Query may reference identifiers captured through provider_meta_mapping.
 - testParams must contain the smallest documented valid values for a cheap real verification.
 - Model parameters list documented user controls only (select/number/text/boolean), with safe defaults and options when documented.
@@ -47,6 +47,7 @@ Mapping rules:
 oxlyc supplies and locks the provider identity, model id, display label and billing kind. Return only that one model's parameters and modes in the structured contract requested by the schema.`;
 
 const defaultGenerate: StructuredGenerator = async (input) => {
+  const { generateObject, NoObjectGeneratedError } = await import("ai");
   try {
     const result = await generateObject({
       model: input.model,
@@ -156,17 +157,18 @@ function modelTokens(model: SelectedModel): string[] {
 
 function docsForModel(docs: readonly DocPage[], model: SelectedModel): DocPage[] {
   const tokens = modelTokens(model);
-  const kindWords: Record<SelectedModel["kind"], string[]> = {
+  const { kind } = model;
+  if (kind === "model3d") throw new Error("不支持此模型类型。");
+  const kindWords: Record<typeof kind, string[]> = {
     text: ["chat", "completion", "text"],
     image: ["image", "edit", "generation"],
     video: ["video", "generation"],
     audio: ["audio", "speech", "transcri"],
-    model3d: ["3d", "model"],
   };
   const scored = docs.map((doc, index) => {
     const haystack = `${doc.url}\n${doc.title || ""}\n${doc.text}`.toLowerCase();
     const tokenScore = tokens.reduce((score, token) => score + (haystack.includes(token) ? 12 : 0), 0);
-    const kindScore = kindWords[model.kind].reduce((score, word) => score + (haystack.includes(word) ? 4 : 0), 0);
+    const kindScore = kindWords[kind].reduce((score, word) => score + (haystack.includes(word) ? 4 : 0), 0);
     const apiScore = /openapi|swagger|api.reference|\/docs?\/|developer/.test(haystack) ? 5 : 0;
     const noisePenalty = /privacy.policy|terms.of.service|cookie.policy/.test(haystack) ? 20 : 0;
     return { doc, index, score: tokenScore + kindScore + apiScore - noisePenalty };

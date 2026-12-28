@@ -51,7 +51,7 @@ export class CanvasCallGuard {
       if (this.busy > 1 || this.last !== before) { this.last = undefined; return result }
       const response = result.content?.[0]?.text ?? ''
       const rejected = result.isError || /^\{"status":"(?:blocked|rejected|invalid_arguments)"/u.test(response)
-      const repeatedRead = reads.has(operation) ||
+      const repeatedRead = reads.has(operation) || operation === 'oxlyc_drama_analysis' && action === 'missing_images' ||
         (operation === 'oxlyc_drama_analysis' || operation === 'oxlyc_asset_prompt_rewrite') &&
         ['next','material','read_card','read'].includes(String(action))
       if (!rejected && (!repeatedRead || !response || result.content?.some(c => c.type !== 'text'))) {

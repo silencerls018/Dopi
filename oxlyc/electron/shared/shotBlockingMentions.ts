@@ -1,36 +1,34 @@
 import { videoAssetReferenceRange } from './assetReferenceName'
 import { decodePromptMentionUrl } from './drama/cardReference'
+import { videoReferenceListRanges } from './drama/sceneAnchorReference'
 import { isBoundShotBlockingImage, shotBlockingLinksForCanvas, shotBlockingSourceTitle, type ShotBlockingLink } from './shotBlockingLinks'
 import { describeShotBlockingImage } from './shotBlockingDescription'
-import { shotBlockingResultCue, submittedShotBlockingColors } from './shotBlockingResultCue'
-import { formatShotBlockingCue } from './shotBlockingDraft'
+import { shotBlockingResultCue, snapshotShotBlockingCue, submittedShotBlockingColors } from './shotBlockingResultCue'
+import { formatShotBlockingCue, type ShotBlockingCue } from './shotBlockingDraft'
+import { integrateShotBlocking, separateShotHeadings } from './shotBlockingContinuity'
 import { isDeferredShotDrawing, resumeDeferredShotBlocking } from './shotBlockingDeferredSync'
+import { layoutShotDiagramSection, previousDiagramNote, shotDiagramInstruction, shotDiagramMarkerNote, shotDiagramRoleAfterMention, type ShotDiagramRole as Role } from './shotDiagramInstruction'
+export { shotDiagramMarkerInstruction, withShotDiagramSpatialInstruction } from './shotDiagramInstruction'
 
 type MentionNode = { id:string; kind:string; title?:string; prompt?:string; meta?:Record<string,unknown>; result?:unknown; history?:unknown; references?:unknown; locked?:boolean }
-type Role = 'start' | 'end' | 'both' | 'moment'
-export type ShotBlockingMentionRow = { role:Role; imageId:string; title:string; sourceTitle?:string; url:string; resultId:string; legend?:string; colorCaption?:string; description?:string }
+export type ShotBlockingMentionRow = {
+  role:Role; imageId:string; title:string; sourceTitle?:string; url:string; resultId:string
+  legend?:string; colorCaption?:string; description?:string; cue?: ShotBlockingCue; edited?: boolean
+}
 const labels: Record<Role,string> = {start:'起始站位图',end:'结束站位图',both:'起止站位图',moment:'镜中站位图'}
 const physicalUrl = (value:unknown):value is string => typeof value==='string' && /^(?:oxlyc-local:\/\/asset\/|https?:\/\/|file:\/\/)/iu.test(value)
 const legacyReferenceNote = '（仅供人物位置参考）'
-export const shotDiagramMarkerInstruction = '图中的人物线色、姓名、手绘线条和箭头均为辅助标记，不属于真实场景，最终视频中不得出现。'
-const diagramCaptionNote = '这张图片只用于说明人物站位。' + shotDiagramMarkerInstruction + '角色沿用原造型。'
-
-export function withShotDiagramSpatialInstruction(prompt:string):string {
-  if (prompt.includes(shotDiagramMarkerInstruction)) return prompt
-  const nl=prompt.includes('\r\n')?'\r\n':'\n'
-  return prompt+(prompt && !prompt.endsWith('\n')?nl:'')+'站位参考图只用于说明人物位置、朝向与走位。'+shotDiagramMarkerInstruction+'角色沿用原造型。'
-}
 
 export function explicitShotDiagramReferences(prompt:string, known?:ReadonlySet<string>) {
-  const range=videoAssetReferenceRange(prompt)
   const selected:{url:string; role?:Role}[]=[]
-  if (!range) return selected
-  for (const line of prompt.slice(range.start,range.end).split(/\r?\n/u)) {
+  const sections = videoReferenceListRanges(prompt).map(range=>prompt.slice(range.start,range.end))
+  for (const line of sections.join('\n').split(/\r?\n/u)) {
     for (const token of line.matchAll(/@\[asset:([^\]\r\n]+)\]/gu)) {
       const url=decodePromptMentionUrl(token[1])
       if (!physicalUrl(url) || (known && !known.has(url))) continue
       const label=line.slice(0,token.index).trimEnd().replace(/[：:]$/u,'').trim()
-      const role=(Object.keys(labels) as Role[]).find(key=>labels[key]===label)
+      const role=shotDiagramRoleAfterMention(line.slice(token.index + token[0].length))
+        ?? (Object.keys(labels) as Role[]).find(key=>labels[key]===label)
       selected.push({url,role})
     }
   }
@@ -81,7 +79,7 @@ function fileRow(image:MentionNode,result:{id:string;url:string},role:Role,title
   const sourceTitle=image.title || '站位'
   return {role,imageId:image.id,title:title || sourceTitle,sourceTitle,url:result.url,resultId:result.id,
     ...(legend && {legend}),...(colorCaption && {colorCaption:colorCaption+'。'}),
-    ...(cue && {description:scope+describeShotBlockingImage(cue,role==='both' && !own?'start':role,edited)})}
+    ...(cue && {cue, edited, description:scope+describeShotBlockingImage(cue,role==='both' && !own?'start':role,edited)})}
 }
 
 export function rowsForLink(link:ShotBlockingLink, byId:Map<string,MentionNode>, ownImage?:MentionNode) {
@@ -149,7 +147,7 @@ export function shotBlockingMentionRows(video:MentionNode,nodes:readonly Mention
   return [...rows,...prior.filter(row=>!available.has(row.url))].filter(row=>sent.urls.includes(row.url))
 }
 
-const diagramLine=/\r?\n[ \t]*(?:起始|结束|起止|镜中)站位图：@\[asset:[^\]\r\n]+\][^\r\n]*/gu
+const diagramLine=/\r?\n[ \t]*(?:(?:起始|结束|起止|镜中)站位图：)?@\[asset:[^\]\r\n]+\][^\r\n]*/gu
 const managedMissingLine=/\r?\n(?:起始|结束|起止)站位（待补参考图）：[^\r\n]*(?=\r?$)/gmu
 export function missingShotBlockingEndpointLine(video: {meta?:Record<string,unknown>}): string {
   const endpoints=video.meta?.shotBlockingEndpoints as {startVideoId?:unknown;endVideoId?:unknown;note?:string} | undefined
@@ -158,13 +156,40 @@ export function missingShotBlockingEndpointLine(video: {meta?:Record<string,unkn
   const phase=endpoints.startVideoId===null ? (endpoints.endVideoId===null ? '起止':'起始') : endpoints.endVideoId===null ? '结束':''
   return phase && note ? phase+'站位（待补参考图）：'+note : ''
 }
+function diagramChip(row:ShotBlockingMentionRow) {
+  return '@[asset:'+encodeURIComponent(row.url)+']'
+}
+
 function captionWithDetails(row:ShotBlockingMentionRow, details:string, note:string) {
-  return labels[row.role]+'：@[asset:'+encodeURIComponent(row.url)+'] '+details+note
+  return labels[row.role]+'：'+diagramChip(row)+' '+details+note
+}
+
+function diagramIntro(row:ShotBlockingMentionRow) {
+  return diagramChip(row)+' '+shotDiagramInstruction(row.role)
 }
 
 export function shotBlockingMentionLine(row:ShotBlockingMentionRow, legacy = false) {
   return legacy ? captionWithDetails(row,row.title+(row.legend?'，'+row.legend:''),legacyReferenceNote)
-    : captionWithDetails(row,row.description || row.colorCaption || '',diagramCaptionNote)
+    : diagramIntro(row)+(row.description || row.colorCaption || '')+shotDiagramMarkerNote
+}
+
+function compactCaption(row: ShotBlockingMentionRow) {
+  return diagramIntro(row) + (row.legend ? row.legend + '。' : '')
+}
+
+export function mergeReferenceContinuity(prompt: string, video: MentionNode, own: MentionNode | undefined,
+  rows: readonly ShotBlockingMentionRow[], stagedCue?: ShotBlockingCue) {
+  if (!prompt.includes('场景与动作连续性')) return
+  const cue = stagedCue ?? (own && snapshotShotBlockingCue(own))
+  const saved = video.meta?.shotBlockingCueLine
+  const line = cue && formatShotBlockingCue(cue)
+  const draftLine = !saved || line === saved ? line : cue && saved === formatShotBlockingCue(cue,true) ? saved : undefined
+  return integrateShotBlocking(prompt, {
+    previous: video.meta?.shotBlockingContinuity, draftLine,
+    cue, revised: !!stagedCue,
+    diagrams: rows.map(row => ({ role: row.role, cue: row.cue, edited: row.edited, imageId:row.imageId, resultId:row.resultId,
+      caption: shotBlockingMentionLine(row), compact: compactCaption(row) })),
+  })
 }
 
 /** Only an exact machine-written caption ties an editable line to the generated file. */
@@ -173,6 +198,9 @@ function generatedCaptions(rows:readonly ShotBlockingMentionRow[]) {
   for (const row of rows) {
     const line=shotBlockingMentionLine(row)
     upgrades.set(line,line)
+    upgrades.set(compactCaption(row),compactCaption(row))
+    upgrades.set(captionWithDetails(row,row.description || row.colorCaption || '',previousDiagramNote),line)
+    upgrades.set(captionWithDetails(row,row.legend ? row.legend+'。' : '','').trimEnd(),compactCaption(row))
     upgrades.set(captionWithDetails(row,row.description || row.colorCaption || '',legacyReferenceNote),line)
     for (const title of new Set([row.title,row.sourceTitle || row.title])) {
       const old={...row,title}
@@ -186,8 +214,7 @@ function generatedCaptions(rows:readonly ShotBlockingMentionRow[]) {
 
 export function upgradeShotBlockingMentionSection(section:string, rows:readonly ShotBlockingMentionRow[]) {
   const generated=generatedCaptions(rows)
-  for (const row of rows) if (row.description || row.colorCaption)
-    generated.set('@[asset:'+encodeURIComponent(row.url)+']',shotBlockingMentionLine(row))
+  for (const row of rows) generated.set(diagramChip(row),shotBlockingMentionLine(row))
   return section.replace(/[^\r\n]+/gu,line=>generated.get(line) ?? line)
 }
 
@@ -199,32 +226,35 @@ export function shotBlockingReferenceRemoval(video:MentionNode,nodes:readonly Me
   const before=video.prompt ?? ''
   const range=videoAssetReferenceRange(before)
   const generated=generatedCaptions([row])
-  const prompt=range ? before.slice(0,range.start) + before.slice(range.start,range.end).replace(diagramLine,
+  const start=range && before[range.start-1]==='\r' ? range.start-1 : range?.start
+  const prompt=range ? before.slice(0,start) + before.slice(start,range.end).replace(diagramLine,
     line=>generated.has(line.trim()) ? '' : line) + before.slice(range.end) : before
   const removed=Array.isArray(video.meta.shotBlockingRemovedReferenceUrls) ? video.meta.shotBlockingRemovedReferenceUrls : []
-  return {prompt,meta:{...video.meta,shotBlockingRemovedReferenceUrls:[...new Set([...removed,url])]}}
+  return {prompt:layoutShotDiagramSection(prompt),meta:{...video.meta,shotBlockingRemovedReferenceUrls:[...new Set([...removed,url])]}}
 }
 export function promptWithShotBlockingMentions(prompt:string,rows:readonly ShotBlockingMentionRow[],missingLine?:string,previousRows:readonly ShotBlockingMentionRow[]=[]):string {
-  const nl=prompt.includes('\r\n')?'\r\n':'\n'
   const range=videoAssetReferenceRange(prompt)
   if (!range) {
     const lines=rows.map(row=>shotBlockingMentionLine(row))
     if (missingLine) lines.push(missingLine)
-    return lines.length ? prompt+(prompt && !prompt.endsWith('\n')?nl:'')+'[素材引用]'+nl+lines.join(nl) : prompt
+    return layoutShotDiagramSection(prompt,lines)
   }
   const start=prompt[range.start-1]==='\r' ? range.start-1 : range.start
   const section=upgradeShotBlockingMentionSection(prompt.slice(start,range.end),rows)
   // Include a managed line's leading newline so repeated writes preserve all authored spacing.
   const generated=generatedCaptions([...rows,...previousRows])
   const cleaned=section.replace(diagramLine,line=>generated.has(line.trim()) ? '' : line).replace(managedMissingLine,'')
-  const pinned=new Set(explicitShotDiagramReferenceUrls('[素材引用]'+cleaned,rows.map(row=>row.url)))
+  const base=prompt.slice(0,start)+cleaned+prompt.slice(range.end)
+  const pinned=new Set(explicitShotDiagramReferenceUrls(base,rows.map(row=>row.url)))
   const lines=rows.filter(row=>!pinned.has(row.url)).map(row=>shotBlockingMentionLine(row))
   if (missingLine) lines.push(missingLine)
-  const insertAt=cleaned.trimEnd().length
-  return prompt.slice(0,start)+cleaned.slice(0,insertAt)+(lines.length?nl+lines.join(nl):'')+cleaned.slice(insertAt)+prompt.slice(range.end)
+  return layoutShotDiagramSection(base,lines)
 }
 
-export function syncShotBlockingMentions<T extends MentionNode>(nodes:T[], options:{upgradeExistingOnly?:boolean}={}):T[] {
+export function syncShotBlockingMentions<T extends MentionNode>(nodes:T[], options:{
+  upgradeExistingOnly?:boolean
+  stagedCues?: ReadonlyMap<string,ShotBlockingCue>
+}={}):T[] {
   const deferred = resumeDeferredShotBlocking(nodes)
   nodes = deferred.nodes
   if (!nodes.some(n=>n.kind==='video' && n.meta?.shotBlockingReferenceMentions===true && !n.locked)) return nodes
@@ -235,9 +265,9 @@ export function syncShotBlockingMentions<T extends MentionNode>(nodes:T[], optio
   const updated=nodes.map(node=>{
     const link=links.get(node.id)
     if (!link || node.locked || node.meta?.shotBlockingReferenceMentions!==true) return node
-    const before=node.prompt || ''
     const image=owned.get(node.id)
     if (image && isDeferredShotDrawing(image)) return node
+    const before=separateShotHeadings(node.prompt || '')
     const rows=rowsForLink(selectedShotBlockingLink(node,link,byId,image),byId,image)
     let prompt:string
     if (options.upgradeExistingOnly && !deferred.resumed.has(node.id)) {
@@ -250,8 +280,15 @@ export function syncShotBlockingMentions<T extends MentionNode>(nodes:T[], optio
         const at=updated.trimEnd().length
         updated=updated.slice(0,at)+(before.includes('\r\n')?'\r\n':'\n')+missing+updated.slice(at)
       }
-      prompt=before.slice(0,range.start)+updated+before.slice(range.end)
+      prompt=layoutShotDiagramSection(before.slice(0,range.start)+updated+before.slice(range.end))
     } else prompt=promptWithShotBlockingMentions(before,rows,missingShotBlockingEndpointLine(node),previousFileRows(before,link,byId,image,true))
+    const staged = deferred.resumed.get(node.id) ?? options.stagedCues?.get(node.id)
+    const integrated = mergeReferenceContinuity(prompt, node, image, rows, staged)
+    if (integrated) {
+      if (integrated.prompt === node.prompt && JSON.stringify(integrated.parts) === JSON.stringify(node.meta.shotBlockingContinuity)) return node
+      changed = true
+      return { ...node, prompt: integrated.prompt, meta: { ...node.meta, shotBlockingContinuity: integrated.parts } }
+    }
     // The original per-shot paragraph predates file captions. Replace it only if the same file
     // already describes this shot (and its moves) and the user has left the generated text intact.
     const own=owned.get(node.id)
@@ -259,7 +296,8 @@ export function syncShotBlockingMentions<T extends MentionNode>(nodes:T[], optio
     const saved=node.meta?.shotBlockingCueLine
     if (own && ownRow?.description && rows.every(row=>row.description) && typeof saved==='string' && prompt.includes(shotBlockingMentionLine(ownRow))) {
       const cue=shotBlockingResultCue(own,{id:ownRow.resultId,url:ownRow.url},byId)
-      if (cue && (!cue.appliesTo || ownRow.description.includes(cue.appliesTo)) && saved===formatShotBlockingCue(cue)) {
+      if (cue && (!cue.appliesTo || ownRow.description.includes(cue.appliesTo)) &&
+          (saved===formatShotBlockingCue(cue) || saved===formatShotBlockingCue(cue,true))) {
         const range=videoAssetReferenceRange(prompt)
         if (range) {
           const section=prompt.slice(range.start,range.end).replace(/\r?\n[^\r\n]*/gu,line=>line.trimStart()===saved ? '' : line)

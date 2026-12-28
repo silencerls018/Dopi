@@ -61,6 +61,36 @@ describe('stop and send on a resumable native connection', () => {
     expect(run).toHaveBeenCalledOnce()
   })
 
+  it('never substitutes a stop action on a connector with no verified restart or with one-off context', async () => {
+    for (const options of [{ agent: 'qoder' as const }, { chatDraft: '原有草稿' }, { skills: [{ id: 'one', name: 'Skill', path: 'skill' }] }]) {
+      const f = fixture()
+      await runInterruptibleTurn(async turn => {
+        turn.onPromptSubmitted?.()
+        return { text: '完成' }
+      }, { ...f.input, ...options })
+      expect(f.ready).not.toHaveBeenCalled()
+    }
+  })
+  it('disables arbitrary follow-ups in a scoped execution', async () => {
+    const f = fixture()
+    await runInterruptibleTurn(async turn => {
+      expect(turn.onSteerReady).toBeUndefined()
+      return { text: '完成' }
+    }, { ...f.input, scope: 'drama' })
+  })
+  it('does not confirm an unsubmitted replacement just because the adapter returned', async () => {
+    const f = fixture()
+    const result = runInterruptibleTurn(async turn => {
+      if (turn.message === '原任务') {
+        turn.onPromptSubmitted?.()
+        await new Promise<void>(resolve => turn.signal.addEventListener('abort', () => resolve(), { once: true }))
+        turn.signal.throwIfAborted()
+      }
+      return { text: '' }
+    }, f.input)
+    const sent = f.interrupt()('row', '补充')
+    await Promise.all([expect(result).rejects.toThrow('提交确认'), expect(sent).rejects.toThrow('提交确认')])
+  })
   it('keeps native steering when the transport supports it', async () => {
     const f = fixture()
     const direct: NativeCanvasSteer = vi.fn()

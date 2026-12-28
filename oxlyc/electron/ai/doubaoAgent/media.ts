@@ -66,13 +66,13 @@ async function downloadMedia(url: string, kind: NativeMediaKind) {
 
 export async function runDoubaoMedia({ projectId, ...input }: Omit<DoubaoMediaInput, 'previousTurn'> & { projectId: string }) {
   input.signal.throwIfAborted();
-  const referenceKeys = [
+  const legacyReferenceKeys = [
     ...(input.referenceImages ?? []).map(file => 'image:' + file.sha256),
     ...(input.referenceVideos ?? []).map(file => 'video:' + file.sha256),
     ...(input.referenceAudios ?? []).map(file => 'audio:' + file.sha256),
   ];
   const result = await inDoubaoProjectChat(
-    { projectId, expectedAccount: input.expectedAccount, signal: input.signal, referenceKeys },
+    { projectId, expectedAccount: input.expectedAccount, signal: input.signal, legacyReferenceKeys },
     (previousTurn, remember) => submitDoubaoMedia({ ...input, previousTurn,
       onSubmitted: (conversationId, turn, proof) => {
         if (turn?.conversationId === conversationId) remember?.(turn);

@@ -12,7 +12,7 @@ export function WorkbenchTitlebarActions({
   onRevealTaskNode?: (nodeId: string) => void
   projectId?: string | null
   projectName?: string
-}): JSX.Element {
+}): React.JSX.Element {
   return (
     <div className="app-no-drag inline-flex h-full shrink-0 items-center gap-0.5 px-1">
       <ProjectTaskResetButton projectId={projectId} projectName={projectName} />

@@ -22,7 +22,7 @@ export type NodeInputCandidate = {
   mediaKind?: "image" | "video";
 };
 /** kind="unsupported"：识别得出是输出节点，但产物类型（3D/音频/矢量）oxlyc 存不下 → 明着标缺口（D4），不硬塞成图。 */
-export type OutputNodeCandidate = { nodeId: string; classType: string; kind: "image" | "video" | "model3d" | "unsupported" };
+export type OutputNodeCandidate = { nodeId: string; classType: string; kind: "image" | "video" | "unsupported" };
 export type WorkflowNumericParam = { nodeId: string; inputKey: string; paramKey: string; label: string; default: number };
 export type WorkflowParamType = "number" | "text" | "boolean";
 export type WorkflowParamBinding = {
@@ -42,7 +42,7 @@ export type WorkflowBinding = {
   /** 源视频输入（补帧/视频超分/视频去背景这类「视频进视频出」的工作流入口）。
    *  → {{request.params.source_video_url}}（comfyui-upload 传进 ComfyUI 后是它自己的文件名）。 */
   sourceVideoNodeId?: string; sourceVideoInputKey?: string;
-  outputNodeId?: string; outputKind?: "image" | "video" | "model3d";
+  outputNodeId?: string; outputKind?: "image" | "video";
   numeric?: WorkflowNumericParam[];                       // 旧字段：兼容已保存 workflow
   params?: WorkflowParamBinding[];                        // → {{request.params.comfy_X}}
 };
@@ -57,7 +57,7 @@ export type WorkflowAnalysis = {
 };
 
 export type ParamControl = { key: string; label: string; type: WorkflowParamType | "select"; default: number | string | boolean; options?: string[] };
-export type ImportedWorkflow = { templatedGraph: ComfyGraph; parameters: ParamControl[]; kind: "image" | "video" | "model3d"; taskKind: "text_to_image" | "image_edit" | "text_to_video" | "image_to_video" | "text_to_3d" | "image_to_3d" };
+export type ImportedWorkflow = { templatedGraph: ComfyGraph; parameters: ParamControl[]; kind: "image" | "video"; taskKind: "text_to_image" | "image_edit" | "text_to_video" | "image_to_video" };
 export type ComfyWorkflowImportDraft = { text: string; binding: WorkflowBinding };
 /** (classType, inputKey) → 本机 combo 可选值（reconcile 顺手带出；导入/保存时烤进参数控件）。 */
 export type WorkflowEnumOption = { classType: string; inputKey: string; options: string[] };
@@ -83,12 +83,8 @@ const VIDEO_OUT_RE = /videocombine|savevideo|saveanimated|savewebp|savewebm|crea
 const SAVE_OUT_RE = /^(save|export)/i;
 /** 预览类也是输出（纯图工作流常只有 PreviewImage/MaskPreview，此前被判「无输出」整张图不可导入）。 */
 const IMAGE_OUT_RE = /saveimage|previewimage|maskpreview/i;
-/** 3D 网格输出——**oxlyc 支持 model3d 产物**（GenerationResultType 含它、runtime 读 model_url、
- *  画布 Model3DViewer 能转着看、runninghub3d 早有先例）。此前误标 unsupported 是错的，已纠正。 */
-const MODEL3D_OUT_RE = /saveglb|preview3d|save3d|savemesh/i;
-/** 真正还没通的产物类型：音频要动生成路由分叉（audioTaskRunner 是另一条同步链）、矢量图无对应类型。
- *  识别得出但明着标缺口（D4 诚实交付），绝不硬塞成图让用户拿到打不开的东西。 */
-const UNSUPPORTED_OUT_RE = /saveaudio|savesvg|savewav|saveflac/i;
+// Do not let unsupported outputs fall back to a generated image.
+const UNSUPPORTED_OUT_RE = /saveglb|savegltf|preview3d|save3d|savemesh|saveaudio|savesvg|savewav|saveflac/i;
 /**
  * 直接写在节点上的提示词键（云端 API 节点形态：prompt 就是节点自己的 widget，没有独立 CLIPTextEncode）。
  * 语料实测：154 张识别不出提示词的图里 112 张（73%）其实 prompt 字符串就摆在节点上——全部
@@ -370,7 +366,6 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): WorkflowAnalysis {
       }
     }
     if (VIDEO_OUT_RE.test(classType)) outputNodes.push({ nodeId, classType, kind: "video" });
-    else if (MODEL3D_OUT_RE.test(classType)) outputNodes.push({ nodeId, classType, kind: "model3d" });
     else if (IMAGE_OUT_RE.test(classType)) outputNodes.push({ nodeId, classType, kind: "image" });
     else if (UNSUPPORTED_OUT_RE.test(classType)) outputNodes.push({ nodeId, classType, kind: "unsupported" });
   }
@@ -401,21 +396,14 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): WorkflowAnalysis {
   // 类型上就把 unsupported 挡在建议之外（binding.outputKind 只有 image|video——typecheck 会拦住
   // 任何未来想把 unsupported 塞进绑定的改动，这正是结构保证而不是靠注释约束）。
   const usableOutputs = outputNodes.filter(
-    (o): o is OutputNodeCandidate & { kind: "image" | "video" | "model3d" } => o.kind !== "unsupported",
+    (o): o is OutputNodeCandidate & { kind: "image" | "video" } => o.kind !== "unsupported",
   );
-  // 优先级 video > model3d > image：3D 工作流常同时挂 PreviewImage（预览渲染图），成品是 .glb 那个。
   // 同类里再优先**真落盘的 Save/Export 节点**：CreateVideo 只是把帧序列装成 VIDEO 对象、不写文件，
   // 后面必须再接一个 SaveVideo 才有产物。按枚举序取第一个会挑中 CreateVideo（节点号更小），
   // 结果 oxlyc 去一个不产文件的节点上找产物 → 拉不回成片。MiniMax H3 官方模板正是 CreateVideo→SaveVideo。
-  const preferSaving = (list: typeof usableOutputs, kind: "image" | "video" | "model3d") =>
+  const preferSaving = (list: typeof usableOutputs, kind: "image" | "video") =>
     list.find((o) => o.kind === kind && SAVE_OUT_RE.test(o.classType)) ?? list.find((o) => o.kind === kind);
-  const suggestedOutput =
-    preferSaving(usableOutputs, "video") ??
-    preferSaving(usableOutputs, "model3d") ??
-    preferSaving(usableOutputs, "image") ??
-    usableOutputs.find((o) => o.kind === "video") ??
-    usableOutputs.find((o) => o.kind === "model3d") ??
-    usableOutputs[0];
+  const suggestedOutput = preferSaving(usableOutputs, "video") ?? preferSaving(usableOutputs, "image");
   // 建议数值参数：按优先序每个 inputKey 只取第一个（去重，clean）。
   const seenKey = new Set<string>();
   const suggestedNumeric: WorkflowNumericParam[] = [];
@@ -516,6 +504,14 @@ function setInput(graph: ComfyGraph, nodeId: string, inputKey: string, value: st
 /** 按绑定把 widget 值替成注参占位，产出 templated 图 + 参数控件 + kind + taskKind。
  *  enumOptions（可选，来自 reconcile）：文本型参数命中本机 combo → 烤成 select（画布下拉列真实文件名）。 */
 export function buildImportedWorkflow(graph: ComfyGraph, binding: WorkflowBinding, enumOptions?: WorkflowEnumOption[]): ImportedWorkflow {
+  const selected = binding.outputNodeId && graph[binding.outputNodeId];
+  const unsupported = (node: ComfyNode) => UNSUPPORTED_OUT_RE.test(node.class_type ?? "");
+  const nodes = Object.values(graph);
+  if ((binding.outputKind !== undefined && binding.outputKind !== "image" && binding.outputKind !== "video") ||
+    (selected && unsupported(selected)) || (nodes.some(unsupported) && !nodes.some(node =>
+      VIDEO_OUT_RE.test(node.class_type ?? "") || IMAGE_OUT_RE.test(node.class_type ?? "")))) {
+    throw new Error("导入工作流需要可用的图片或视频输出。");
+  }
   const templated: ComfyGraph = JSON.parse(JSON.stringify(graph)); // 深拷贝（纯 JSON 图），不改原图
   if (binding.promptNodeId && binding.promptInputKey) {
     setInput(templated, binding.promptNodeId, binding.promptInputKey, "{{request.prompt}}");
@@ -563,12 +559,9 @@ export function buildImportedWorkflow(graph: ComfyGraph, binding: WorkflowBindin
   // 只按「有没有图输入」分 image_to_video/text_to_video。这里硬造一个新枚举，会让画布算出的 kind
   // 与 mapping 登记的对不上 → 选不到 mapping → 直接报「没有可用模型」。所以视频走「参考视频」通道
   // （连一条视频边 → extras.referenceVideoUrls → electron 派生 source_video_url），kind 仍按图输入分桶。
-  const taskKind =
-    outputKind === "model3d"
-      ? hasFrameInput ? "image_to_3d" : "text_to_3d"   // 混元3D/Tripo/Rodin 多是「传一张图出模型」
-      : outputKind === "video"
-        ? hasFrameInput ? "image_to_video" : "text_to_video"
-        : hasFrameInput ? "image_edit" : "text_to_image";
+  const taskKind = outputKind === "video"
+    ? hasFrameInput ? "image_to_video" : "text_to_video"
+    : hasFrameInput ? "image_edit" : "text_to_image";
   return { templatedGraph: templated, parameters, kind: outputKind, taskKind };
 }
 
@@ -595,13 +588,10 @@ export function buildComfyImportModelMapping(
     method: "GET",
     path: "/history/{{providerMeta.task_id}}",
     response_transform: "comfyui-history",
-    // 各类产物读各自的键（runtime 的 mappedAssetValues 认 image_url/video_url/model_url）。
     response_mapping:
       imported.kind === "video"
         ? { video_url: "video_url", error_message: "error" }
-        : imported.kind === "model3d"
-          ? { model_url: "model_url", error_message: "error" }
-          : { image_url: "image_url", error_message: "error" },
+        : { image_url: "image_url", error_message: "error" },
   };
   return {
     model: {
@@ -630,7 +620,7 @@ export function importComfyWorkflow(
   payload: { text: string; binding: WorkflowBinding; labelZh: string; modelKey: string; enumOptions?: WorkflowEnumOption[]; vendorKey?: string },
   upsertModel: (model: Record<string, unknown>) => void,
   upsertMapping: (mapping: Record<string, unknown>) => void,
-): { modelKey: string; kind: "image" | "video" | "model3d"; taskKind: string } {
+): { modelKey: string; kind: "image" | "video"; taskKind: string } {
   const graph = parseComfyApiWorkflow(payload.text);
   const built = buildImportedWorkflow(graph, payload.binding, payload.enumOptions);
   const { model, mapping } = buildComfyImportModelMapping(built, {

@@ -6,8 +6,9 @@ import { ASSET_PROMPT_REWRITE_METHOD } from '../shared/assetPromptRewriteTool'
 import { SCENE_BLOCKING_METHOD } from '../shared/sceneBlockingTool'
 import { canvasWritingSelection, captureCanvasBreakdown, listCanvasScriptAttachments } from './canvasAssistantScope'
 import { canvasBreakdownSource, namedInCommand, sourceRequired } from './canvasBreakdownSource'
-import { usesChatScript, type BreakdownSource } from './canvasBreakdownRequest'
+import { canvasChoiceAnswer, usesChatScript, type BreakdownSource } from './canvasBreakdownRequest'
 import type { AnalysisAttachmentSource } from '../dramaAssets/analysisSource'
+import { designPair, followsDesignPair, wantsDesignPair } from '../shared/drama/designSources'
 
 export const DRAMA_BOT_MCP_PATH = '/mcp/project-drama'
 export const CANVAS_BOT_MCP_PATH = '/mcp/project-canvas'
@@ -36,15 +37,17 @@ function verifyProjectToken(token: string, secret: string | null, audience: stri
 
 type BreakdownTurn = ReturnType<typeof captureCanvasBreakdown>
 
-async function readScript(params: Record<string, unknown>, turn: BreakdownTurn) {
-  const { readCanvasAnalysisAttachment } = await import('./canvasAttachmentReader')
+async function readScript(params: Record<string, unknown>, turn: BreakdownTurn, designId?: string) {
+  const reader = await import('./canvasAttachmentReader')
   try {
-    return await readCanvasAnalysisAttachment(params)
+    return designId ? await reader.readCanvasAnalysisBundle(params, String(params.attachmentId), [designId])
+      : await reader.readCanvasAnalysisAttachment(params)
   } catch (error) {
     turn.assertActive()
     if (error instanceof CanvasOperationRejected) throw error
     // No project operation has run. Never expose a local file path to the model.
     const missing = (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
+    if (designId) throw new CanvasOperationRejected('无法同时读取剧本和美术资料。请检查两份附件，尚未开始拆解。', 'analysis_source_missing')
     throw new CanvasOperationRejected(missing ? '项目中已找不到指定的剧本附件。' :
       '无法读取指定剧本的正文，请核对文件格式和文件是否可用。', 'analysis_source_missing')
   }
@@ -70,9 +73,26 @@ async function analyzeProjectScript(root: string, projectId: string, params: Rec
   const request = turn?.publication.request
   const run = (args = params, source?: AnalysisAttachmentSource) =>
     runProjectDramaAnalysis(root, projectId, args, !!turn, source,
-      turn && { assertActive: turn.assertActive, command: request?.scopeCommand ?? request?.command })
+      turn && { assertActive: turn.assertActive, command: request?.scopeCommand ?? request?.command,
+        rescanId: turn.publication.rescanId, ...turn.publication.policy })
   if (params.action !== 'start') return run()
   let verified: AnalysisAttachmentSource | undefined
+  const command = canvasChoiceAnswer(turn?.command || request?.command || '')
+  if (turn && !request?.script && !request?.sourceNodeId && !request?.sources?.some(item => item.sourceNodeId) &&
+      (wantsDesignPair(command) || followsDesignPair(command))) {
+    const batch = listCanvasScriptAttachments(params, turn.hasAttachments ? 'current' : 'prior')
+    const pair = designPair(batch)
+    if (pair?.main.attachmentId && pair.design.attachmentId) {
+      const primary = /(?:以|用|按)([^，。；\r\n]{1,190})(?:为主|作主稿)/u.exec(command)?.[1]
+      if (primary && namedInCommand(primary, batch).includes(pair.design)) return sourceRequired(batch)
+      const attachmentId = pair.main.attachmentId
+      params = { ...params, attachmentId }
+      delete params.sourceCanvasId
+      delete params.sourceNodeId
+      verified = await readScript(params, turn, pair.design.attachmentId)
+      verified.designBrief = [verified.designBrief, command.length <= 1600 && command].filter(Boolean).join('\n')
+    }
+  }
   if (turn && request) {
     // Old tool schemas may supply a writer or a stale source. Rebuild the
     // choice from the user's message and this turn's readable documents.
@@ -89,7 +109,8 @@ async function analyzeProjectScript(root: string, projectId: string, params: Rec
     const useReviewed = turn.direct && !turn.hasAttachments && !uploaded.length && prior.length > 0 &&
       !request.script && !request.sources && usesChatScript(request.command)
     const current = useReviewed ? prior : uploaded
-    let selected = canvasBreakdownSource(request, current, useReviewed ? [] : prior)
+    let selected = verified ? { attachmentId: verified.attachmentId, title: verified.title }
+      : canvasBreakdownSource(request, current, useReviewed ? [] : prior)
     if (selected && 'status' in selected) {
       if (request.sources || request.script) return selected
       // Collapsing a group must still satisfy the user's filename/ordinal.
@@ -175,6 +196,12 @@ export async function invokeProjectDrama(projectId: string, method: string, para
     const { runBlockingTool } = await import('../sceneBlocking/toolService')
     return runBlockingTool(root, projectId, params)
   }
+  if (params.action === 'missing_images') {
+    if (!turn) throw new Error('请在当前项目画布预览缺图清单。')
+    turn.assertActive()
+    const { missingPreview } = await import('../dramaAssets/missingPreview')
+    return { ...missingPreview(root, projectId), guide: '只列当前缺图数量和预览入口。用户核对后在资产库提交，未生成图片。' }
+  }
   let result = await analyzeProjectScript(root, projectId, params, turn)
   if (result.status === 'source_required') {
     turn?.assertActive()
@@ -190,7 +217,8 @@ export async function invokeProjectDrama(projectId: string, method: string, para
     turn.assertActive()
     try {
       result = await runProjectDramaAnalysis(root, projectId,
-        { action: 'publish', taskId: result.taskId, revision: result.revision }, true, undefined, turn)
+        { action: 'publish', taskId: result.taskId, revision: result.revision }, true, undefined,
+        { assertActive: turn.assertActive, ...turn.publication.policy })
       turn.publication.delivered()
     } catch (error) {
       turn.assertActive()
@@ -200,6 +228,10 @@ export async function invokeProjectDrama(projectId: string, method: string, para
       result = { ...result, publicationError: reason, deliveryStatus: '清单已保存，尚未入库。' + reason,
         guide: '保留这份清单，不要重拆或重复交稿。只说明未入库原因并给出资产库入口。' }
     }
+  }
+  if (turn && result.status === 'published' && turn.publication.policy.missingImages) {
+    const { missingPreview } = await import('../dramaAssets/missingPreview')
+    result = { ...result, ...missingPreview(root, projectId), guide: '告知实际入库结果、保图和缺图数量，附上 missingPreviewLink。尚未出图。' }
   }
   const taskId = 'taskId' in result && typeof result.taskId === 'string' ? result.taskId : undefined
   return { ...result, libraryLink: '[打开全剧资产库](' + dramaLibraryLink(projectId, result.status === 'published' ? undefined : taskId) + ')' }

@@ -14,11 +14,9 @@ const profileKinds = [
   "text_to_audio",
   "image_to_audio",
   "transcribe",
-  "text_to_3d",
-  "image_to_3d",
 ] as const satisfies readonly ProfileKind[];
 
-const billingKinds = ["text", "image", "video", "audio", "model3d"] as const satisfies readonly BillingModelKind[];
+const billingKinds = ["text", "image", "video", "audio"] as const satisfies readonly BillingModelKind[];
 const allowedMethods = new Set(["GET", "POST", "PUT", "PATCH"]);
 const allowedTemplateRoots = new Set(["user_api_key", "model", "request", "providerMeta"]);
 const forbiddenObjectPathParts = new Set(["__proto__", "prototype", "constructor"]);
@@ -28,11 +26,10 @@ const allowedResponseMappingKeys = new Set([
   "assets",
   "image_url",
   "video_url",
-  "model_url",
   "text",
   "error_message",
 ]);
-const referenceTaskKinds = new Set<ProfileKind>(["image_edit", "image_to_video", "image_to_audio", "image_to_3d"]);
+const referenceTaskKinds = new Set<ProfileKind>(["image_edit", "image_to_video", "image_to_audio"]);
 
 const httpOperationSchema = z
   .object({
@@ -97,7 +94,7 @@ export const adapterModelContractSchema: z.ZodType<Pick<AdapterModelDraft, "para
     modes: adapterModesSchema,
   });
 
-const adapterDraftSchema: z.ZodType<ProviderAdapterDraft> = z
+const adapterDraftSchema = z
   .object({
     provider: z
       .object({
@@ -136,9 +133,9 @@ const adapterDraftSchema: z.ZodType<ProviderAdapterDraft> = z
       .min(1)
       .max(256),
   })
-  .strict();
+  .strict() satisfies z.ZodType<ProviderAdapterDraft>;
 
-const taskKindToModelKind: Record<ProfileKind, BillingModelKind> = {
+const taskKindToModelKind: Record<(typeof profileKinds)[number], BillingModelKind> = {
   chat: "text",
   prompt_refine: "text",
   image_to_prompt: "text",
@@ -149,8 +146,6 @@ const taskKindToModelKind: Record<ProfileKind, BillingModelKind> = {
   text_to_audio: "audio",
   image_to_audio: "audio",
   transcribe: "audio",
-  text_to_3d: "model3d",
-  image_to_3d: "model3d",
 };
 
 function assertSafePath(path: string, providerBaseUrl: string): void {
@@ -285,9 +280,7 @@ export function validateProviderAdapterDraft(
           ? ["assets", "image_url"]
           : model.kind === "video"
             ? ["assets", "video_url"]
-            : model.kind === "model3d"
-              ? ["assets", "model_url"]
-              : ["assets"];
+            : ["assets"];
         if (!accepted.some((key) => resultKeys.has(key))) {
           throw new Error(`Mode ${model.modelKey}/${mode.taskKind} requires a media result mapping`);
         }

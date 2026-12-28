@@ -1,3 +1,4 @@
+import { chatText } from '../../../../electron/shared/canvasChatCopy'
 import { ASSET_PROMPT_REWRITE_TOOL } from '../../../../electron/shared/assetPromptRewriteTool'
 import { dramaLibraryLink, dramaPromptPreviewLink } from '../../../../electron/shared/dramaAnalysisTool'
 import { promptReceiptInput } from '../../../../electron/shared/drama/promptReceipt'
@@ -50,14 +51,14 @@ export function promptReceiptRecall(input: TaskInput): LocalTask | undefined {
   if (!saves) return
   const { projectId, text } = input
   const preview = saves.some(a => a.promptPreview)
-  const libraryLink = '[打开全剧资产库](' + dramaLibraryLink(projectId) + ')'
-  const link = preview ? '[查看待审核候选](' + dramaPromptPreviewLink(projectId) + ')' : libraryLink
+  const libraryLink = chatText('[打开全剧资产库](', '[Open project asset library](') + dramaLibraryLink(projectId) + ')'
+  const link = preview ? chatText('[查看待审核候选](', '[Review candidates](') + dramaPromptPreviewLink(projectId) + ')' : libraryLink
   return async ({ cancelled, report }) => {
     const api = getDesktopBridge()?.dramaAssets
-    if (!api || preview && !api.readWritingPreview) return '当前无法核对资产库原文。' + link
+    if (!api || preview && !api.readWritingPreview) return chatText('当前无法核对资产库原文。', 'Can’t verify the original library content.') + link
     const [{ document }, snapshot] = await Promise.all([loadDramaLibrary<LibraryDocument>(projectId),
       preview ? api.readWritingPreview(projectId, 'library') : undefined])
-    if (!document || cancelled()) return '当前无法核对这批提示词。' + link
+    if (!document || cancelled()) return chatText('当前无法核对这批提示词。', 'Can’t verify these prompts.') + link
     const library = ensureCharacterBases(document.library)
     const basis = await promptReviewBasis(library.title, document.skillSource?.script || document.importedScript || '')
     const { review } = restorePromptReview(snapshot?.value ?? null, {
@@ -75,11 +76,11 @@ export function promptReceiptRecall(input: TaskInput): LocalTask | undefined {
         : names.some(name => name.length >= 2 && normalize(text).includes(name))
     })
     const selected = inScope.length || ages.length ? inScope : cards
-    const heading = receipts.size ? '已按上次保存记录核对原文。' : '旧对话没有版本记录，以下仅为当前待审核候选。'
-    const complete = () => report({ id: crypto.randomUUID(), toolName: lookupTool, label: '核对资产库提示词原文', status: 'done' })
+    const heading = receipts.size ? chatText('已按上次保存记录核对原文。', 'Original text verified against the last save.') : chatText('旧对话没有版本记录，以下仅为当前待审核候选。', 'No version record for this chat. Showing current candidates only.')
+    const complete = () => report({ id: crypto.randomUUID(), toolName: lookupTool, label: chatText('核对资产库提示词原文', 'Check the original asset prompts'), status: 'done' })
     if (selected.length > 6) {
       complete()
-      return '这批有 ' + selected.length + ' 张卡，请指定卡名或造型，例如「查看某角色的提示词」。' + link
+      return chatText('这批有 ', 'This batch contains ') + selected.length + chatText(' 张卡，请指定卡名或造型，例如「查看某角色的提示词」。', ' cards. Specify a card or look by name.') + link
     }
     const blocks: string[] = []
     let hasPending = false
@@ -94,18 +95,18 @@ export function promptReceiptRecall(input: TaskInput): LocalTask | undefined {
       if (!pending && (!saved || !await matches(prompt, edit))) continue
       if (pending) hasPending = true
       const writer = pending ? review.writing?.profile : saved?.preview ? asset.writingProfile : undefined
-      const source = writer?.mode === 'builtin' ? '总表规则' : writer?.source
+      const source = writer?.mode === 'builtin' ? chatText('总表规则', 'Master sheet rules') : writer?.source
       const title = [asset.name, asset.variant && !asset.name.includes(asset.variant) && asset.variant,
-        pending ? '候选 · 待审核' : '资产卡 · 已保存', source].filter(Boolean).join(' · ')
+        pending ? chatText('候选 · 待审核', 'Candidate · Pending review') : chatText('资产卡 · 已保存', 'Asset card · Saved'), source].filter(Boolean).join(' · ')
       blocks.push('`' + label(title) + '`\n\n' + code(prompt) +
-        (edit && edit !== prompt ? '\n\n垫图编辑指令\n\n' + code(edit) : ''))
+        (edit && edit !== prompt ? chatText('\n\n垫图编辑指令\n\n', '\n\nReference image editing instructions\n\n') + code(edit) : ''))
     }
     if (cancelled()) return ''
     complete()
-    if (!blocks.length) return '没有找到能与上次保存记录对应的原文，可能已修改或移除。' + link
+    if (!blocks.length) return chatText('没有找到能与上次保存记录对应的原文，可能已修改或移除。', 'No original text matches the last save. It may have changed or been removed.') + link
     const destination = hasPending ? link : libraryLink
-    if (blocks.join('').length > 64_000) return '已找到对应版本，原文较长，请在资产库查看完整内容。' + destination
+    if (blocks.join('').length > 64_000) return chatText('已找到对应版本，原文较长，请在资产库查看完整内容。', 'Matching version found. Open the library to read the full text.') + destination
     const missing = blocks.length !== selected.length || ages.length > selected.length
-    return [heading, ...blocks, missing && '另有版本无法核实，仅列出已核对的原文。', destination].filter(Boolean).join('\n\n')
+    return [heading, ...blocks, missing && chatText('另有版本无法核实，仅列出已核对的原文。', 'Some versions could not be verified. Only verified originals are shown.'), destination].filter(Boolean).join('\n\n')
   }
 }

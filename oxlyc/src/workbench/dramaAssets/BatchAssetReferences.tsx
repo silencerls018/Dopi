@@ -1,3 +1,4 @@
+import { assetText } from './assetText'
 import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { IconPhotoStar, IconPhoto, IconPhotoPlus, IconUpload, IconUser } from '@tabler/icons-react'
@@ -51,8 +52,8 @@ function referenceViews(asset: DramaAsset, doc: LibraryDocument, overrides?: Dra
     const sources = submittedSources(record)
     return record.runReferences.flatMap((url, i) => sources[i]?.role === 'outfit' ? [] : [{
       sourceId: record.runTurnaroundSource ? asset.id : sources[i]?.sourceId,
-      sourceName: record.runTurnaroundSource ? '角色三视图底图' : sources[i]?.sourceName || '任务参考图',
-      url, state: '原任务已使用',
+      sourceName: record.runTurnaroundSource ? assetText('角色三视图底图') : sources[i]?.sourceName || assetText('任务参考图'),
+      url, state: assetText('原任务已使用'),
     }])
   }
   return dramaReferenceInputs(asset, doc.generation, replay ? undefined : overrides).map(input => {
@@ -61,19 +62,19 @@ function referenceViews(asset: DramaAsset, doc: LibraryDocument, overrides?: Dra
       sourceId: input.sourceId,
       sourceName: input.pinned ? input.sourceName : source?.name || input.sourceName,
       url: input.image?.url,
-      state: input.image ? (input.pinned ? (input.ownVersion ? '本次选用 · 当前图片' : input.sourceId ? '本次选用 · 项目定稿' : '本次选用 · 本地图片') : '已关联底图')
-        : source && !source.archived ? '待原型定稿' : '需要提供底图',
+      state: input.image ? (input.pinned ? (input.ownVersion ? assetText('本次选用 · 当前图片') : input.sourceId ? assetText('本次选用 · 项目定稿') : assetText('本次选用 · 本地图片')) : assetText('已关联底图'))
+        : source && !source.archived ? assetText('待原型定稿') : assetText('需要提供底图'),
     }
   })
 }
 
-function ReferenceImages({ inputs, emptyThumb, actions, roleName = '角色原型' }: {
+function ReferenceImages({ inputs, emptyThumb, actions, roleName }: {
   inputs: ReturnType<typeof referenceViews>; emptyThumb?: ReactNode; actions?: ReactNode; roleName?: string
 }) {
   return <div className="batch-reference-inputs">
     {inputs.map((input, index) => <div className="batch-reference-input" key={index}>
-      {input.url ? <DramaPreviewImage src={input.url} label={input.sourceName + ' · ' + roleName} assetId={input.sourceId ?? undefined} sourceName={input.sourceName}>
-        <img src={input.url} alt={(roleName === '角色原型' ? '当前原型图' : roleName) + ' · ' + input.sourceName} />
+      {input.url ? <DramaPreviewImage src={input.url} label={input.sourceName + ' · ' + (roleName || assetText('角色原型'))} assetId={input.sourceId ?? undefined} sourceName={input.sourceName}>
+        <img src={input.url} alt={(roleName || assetText('当前原型图')) + ' · ' + input.sourceName} />
       </DramaPreviewImage> : emptyThumb || <span className="batch-reference-empty-icon"><IconPhoto size={24} stroke={1.5} aria-hidden="true" /></span>}
       <div><strong>{input.sourceName}</strong><small>{input.state}</small>{index === 0 && actions}</div>
     </div>)}
@@ -93,7 +94,7 @@ function reviewedOutfit(asset: DramaAsset, doc: LibraryDocument, outfits?: Drama
 }
 
 function ReviewedOutfitPhoto({ outfit }: { outfit: { name: string; url: string } }) {
-  return <div className="outfit-reference-field"><div className="batch-reference-label">服装参考图</div>
+  return <div className="outfit-reference-field"><div className="batch-reference-label">{assetText('服装参考图')}</div>
     <div className="outfit-reference-row"><OutfitPhoto name={outfit.name} url={outfit.url} /><strong>{outfit.name}</strong></div>
   </div>
 }
@@ -115,17 +116,17 @@ export function BatchReferenceSummary({ doc, assetIds, overrides, outfitReferenc
         seen.add(input.url)
         return true
       })
-      return <div className="batch-reference-summary outfit-reference-summary" key={asset.id} role="group" aria-label={asset.name + ' · 本次参考图'}>
-        <div><div className="batch-reference-label">图1 · 角色原型</div><ReferenceImages inputs={[identity]} /></div>
-        <div><div className="batch-reference-label">图2 · 服装参考</div>
+      return <div className="batch-reference-summary outfit-reference-summary" key={asset.id} role="group" aria-label={asset.name + assetText(' · 本次参考图')}>
+        <div><div className="batch-reference-label">{assetText('图1 · 角色原型')}</div><ReferenceImages inputs={[identity]} /></div>
+        <div><div className="batch-reference-label">{assetText('图2 · 服装参考')}</div>
           <div className="outfit-reference-row"><OutfitPhoto name={outfit.name} url={outfit.url} /><strong>{outfit.name}</strong></div>
         </div>
-        {extra.map((input, i) => <div key={i}><div className="batch-reference-label">图{i + 3} · 关联参考</div>
-          <ReferenceImages inputs={[input]} roleName="关联参考图" /></div>)}
+        {extra.map((input, i) => <div key={i}><div className="batch-reference-label">{assetText('图')}{i + 3} {assetText('· 关联参考')}</div>
+          <ReferenceImages inputs={[input]} roleName={assetText('关联参考图')} /></div>)}
       </div>
     }
-    return inputs.length || outfit ? <div className="batch-reference-summary" key={asset.id} role="group" aria-label={asset.name + ' · 本次参考图'}>
-      <div className="batch-reference-label">本次参考图</div><ReferenceImages inputs={inputs} />
+    return inputs.length || outfit ? <div className="batch-reference-summary" key={asset.id} role="group" aria-label={asset.name + assetText(' · 本次参考图')}>
+      <div className="batch-reference-label">{assetText('本次参考图')}</div><ReferenceImages inputs={inputs} />
       {outfit && <ReviewedOutfitPhoto outfit={outfit} />}
     </div> : null
   })}</>
@@ -142,9 +143,9 @@ export function BatchAssetReferences(props: BatchReferenceProps) {
 
   return <div className="batch-characters">
     {characters.length > 1 && <label className="batch-character-switch">
-      <span>设置角色原型</span>
+      <span>{assetText('设置角色原型')}</span>
       <select value={active.id} disabled={props.disabled || importing} onChange={event => setActiveId(event.target.value)}>
-        {characters.map(asset => <option key={asset.id} value={asset.id}>{asset.name}{props.overrides[asset.id] ? ' · 已指定原型' : ''}</option>)}
+        {characters.map(asset => <option key={asset.id} value={asset.id}>{asset.name}{props.overrides[asset.id] ? assetText(' · 已指定原型') : ''}</option>)}
       </select>
     </label>}
     <CharacterReference key={props.projectId + '/' + active.id} {...props} asset={active} onImportingChange={busy => {
@@ -235,7 +236,7 @@ function CharacterReference({ projectId, doc, asset, overrides, onChange, disabl
         setChoosing(false)
       }
     } catch (e) {
-      if (alive.current) setError(e instanceof Error ? e.message : '导入图片失败，请重新选择。')
+      if (alive.current) setError(e instanceof Error ? e.message : assetText('导入图片失败，请重新选择。'))
     } finally {
       uploading.current = false
       if (alive.current) {
@@ -272,31 +273,31 @@ function CharacterReference({ projectId, doc, asset, overrides, onChange, disabl
   const reset = () => { onChange(asset.id, undefined); setError('') }
   const selectFile = () => filePicker.current?.click()
   const fileInput = !readOnly && <input type="file" hidden ref={filePicker} accept="image/*" disabled={locked}
-    aria-label={'上传角色原型图 · ' + asset.name} onChange={event => {
+    aria-label={assetText('上传角色原型图 · ') + asset.name} onChange={event => {
       const file = event.currentTarget.files?.[0]
       event.currentTarget.value = ''
       if (file) void upload(file)
     }} />
   const actions = !readOnly && <div className="batch-reference-actions">
     <button ref={pickerButton} type="button" disabled={locked} aria-expanded={choosing} aria-controls={pickerId}
-      aria-label={studio && choosing ? '返回角色参考' : '从项目定稿中选择'}
+      aria-label={studio && choosing ? assetText('返回角色参考') : assetText('从项目定稿中选择')}
       onClick={() => { setChoosing(!choosing); setQuery(''); setError('') }}>
-      <IconPhotoStar size={15} aria-hidden="true" />{studio ? choosing ? '返回角色参考' : '项目定稿' : '从项目定稿中选择'}
+      <IconPhotoStar size={15} aria-hidden="true" />{studio ? choosing ? assetText('返回角色参考') : assetText('项目定稿') : assetText('从项目定稿中选择')}
     </button>
     {(studio || inputs[0]?.url) && <button type="button" disabled={locked} onClick={selectFile}>
-      <IconUpload size={15} aria-hidden="true" />{studio ? importing ? '导入中…' : '上传底图' : '上传原型图'}
+      <IconUpload size={15} aria-hidden="true" />{studio ? importing ? assetText('导入中…') : assetText('上传底图') : assetText('上传原型图')}
     </button>}
     {!studio && hasOverride && <button type="button" className="batch-reference-reset" disabled={locked}
-      onClick={reset}>{asset.dependencies.length ? '恢复关联底图' : '移除底图'}</button>}
+      onClick={reset}>{asset.dependencies.length ? assetText('恢复关联底图') : assetText('移除底图')}</button>}
   </div>
-  const picker = !readOnly && choosing && <div className="batch-reference-picker" id={pickerId} role="group" aria-label="选择项目定稿图">
-    {candidates.length > 6 && <input type="search" value={query} aria-label="搜索项目定稿图" placeholder="搜索资产名称" onChange={e => setQuery(e.target.value)} />}
+  const picker = !readOnly && choosing && <div className="batch-reference-picker" id={pickerId} role="group" aria-label={assetText('选择项目定稿图')}>
+    {candidates.length > 6 && <input type="search" value={query} aria-label={assetText('搜索项目定稿图')} placeholder={assetText('搜索资产名称')} onChange={e => setQuery(e.target.value)} />}
     {visible.length ? <div className="batch-reference-grid">
       {visible.map(item => <button type="button" key={item.other.id} disabled={locked}
         data-drama-preview-src={item.image.url} data-drama-preview-label={item.other.name} data-drama-preview-asset={item.other.id}
-        aria-label={'使用定稿图 · ' + item.other.name} onClick={() => chooseCandidate(item)}>
+        aria-label={assetText('使用定稿图 · ') + item.other.name} onClick={() => chooseCandidate(item)}>
         <img src={item.image.url} alt="" loading="lazy" /><span>{item.other.name}</span></button>)}
-    </div> : <p>{candidates.length ? '没有匹配的定稿图。' : '项目中还没有定稿图，可从本地上传原型图。'}</p>}
+    </div> : <p>{candidates.length ? assetText('没有匹配的定稿图。') : assetText('项目中还没有定稿图，可从本地上传原型图。')}</p>}
   </div>
   const issue = savedPromptEditIds?.includes(asset.id) ? undefined : requirement.issue
   const field = allowOutfitNotes && !readOnly && <OutfitReferenceField projectId={projectId} doc={doc} asset={asset} advisor={outfitAdvisor}
@@ -320,14 +321,14 @@ function CharacterReference({ projectId, doc, asset, overrides, onChange, disabl
   const notice = error && <p className="batch-reference-error" role="alert">{error}</p>
   const soleReference = studio?.review && inputs.length === 1 && !outfit
   if (studio) return <div className="portrait-stage" role={soleReference ? 'group' : undefined}
-    aria-label={soleReference ? asset.name + ' · 本次参考图' : undefined} {...drop} onKeyDown={event => {
+    aria-label={soleReference ? asset.name + assetText(' · 本次参考图') : undefined} {...drop} onKeyDown={event => {
     if (!choosing || event.key !== 'Escape' || event.nativeEvent.isComposing) return
     event.stopPropagation()
     event.preventDefault()
     setChoosing(false)
     pickerButton.current?.focus()
   }}>
-    <div className="portrait-heading"><h3>角色参考</h3>{actions}</div>
+    <div className="portrait-heading"><h3>{assetText('角色参考')}</h3>{actions}</div>
     {fileInput}
     <CharacterReferenceGallery asset={asset} inputs={inputs} candidates={sameCharacter} linkedCount={studio.linkedCount}
       currentCandidate={current?.mediaKey !== record?.selected?.mediaKey ? current?.mediaKey : undefined}
@@ -337,30 +338,30 @@ function CharacterReference({ projectId, doc, asset, overrides, onChange, disabl
     {studio.outfitHost && field && createPortal(field, studio.outfitHost)}
     {replay && outfit && !studio.review && <ReviewedOutfitPhoto outfit={outfit} />}
   </div>
-  return <div className="batch-reference-card" role="group" aria-label={'角色原型 · ' + asset.name}>
+  return <div className="batch-reference-card" role="group" aria-label={assetText('角色原型 · ') + asset.name}>
     <div className="batch-reference-heading"><IconUser size={16} aria-hidden="true" /><h3>{asset.name}</h3></div>
     <div className="batch-reference-body" {...drop}>
       {fileInput}
-      <div className="batch-reference-label">角色原型图</div>
-      <ReferenceImages inputs={inputs.length ? inputs : [{ sourceId: null, sourceName: replay ? '原任务未使用底图' : '尚未选择原型图',
-        url: undefined, state: replay ? '' : '换装时选用同一角色的底图，保留人物长相。' }]} actions={actions}
+      <div className="batch-reference-label">{assetText('角色原型图')}</div>
+      <ReferenceImages inputs={inputs.length ? inputs : [{ sourceId: null, sourceName: replay ? assetText('原任务未使用底图') : assetText('尚未选择原型图'),
+        url: undefined, state: replay ? '' : assetText('换装时选用同一角色的底图，保留人物长相。') }]} actions={actions}
         emptyThumb={!replay && <button className="batch-reference-add" type="button" disabled={locked} onClick={() => filePicker.current?.click()}
-          title="点击选择或拖入本地图片" aria-label={'选择本地原型图 · ' + asset.name}>
-          <IconPhotoPlus size={30} stroke={1.35} aria-hidden="true" /><span>{importing ? '导入中…' : '上传原型图'}</span>
+          title={assetText('点击选择或拖入本地图片')} aria-label={assetText('选择本地原型图 · ') + asset.name}>
+          <IconPhotoPlus size={30} stroke={1.35} aria-hidden="true" /><span>{importing ? assetText('导入中…') : assetText('上传原型图')}</span>
         </button>} />
-      {replay ? <small>继续原任务时沿用已提交的参考设置。</small> : <>
-        {!choosing && sameCharacter.length > 0 && <div className="batch-reference-related" role="group" aria-label="同角色定稿">
-          <small>同角色定稿</small>
+      {replay ? <small>{assetText('继续原任务时沿用已提交的参考设置。')}</small> : <>
+        {!choosing && sameCharacter.length > 0 && <div className="batch-reference-related" role="group" aria-label={assetText('同角色定稿')}>
+          <small>{assetText('同角色定稿')}</small>
           <div>{sameCharacter.map(item => <button type="button" key={item.other.id}
             data-drama-preview-src={item.image.url} data-drama-preview-label={item.other.name} data-drama-preview-asset={item.other.id}
-            aria-label={'用作原型 · ' + item.other.name} title={'使用定稿图 · ' + item.other.name}
+            aria-label={assetText('用作原型 · ') + item.other.name} title={assetText('使用定稿图 · ') + item.other.name}
             onClick={() => chooseCandidate(item)}>
             <img src={item.image.url} alt="" loading="lazy" />
             <span>{item.other.variant || item.other.name}</span>
           </button>)}</div>
         </div>}
-        {sourceMissing && <small>可直接指定本次底图，或先完成关联原型的定稿。</small>}
-        {asset.dependencies.length > 1 && <small>本次选择的原型图将和已关联的参考图一起使用。</small>}
+        {sourceMissing && <small>{assetText('可直接指定本次底图，或先完成关联原型的定稿。')}</small>}
+        {asset.dependencies.length > 1 && <small>{assetText('本次选择的原型图将和已关联的参考图一起使用。')}</small>}
         {picker}
       </>}
       {notice}

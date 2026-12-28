@@ -17,7 +17,7 @@ type Props = {
   onOpenProvenance: () => void
 }
 
-export default function NodeResultDownloadButton({ node, selected, onOpenProvenance }: Props): JSX.Element | null {
+export default function NodeResultDownloadButton({ node, selected, onOpenProvenance }: Props): React.JSX.Element | null {
   const { t } = useTranslation()
   const { canDownload, downloading, download } = useResultDownload(node)
   const present = useToolbarPresence(selected)

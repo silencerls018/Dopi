@@ -28,7 +28,11 @@ server.middlewares.use('/__policy', async (_req, res) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8')
   res.end(await server.transformIndexHtml('/__policy', `<!doctype html>
     <html><head><meta charset="utf-8"><link rel="stylesheet" href="/tailwind.generated.css">
-      <style>body{padding:16px;background:var(--oxlyc-paper);color:var(--oxlyc-ink);font-family:var(--oxlyc-font-sans)}</style>
+      <style>
+        body{padding:16px;background:var(--oxlyc-paper);color:var(--oxlyc-ink);font-family:var(--oxlyc-font-sans)}
+        /* The app clips the document. SettingsFrame supplies the scrolling panel. */
+        main{max-height:calc(100dvh - 32px);overflow-y:auto}
+      </style>
     </head><body><main></main><script type="module">
     import React from 'react'
     import { createRoot } from 'react-dom/client'
@@ -102,21 +106,27 @@ try {
   page.setDefaultTimeout(10000)
   const card = page.locator('main')
   const button = name => card.getByRole('button', { name, exact: true })
-  const read = card.getByRole('checkbox', { name: '只读', exact: true })
-  const canvas = card.getByRole('checkbox', { name: '精简画布工具', exact: true })
-  const choose = label => card.getByText(label, { exact: true }).click()
+  const read = card.getByRole('radio', { name: '只查看', exact: true })
+  const full = card.getByRole('radio', { name: '完整操作', exact: true })
+  const canvas = card.getByRole('checkbox', { name: '只列出常用画布工具', exact: true })
+  const choose = async label => {
+    await card.getByText(label, { exact: true }).click()
+    await card.locator('summary').click()
+  }
   const calls = () => page.evaluate(() => ({ installs: window.probe.installs, copies: window.probe.copies }))
   const expectMode = async (readOnly, canvasProfile) => {
     assert.equal(await read.isChecked(), readOnly)
     assert.equal(await canvas.isChecked(), canvasProfile)
   }
-  await read.waitFor({ timeout: 60000 })
+  await card.locator('summary').click({ timeout: 60000 })
+  await expectMode(false, false)
+  await choose('Claude Code')
   await expectMode(false, false)
   await page.evaluate(() => { window.probe.rejectCopy = true })
   await button('复制配置').click()
   await card.getByText(/复制失败/).waitFor()
   await page.evaluate(() => { window.probe.rejectCopy = false })
-  await read.check()
+  await read.click()
   assert.equal(await card.getByText(/复制失败/).count(), 0)
   await canvas.check()
   assert.deepEqual(await calls(), { installs: [], copies: [] })
@@ -127,7 +137,7 @@ try {
   await canvas.check()
   await button('复制配置').click()
   assert.deepEqual(await calls(), { installs: [], copies: ['claude-readOnlyCanvas', 'codex-canvas'] })
-  await read.check()
+  await read.click()
   await button('一键接入 Codex').click()
   await card.getByText(/5 个工具可用/).waitFor()
   await expectMode(true, true)
@@ -140,7 +150,7 @@ try {
   await card.screenshot({ path: path.join(output, 'read-only.png') })
 
   // Switching clients drops an unsaved draft and leaves the installed policy intact.
-  await read.uncheck()
+  await full.click()
   await button('保存设置').waitFor()
   await card.getByText(/重启 Codex/).waitFor()
   assert.equal(await example.innerText(), readExample)
@@ -156,18 +166,19 @@ try {
   await expectMode(true, false)
   assert.deepEqual((await calls()).installs, [combined, { key: 'codex', policy: { readOnly: true, canvasProfile: false } }])
   assert.equal(await button('保存设置').count(), 0)
-  // A new read-only selection should also stop suggesting paid edits immediately.
+  // Use the same non-destructive test even for write-enabled connections.
   await choose('Cursor')
+  await expectMode(false, false)
   await button('一键接入 Cursor').click()
   await card.getByText(/23 个工具可用/).waitFor()
-  assert.notEqual(await example.innerText(), readExample)
-  await read.check()
+  assert.equal(await example.innerText(), readExample)
+  await read.click()
   assert.equal(await example.innerText(), readExample)
   await choose('Codex')
   await expectMode(true, false)
   assert.equal((await calls()).installs.length, 3)
   await page.evaluate(() => window.probe.language('en'))
-  await card.getByRole('checkbox', { name: 'Read only', exact: true }).waitFor()
+  await card.getByRole('radio', { name: 'View only', exact: true }).waitFor()
   assert.doesNotMatch(await card.innerText(), /onboardingProviders\./)
   assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth))
   await card.screenshot({ path: path.join(output, 'read-only-en.png') })

@@ -4,7 +4,7 @@ import { wardrobeCardInstruction } from '../../../electron/shared/drama/wardrobe
 import type { LibraryDocument } from './librarySession'
 import { sceneLabel } from './manualSceneChoice'
 
-export const categoryLabels: Record<DramaAssetCategory, string> = { character: '人物造型', scene: '场景', prop: '道具' }
+export const categoryLabels = { character: '人物造型', scene: '场景', prop: '道具' } as const satisfies Record<DramaAssetCategory, string>
 export const categoryOrder: DramaAssetCategory[] = ['character', 'scene', 'prop']
 export type DramaReportRow = DramaUsage & { assets: DramaAsset[] }
 

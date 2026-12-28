@@ -56,6 +56,30 @@ describe('native Qoder catalog', () => {
     fixture.route = 'two'; await inventory(false); expect(create).toHaveBeenCalledTimes(3);
     expect(getAvailableModels).toHaveBeenCalledWith({ fetchStrategy: 'live' }); expect(close).toHaveBeenCalledTimes(3);
   });
+  it('keeps verified identity when all models are disabled and refreshes rather than caching the empty catalog', async () => {
+    const getAvailableModels = vi.fn().mockResolvedValueOnce([{ ...model, isEnabled: false }]).mockResolvedValueOnce([model])
+    const createQuery = (() => ({ initializationResult: async () => ({ account: { userId: 'private', name: '云杉' } }),
+      getAvailableModels, close: async () => {} })) as unknown as QoderQueryFactory
+    const inventory = createQoderCanvasModelInventory({ resolveEntry: () => entry, createQuery })
+    const empty = await inventory(true)
+    expect(empty).toMatchObject({ installed: true, loggedIn: true, models: [], message: expect.stringContaining('暂无可用模型') })
+    expect(inventory.currentLabel()).toBe('云杉')
+    expect(JSON.stringify(empty)).not.toMatch(/云杉|private/)
+    expect((await inventory(false)).models).toHaveLength(1)
+    expect(getAvailableModels).toHaveBeenCalledTimes(2)
+  })
+  it('distinguishes CLI authentication, protocol mismatch and network failures without leaking diagnostics', async () => {
+    for (const [exitCode, message] of [[41, '尚未登录'], [42, '不兼容'], [1, '网络']] as const) {
+      const createQuery = () => { throw Object.assign(new Error('private'), { exitCode }) }
+      const result = await createQoderCanvasModelInventory({ resolveEntry: () => entry, createQuery })(true)
+      expect(result.message).toContain(message)
+      expect(result.message).not.toContain('private')
+    }
+  })
+  it('reads public context window fields on modern CLI models', () => {
+    expect(qoderCanvasModel({ ...model, availableContextWindows: [200000, 1000000], defaultContextWindow: 200000 }).contextWindow)
+      .toEqual({ options: [200000, 1000000], defaultTokens: 200000 })
+  })
   it('reports missing login/catalog without retaining older availability', async () => {
     const close = vi.fn(async () => {}), getAvailableModels = vi.fn().mockResolvedValueOnce([model]).mockRejectedValue(new Error('private upstream diagnostics'));
     const createQuery = (() => ({ initializationResult: async () => ({}), getAvailableModels, close })) as unknown as QoderQueryFactory;

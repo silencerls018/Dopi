@@ -11,7 +11,7 @@ type Props = {
   onConfirm: (region: ScreenshotRegion | null) => Promise<void>
 }
 
-export function ScreenshotCropOverlay({ capture, onConfirm, onClose }: Props): JSX.Element | null {
+export function ScreenshotCropOverlay({ capture, onConfirm, onClose }: Props): React.JSX.Element | null {
   const { t } = useTranslation()
   const frame = React.useRef<HTMLDivElement>(null)
   const dialog = React.useRef<HTMLDivElement>(null)

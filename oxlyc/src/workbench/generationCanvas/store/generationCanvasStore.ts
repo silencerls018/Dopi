@@ -51,6 +51,7 @@ export const useGenerationCanvasStore = create<GenerationCanvasState>()(subscrib
   persistRevision: 0,
   transientProgressRevision: 0,
   transientHistoryRevision: 0,
+  transientCreatedNodeIds: [],
   // 初始画布走默认快照单一真相源（勿再内联一份节点/边，见审计 A4）。
   ...createDefaultGenerationCanvasSnapshot(),
   selectedNodeIds: [],
@@ -84,7 +85,7 @@ export const useGenerationCanvasStore = create<GenerationCanvasState>()(subscrib
     })
   },
   setGenerationAiCollapsed: (generationAiCollapsed) => {
-    set({ generationAiCollapsed })
+    set({ generationAiCollapsed, ...(!generationAiCollapsed && { generationAiPetRequest: undefined }) })
   },
   setGenerationAiMode: (generationAiMode) => {
     set({ generationAiMode })
@@ -136,6 +137,8 @@ export const useGenerationCanvasStore = create<GenerationCanvasState>()(subscrib
     if (clipboardPayload.cut) setClipboard({ nodes: pastedNodes, edges: pastedEdges })
     set((state) => {
       state.nodes = [...state.nodes, ...pastedNodes]
+      // The first paste after a cut allocates IDs too, but only moves existing work.
+      if (!clipboardPayload.cut) state.transientCreatedNodeIds = pastedNodes.map(node => node.id)
       state.edges = [...state.edges, ...pastedEdges]
       state.selectedNodeIds = cloned.selectedNodeIds
       state.pendingConnectionSourceId = ''
@@ -216,6 +219,7 @@ export const useGenerationCanvasStore = create<GenerationCanvasState>()(subscrib
       generationDefaults: normalized.generationDefaults || {},
       persistRevision: get().persistRevision,
       transientHistoryRevision: get().transientHistoryRevision + 1,
+      transientCreatedNodeIds: [],
       nodes: normalized.nodes,
       edges: normalized.edges,
       groups: normalized.groups,
@@ -247,12 +251,14 @@ export const useGenerationCanvasStore = create<GenerationCanvasState>()(subscrib
     // generations and resurrected unrelated old recoverable runs on every MCP write.
     const normalized = normalizeStoreSnapshot(snapshot, { preserveInFlight: true })
     const previous = get()
-    const nodes = reuseCanvasRecords(previous.nodes, normalized.nodes)
+    const createdIds: string[] = []
+    const nodes = reuseCanvasRecords(previous.nodes, normalized.nodes, node => createdIds.push(node.id))
     const edges = reuseCanvasRecords(previous.edges, normalized.edges)
     const groups = reuseCanvasRecords(previous.groups, normalized.groups)
     pushUndoSnapshot(previous) // 入历史:外部改动可被用户 Ctrl+Z 撤销
     set((state) => {
       state.nodes = nodes
+      if (createdIds.length) state.transientCreatedNodeIds = createdIds
       state.edges = edges
       state.groups = groups
       // 选区是会话态:clamp 到仍存在的节点(外部可能删了选中的)。

@@ -557,48 +557,21 @@ describe("提示词键名按规则派生（不再用追不完的白名单）", (
   });
 });
 
-describe("3D 产物打通（此前是我自己凭记忆挡的门 —— oxlyc 本就有 model3d 一等公民）", () => {
-  it("SaveGLB → 认成 3D 产物，taskKind=text_to_3d", () => {
-    const graph: ComfyGraph = {
-      "1": { class_type: "CLIPTextEncode", inputs: { text: "a wooden chair" } },
-      "2": { class_type: "SaveGLB", inputs: { model_file: ["1", 0] } },
-    };
-    const a = analyzeComfyWorkflow(graph);
-    expect(a.outputNodes.map((o) => o.kind)).toEqual(["model3d"]);
-    expect(a.suggested.outputNodeId).toBe("2");
-    expect(a.suggested.outputKind).toBe("model3d");
-    const built = buildImportedWorkflow(graph, a.suggested);
-    expect(built.kind).toBe("model3d");
-    expect(built.taskKind).toBe("text_to_3d");
-    const { model, mapping } = buildComfyImportModelMapping(built, { modelKey: "comfy-3d", labelZh: "文生 3D" });
-    expect((model as { kind: string }).kind).toBe("model3d");
-    expect((mapping as { taskKind: string }).taskKind).toBe("text_to_3d");
-    // runtime 的 mappedAssetValues 认 model_url —— 读错键 = 生成完了拿不到东西
-    expect((mapping as { query: { response_mapping: Record<string, string> } }).query.response_mapping.model_url).toBe("model_url");
+describe("retired mesh outputs", () => {
+  it.each(["SaveGLB", "Preview3D", "SaveMesh"])("does not import %s as an image", class_type => {
+    const graph = { "2": { class_type, inputs: {} } };
+    const analysis = analyzeComfyWorkflow(graph);
+    expect(analysis.outputNodes[0].kind).toBe("unsupported");
+    expect(analysis.suggested.outputKind).toBeUndefined();
+    expect(() => buildImportedWorkflow(graph, analysis.suggested)).toThrow(/图片或视频/);
   });
 
-  it("图生 3D（单图转模型是最常见那种）→ image_to_3d，首帧槽还在", () => {
-    const graph: ComfyGraph = {
-      "1": { class_type: "LoadImage", inputs: { image: "chair.png" } },
-      "2": { class_type: "Hunyuan3Dv2", inputs: { image: ["1", 0] } },
-      "3": { class_type: "Preview3D", inputs: { model_file: ["2", 0] } },
-    };
-    const a = analyzeComfyWorkflow(graph);
-    expect(a.suggested.outputKind).toBe("model3d");
-    const built = buildImportedWorkflow(graph, a.suggested);
-    expect(built.taskKind).toBe("image_to_3d");
-    expect(built.kind).toBe("model3d");
-    // 首帧槽真被占位替换了（不是只在 taskKind 上写了个名字）
-    expect(JSON.stringify(built.templatedGraph)).toContain("{{request.params.first_frame_url}}");
-  });
-
-  it("3D 工作流常同时挂 SaveImage 预览 → 优先认 3D（不退化成一张图）", () => {
-    const graph: ComfyGraph = {
-      "1": { class_type: "LoadImage", inputs: { image: "x.png" } },
-      "8": { class_type: "SaveImage", inputs: { images: ["1", 0] } },
-      "9": { class_type: "SaveGLB", inputs: { model_file: ["1", 0] } },
-    };
-    expect(analyzeComfyWorkflow(graph).suggested.outputKind).toBe("model3d");
+  it("retains a supported image output and refuses a stale mesh binding", () => {
+    const graph = { "2": { class_type: "SaveGLB", inputs: {} }, "3": { class_type: "SaveImage", inputs: {} } };
+    const { suggested } = analyzeComfyWorkflow(graph);
+    expect(buildImportedWorkflow(graph, suggested).kind).toBe("image");
+    expect(() => buildImportedWorkflow(graph, { ...suggested, outputNodeId: "2" })).toThrow(/图片或视频/);
+    expect(() => buildImportedWorkflow(graph, { ...suggested, outputKind: "model3d" as never })).toThrow(/图片或视频/);
   });
 });
 

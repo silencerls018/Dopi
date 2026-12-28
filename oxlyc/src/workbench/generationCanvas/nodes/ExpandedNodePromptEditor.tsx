@@ -2,12 +2,15 @@ import React from 'react'
 import { createPortal } from 'react-dom'
 import type { Editor } from '@tiptap/react'
 import { exitSuggestion, SuggestionPluginKey } from '@tiptap/suggestion'
-import { IconLayoutBoard, IconMinimize, IconRefresh } from '../../../vendor/tablerIcons'
+import { DotMatrixIcon } from '../../../ui/app-shell/DotMatrixIcon'
+import { IconMinimize } from '../../../vendor/tablerIcons'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../../utils/cn'
 import PromptEditor from '../../assets/PromptEditor'
-import { videoPromptHeadingHighlightPluginKey } from '../../common/videoPromptHeadingHighlight'
+import { focusPromptOnOpen } from './focusPromptOnOpen'
 import { NodePromptReferenceRail } from './NodePromptReferenceRail'
+import { useBatchPlanPreviewStore } from '../components/batchPlanPreview'
+import './expandedNodePromptEditor.css'
 import type { MentionSuggestionItem } from '../../assets/AssetMentionSuggestionList'
 import type { PromptMentionReference } from '../../assets/promptMentions'
 import {
@@ -95,6 +98,8 @@ function saveReferenceDock(dock: ExpandedPromptReferenceDock): void {
 
 type Props = {
   nodeId: string
+  controls: React.ReactNode
+  dismissQuote?: () => void
   renderReferences: (onInsertMention: (url: string) => void, browseAllRequest: number) => React.ReactNode
   host: HTMLElement
   value: string
@@ -112,6 +117,8 @@ type Props = {
 
 export function ExpandedNodePromptEditor({
   nodeId,
+  controls,
+  dismissQuote,
   host,
   renderReferences,
   value,
@@ -157,22 +164,32 @@ export function ExpandedNodePromptEditor({
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
+      if (event.isComposing) return
       if (event.target instanceof Element && event.target.closest('.workbench-generation__ai, dialog:modal')) return
-      // Let the frontmost asset picker consume Escape before closing this editor.
-      if (document.querySelector('[data-asset-picker-popover], [data-asset-browser-dialog]')) return
+      // Menus render in body portals. The trigger stays inside this editor.
+      if (event.defaultPrevented || document.querySelector('[data-asset-picker-popover], [data-asset-browser-dialog], [data-confirm-dialog], dialog:modal')) return
+      if (dialogRef.current?.querySelector('[data-expanded-composer-controls] :is([aria-expanded="true"], [data-expanded])')) return
       event.preventDefault()
       event.stopPropagation()
+      if (event.repeat) return
+      if (host.closest('.generation-canvas-v2__main')?.querySelector('[data-batch-plan-overlay]')) {
+        useBatchPlanPreviewStore.getState().cancel()
+        return
+      }
+      if (dismissQuote) {
+        dismissQuote()
+        return
+      }
       // 捕获阶段先关闭当前编辑器的 @ 候选，不能连同放大编辑框一起关闭。
       if (editor && !editor.isDestroyed && SuggestionPluginKey.getState(editor.state)?.active) {
         exitSuggestion(editor.view)
         return
       }
-      if (event.repeat) return
       onClose()
     }
     window.addEventListener('keydown', handleKeyDown, true)
     return () => window.removeEventListener('keydown', handleKeyDown, true)
-  }, [editor, onClose])
+  }, [editor, host, dismissQuote, onClose])
 
   React.useEffect(() => {
     const dialog = dialogRef.current
@@ -198,7 +215,8 @@ export function ExpandedNodePromptEditor({
     : automaticSize
   const horizontalReferenceDock = referenceDock === 'top' || referenceDock === 'bottom'
   const referenceTileSize = `${5 * fontScale}rem`
-  const referenceRailThickness = `calc(${referenceTileSize} + 1rem)`
+  const tileSize = `min(${referenceTileSize}, ${horizontalReferenceDock ? '38cqh' : '30cqw'})`
+  const referenceRailThickness = `calc(${tileSize} + 1rem)`
   const cycleReferenceDock = React.useCallback((): void => {
     setReferenceDock((current) => {
       const next = nextExpandedPromptReferenceDock(current)
@@ -208,13 +226,7 @@ export function ExpandedNodePromptEditor({
   }, [])
   const handleEditorReady = React.useCallback((editor: Editor): void => {
     setEditor(editor)
-    window.requestAnimationFrame(() => {
-      if (editor.isDestroyed) return
-      const folding = videoPromptHeadingHighlightPluginKey.getState(editor.state)
-      const foldedEnd = folding?.sections.some(section => section.end === editor.state.doc.content.size && folding.collapsed.has(section.from))
-      // Moving the caret into a folded closing section would expand it on open.
-      editor.commands.focus(foldedEnd ? 'start' : 'end')
-    })
+    focusPromptOnOpen(editor)
   }, [])
   const insertReference = React.useCallback((url: string): void => {
     if (!editable || !editor || editor.isDestroyed) return
@@ -272,6 +284,7 @@ export function ExpandedNodePromptEditor({
       data-expanded-prompt-node-id={nodeId}
       data-canvas-wheel-lock="true"
       data-canvas-pointer-lock="true"
+      data-canvas-keyboard-lock="true"
       role="dialog"
       aria-label={t('generationCommon.composer.expandedPromptDialog')}
       onPointerDown={(event) => {
@@ -283,41 +296,40 @@ export function ExpandedNodePromptEditor({
     >
       <section
         className={cn(
-          'relative flex min-h-0 flex-col overflow-hidden rounded-oxlyc border border-oxlyc-line bg-oxlyc-paper shadow-oxlyc-lg',
+          'expanded-prompt relative flex min-h-0 flex-col overflow-hidden rounded-oxlyc border border-oxlyc-line bg-oxlyc-paper shadow-oxlyc-lg',
           !isResizing && 'transition-[width,height] duration-[var(--oxlyc-transition-fast)]',
         )}
         style={{ width: size.width, height: size.height, maxWidth: '85%', maxHeight: '85%' }}
       >
-        <header className="flex h-11 shrink-0 items-center justify-between border-b border-oxlyc-line-soft px-4">
+        <header className="flex h-11 shrink-0 items-center justify-between border-b border-oxlyc-line-soft px-5">
           <span className="text-body-sm font-semibold text-oxlyc-ink">{t('generationCommon.composer.prompt')}</span>
-          <div className="flex items-center gap-1">
+          <div className="expanded-prompt__header-tools">
+            <span className="mr-1 border-r border-oxlyc-line pr-3 text-micro text-oxlyc-ink-40">
+              <span className="expanded-prompt__escape">{t('generationCommon.composer.escapeToRestore')} · </span>
+              {Math.round(fontScale * 100)}%
+            </span>
             <button
               type="button"
-              className="group relative inline-grid h-8 w-8 place-items-center rounded-oxlyc-sm border border-oxlyc-line-soft bg-oxlyc-ink-05 text-oxlyc-ink-60 hover:border-oxlyc-accent hover:text-oxlyc-ink"
               aria-label={t('generationCommon.composer.switchReferenceRailPosition')}
               title={t('generationCommon.composer.switchReferenceRailPosition')}
               data-reference-dock-button="true"
               onClick={cycleReferenceDock}
             >
-              <IconLayoutBoard size={17} stroke={1.6} aria-hidden="true" />
-              <span className="absolute bottom-0.5 right-0.5 inline-grid h-3 w-3 place-items-center rounded-full bg-oxlyc-accent text-oxlyc-paper">
-                <IconRefresh size={8} stroke={2.2} aria-hidden="true" />
-              </span>
+              <DotMatrixIcon name="transform" size={18} />
             </button>
             <button
               type="button"
-              className="inline-grid h-8 w-8 place-items-center rounded-oxlyc-sm border-0 bg-transparent text-oxlyc-ink-60 hover:bg-oxlyc-ink-05 hover:text-oxlyc-ink"
               aria-label={t('generationCommon.composer.restorePromptSize')}
               title={t('generationCommon.composer.restorePromptSize')}
               onClick={onClose}
             >
-              <IconMinimize size={17} stroke={1.7} aria-hidden="true" />
+              <IconMinimize size={18} stroke={1.7} aria-hidden="true" />
             </button>
           </div>
         </header>
         <div
           className={cn(
-            'flex min-h-0 flex-1',
+            'expanded-prompt__body flex min-h-0 flex-1',
             referenceDock === 'left' && 'flex-row',
             referenceDock === 'right' && 'flex-row-reverse',
             referenceDock === 'top' && 'flex-col',
@@ -335,7 +347,10 @@ export function ExpandedNodePromptEditor({
                 referenceDock === 'top' && 'border-b border-oxlyc-line-soft',
                 referenceDock === 'bottom' && 'border-t border-oxlyc-line-soft',
               )}
-              style={{ ...(horizontalReferenceDock ? { height: referenceRailThickness } : { width: referenceRailThickness }), '--expanded-reference-tile-size': referenceTileSize } as React.CSSProperties & { '--expanded-reference-tile-size': string }}
+              style={{
+                [horizontalReferenceDock ? 'height' : 'width']: referenceRailThickness,
+                '--expanded-reference-tile-size': tileSize,
+              } as React.CSSProperties}
               aria-label={t('generationCommon.parameters.referencesAria')}
             >
               <NodePromptReferenceRail orientation={horizontalReferenceDock ? 'horizontal' : 'vertical'} expanded>
@@ -345,7 +360,7 @@ export function ExpandedNodePromptEditor({
           ) : null}
           <div
             data-canvas-text-scroll="true"
-            className="min-h-0 flex-1 overflow-y-auto"
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto"
             style={{ cursor: editable ? 'text' : 'default', fontSize: 'var(--tc-font-size-body-sm)' }}
             onDoubleClickCapture={(event) => {
               if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return
@@ -386,9 +401,7 @@ export function ExpandedNodePromptEditor({
             />
           </div>
         </div>
-        <footer className="shrink-0 px-4 pb-3 text-right text-micro text-oxlyc-ink-40">
-          {t('generationCommon.composer.escapeToRestore')} · {Math.round(fontScale * 100)}%
-        </footer>
+        <footer className="expanded-prompt__footer">{controls}</footer>
         {RESIZE_CORNERS.map(({ corner, buttonClass, markClass }) => (
           <button
             key={corner}

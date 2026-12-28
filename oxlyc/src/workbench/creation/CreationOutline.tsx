@@ -34,7 +34,7 @@ type Props = {
   onReview?: () => void
 }
 
-export default function CreationOutline({ scenes, text, activeSceneId, activeShotIndex, activePromptKey, onSelectFull, onSelectScene, onSelectShot, onSelectPrompt, importing, importScript, onReview }: Props): JSX.Element {
+export default function CreationOutline({ scenes, text, activeSceneId, activeShotIndex, activePromptKey, onSelectFull, onSelectScene, onSelectShot, onSelectPrompt, importing, importScript, onReview }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const storyboardPlan = useWorkbenchStore((state) => state.storyboardPlan)
   const directorPromptArchive = useDirectorPromptArchiveStore((state) => state.entries)

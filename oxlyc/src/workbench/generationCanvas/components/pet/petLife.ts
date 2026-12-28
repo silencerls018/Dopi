@@ -3,7 +3,7 @@ import { readyMedia } from '../../model/generationResults'
 import { readCanvasPetScale } from './petPreference'
 import type { PuppyFriend } from './puppyBond'
 import type { PetLine } from './petWords'
-import type { PetAction, PetElements, PetFrame } from './petFrames'
+import type { PetAction, PetDrop, PetElements, PetFrame } from './petFrames'
 import { petCardPlay } from './petCardPlay'
 import { createLeisure } from './petLeisure'
 import { canvasBusy, canvasCovered } from './petMischief'
@@ -18,6 +18,7 @@ import { startTravel } from './petGait'
 import { createWorkMoves, knockPath, workDestination } from './petWorkMoves'
 import { assistantThinking, watchPetScene, type PetSceneState } from './petWatch'
 import { bindPetInput } from './petInput'
+import { reactToLanding } from './petLandingReaction'
 import { createPetRomp } from './petRomp'
 import { atCover, canvasRim, type NodeHideout, type PetHideout } from './petHideout'
 import { petRoute } from './petVisitPath'
@@ -503,28 +504,22 @@ export function startPetLife({ host, layer, garden, actor, memory, show: render,
     return true
   }
 
-  function settle(point: PetPoint, cancelled: boolean, dizzy = false, pinched = false, inspect?: string) {
+  function settle(point: PetPoint, drop: PetDrop) {
+    const { cancelled, inspect } = drop
     field = measure()
     const target = petLanding(field.bounds, field.blocks, point)
     if (!target) { refresh('ready'); return }
     quietUntil = Date.now() + 3800
     if (!motion.matches && distance(feet, target) > 1) {
-      stroll(target, 'relocate', () => settle(target, cancelled, dizzy, pinched, inspect))
+      stroll(target, 'relocate', () => settle(target, { ...drop, shoeAngle: undefined }))
       return
     }
     place(target)
     memory.feet = target
     if (phase === 'waiting') { idle(); return }
     if (inspect && !chatting && cards.visiting('drop', inspect)) return
-    if (cancelled || motion.matches) { idle(); return }
-    pose('land', undefined, 'petals')
-    delayed(() => {
-      if (dizzy) { perform('dizzy'); return }
-      if (pinched) { perform('rub'); return }
-      if (!inspect && playAtRim(true)) return
-      pose('wink', 'land')
-      delayed(idle, 1950)
-    }, 390)
+    if (cancelled || motion.matches || currentWork()) { idle(); return }
+    reactToLanding(drop, { field, feet, show, pose, delayed, perform, idle, playAtRim })
   }
 
   const closeMenu = () => {
@@ -621,6 +616,12 @@ export function startPetLife({ host, layer, garden, actor, memory, show: render,
     },
     released() { if (pendingLayout && !paused) refresh('ready') },
     onPointer: () => reactToPointer?.(),
+    twirl(direction) {
+      if (friend.busy || duet || cards.current || cards.active || hiding || cover || currentWork() ||
+          actor.dataset.petDuet || actor.dataset.romp || actor.dataset.petShoe || actor.dataset.petScript ||
+          layer.dataset.holding || layer.dataset.offered || layer.dataset.wiring || canvasBusy(host)) return
+      perform(direction)
+    },
     beckon(pointer, x) {
       stop()
       const goal = { x: pointer.x - Math.sign(x) * (field.size / 2 + 17), y: pointer.y + field.size / 2 }

@@ -24,6 +24,7 @@ export function normalizeHermesRunEvent(value: unknown): HermesRunEvent {
   const event = textValue(raw.event);
   if (!event) throw new HermesClientError("invalid-response", "Hermes SSE event has no event type");
   const runId = textValue(raw.run_id) || "";
+  const pending = typeof raw.pending_steer === 'string' && raw.pending_steer ? { pendingSteer: raw.pending_steer } : {};
 
   switch (event) {
     case "message.delta":
@@ -58,13 +59,14 @@ export function normalizeHermesRunEvent(value: unknown): HermesRunEvent {
       return {
         type: "completed",
         runId,
+        ...pending,
         output: textValue(raw.output) || "",
         usage: recordValue(raw.usage),
       };
     case "run.failed":
-      return { type: "failed", runId, error: textValue(raw.error) || "Hermes run failed" };
+      return { type: "failed", runId, error: textValue(raw.error) || "Hermes run failed", ...pending };
     case "run.cancelled":
-      return { type: "cancelled", runId };
+      return { type: "cancelled", runId, ...pending };
     case "subagent.start":
     case "subagent.complete":
       return {

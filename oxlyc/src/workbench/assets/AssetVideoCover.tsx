@@ -11,7 +11,7 @@ import type { AssetRef } from './assetTypes'
  * 复用时间轴那份胶片条缓存（16 帧拼条，落 .oxlyc/cache 不进素材库），取第 1 格当封面：
  * 同一个视频在时间轴和素材库只抽一次。
  */
-export function AssetVideoCover({ asset, className }: { asset: AssetRef; className?: string }): JSX.Element {
+export function AssetVideoCover({ asset, className }: { asset: AssetRef; className?: string }): React.JSX.Element {
   // 始终后台抽高清胶片条：厂商 thumbnailUrl 只做即时占位，常见尺寸太小，素材卡放大后会发糊。
   const filmstrip = useFilmstrip(
     asset.renderUrl,

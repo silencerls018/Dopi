@@ -1,7 +1,6 @@
 import React from 'react'
 import {
-  Icon360,
-  Icon3dCubeSphere,
+  IconFile,
   IconBoxMultiple,
   IconBrush,
   IconCube,
@@ -35,22 +34,26 @@ const NODE_ICONS: Record<GenerationNodeIconKey, TablerIcon> = {
   video: IconVideo,
   shot: IconBoxMultiple,
   output: IconFlag,
-  panorama: Icon360,
   scene3d: IconCube,
-  model3d: Icon3dCubeSphere,
+  file: IconFile,
   whiteboard: IconBrush,
   audio: IconWaveSine,
   cthink: IconSparkles,
   comfyui: IconSchema,
 }
 
-const lazyComponents = new Map<GenerationNodeKind, React.LazyExoticComponent<GenerationNodeComponent>>()
+// Different kinds share the same card implementation. Creating a fresh lazy
+// wrapper per kind suspends the whole layer when e.g. the first video is added
+// beside an image. Only a genuinely different loader should need to load.
+type Loader = () => Promise<{ default: GenerationNodeComponent }>
+const lazyComponents = new Map<Loader, React.LazyExoticComponent<GenerationNodeComponent>>()
 
 export function getGenerationNodeComponent(kind: GenerationNodeKind): React.LazyExoticComponent<GenerationNodeComponent> {
-  const cached = lazyComponents.get(kind)
+  const load = GENERATION_NODE_PLUGIN_BY_KIND[kind].component
+  const cached = lazyComponents.get(load)
   if (cached) return cached
-  const component = React.lazy(GENERATION_NODE_PLUGIN_BY_KIND[kind].component)
-  lazyComponents.set(kind, component)
+  const component = React.lazy(load)
+  lazyComponents.set(load, component)
   return component
 }
 

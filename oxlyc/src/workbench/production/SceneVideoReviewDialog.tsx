@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import React from 'react'
 import { DesignModal } from '../../design'
 import { getDesktopBridge } from '../../desktop/bridge'
@@ -18,6 +19,7 @@ function readEdit(key: string): Edit {
 }
 
 function SceneCut({ request }: { request: SceneVideoReviewRequest }) {
+  const { t } = useTranslation()
   const project = useProjectCanvasStore()
   const scene = project.canvases.find(row => row.id === request.canvasId)
   const liveNodes = useGenerationCanvasStore(s => project.activeCanvasId === request.canvasId ? s.nodes : undefined)
@@ -69,50 +71,54 @@ function SceneCut({ request }: { request: SceneVideoReviewRequest }) {
     exporting.current = true; setBusy(true); setNotice('')
     try {
       const bridge = getDesktopBridge()?.productionRuns
-      if (!bridge?.exportSceneClips) throw new Error('请在桌面端导出场次视频。')
+      if (!bridge?.exportSceneClips) throw new Error(t('runtime.sceneProduction.exportDesktop'))
       const record = await persistActiveWorkbenchProjectNow()
-      if (record?.id !== request.projectId || useProjectCanvasStore.getState().projectId !== request.projectId) throw new Error('场次尚未保存，请返回项目后重试。')
+      if (record?.id !== request.projectId || useProjectCanvasStore.getState().projectId !== request.projectId) throw new Error(t('runtime.sceneProduction.saveScene'))
       const result = await bridge.exportSceneClips({ projectId: request.projectId, canvasId: request.canvasId,
         clips: ready.map(shot => ({ nodeId: shot.id, resultId: shot.take!.id })) })
-      if (!result.canceled) setNotice('已导出 ' + result.clipCount + ' 段：' + result.path)
-    } catch (error) { setNotice(error instanceof Error ? error.message : String(error)) }
+      if (!result.canceled) setNotice(t('runtime.sceneProduction.exported', { count: result.clipCount, path: result.path }))
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      setNotice(message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/u, ''))
+    }
     finally { exporting.current = false; setBusy(false) }
   }
-  return <DesignModal opened centered size="xl" onClose={closeSceneVideoReview} closeButtonProps={{ 'aria-label': '关闭审片' }}
-    title={(request.mode === 'export' ? '导出场次片段' : '场次审片') + ' · ' + (scene?.name || '')}>
+  return <DesignModal opened centered size="xl" onClose={closeSceneVideoReview} closeButtonProps={{ 'aria-label': t('runtime.sceneProduction.closeReview') }}
+    title={(request.mode === 'export' ? t('runtime.sceneProduction.exportClips') : t('runtime.sceneProduction.sceneReview')) + ' · ' + (scene?.name || '')}>
     <div className="scene-video-review">
       <div className="scene-video-review__screen">{current?.take
         ? <video key={current.id + ':' + current.take.id} ref={player} src={current.take.url} controls preload="metadata"
-          onEnded={nextClip} onError={() => { setContinuous(false); setPlayError('这个版本无法播放，请尝试其他版本或检查素材文件。') }} />
-        : <span>{current ? '此镜头尚无可播放的版本' : '此场次尚无视频镜头'}</span>}</div>
+          onEnded={nextClip} onError={() => { setContinuous(false); setPlayError(t('runtime.sceneProduction.playbackFailed')) }} />
+        : <span>{current ? t('runtime.sceneProduction.noTakes') : t('runtime.sceneProduction.noVideos')}</span>}</div>
       {playError && <p role="alert">{playError}</p>}
       <div className="scene-video-review__actions">
-        <span>{ordered.length} 个视频镜头 · {ready.length} 段可导出</span>
+        <span>{t('runtime.sceneProduction.shotTotal', { count: ordered.length })} · {t('runtime.sceneProduction.readyTotal', { count: ready.length })}</span>
         <button type="button" disabled={!ready.length} onClick={() => {
           if (continuous) { setContinuous(false); player.current?.pause() }
           else { setFocus(ready[0].id); setContinuous(true); if (player.current) player.current.currentTime = 0 }
-        }}>{continuous ? '停止顺播' : '从头顺播'}</button>
-        <button type="button" disabled={!ready.length || busy} onClick={() => void exportClips()}>{busy ? '正在导出…' : '导出有结果的片段（ZIP）'}</button>
+        }}>{continuous ? t('runtime.sceneProduction.stopSequence') : t('runtime.sceneProduction.playSequence')}</button>
+        <button type="button" disabled={!ready.length || busy} onClick={() => void exportClips()}>{busy ? t('runtime.sceneProduction.exporting') : t('runtime.sceneProduction.exportZip')}</button>
       </div>
       {notice && <p role="status">{notice}</p>}
       <ol className="scene-video-review__list">{ordered.map((shot, i) => <li key={shot.id} data-current={current?.id === shot.id}>
-        <input type="checkbox" aria-label={'纳入顺播和导出：' + shot.title} disabled={busy || !shot.take} checked={!!shot.take && !edit.skipped?.includes(shot.id)}
+        <input type="checkbox" aria-label={t('runtime.sceneProduction.include', { name: shot.title })} disabled={busy || !shot.take} checked={!!shot.take && !edit.skipped?.includes(shot.id)}
           onChange={event => update({ ...edit, skipped: event.target.checked ? (edit.skipped || []).filter(id => id !== shot.id) : [...(edit.skipped || []), shot.id] })} />
         <button type="button" aria-pressed={current?.id === shot.id} onClick={() => { setContinuous(false); setFocus(shot.id) }}>
-          {String(i + 1).padStart(2, '0')}{'\u3000'}{shot.title || '未命名镜头'}</button>
-        {shot.takes.length ? <select aria-label={shot.title + ' 的视频版本'} value={shot.take?.id || ''} disabled={busy}
+          {String(i + 1).padStart(2, '0')}{'\u3000'}{shot.title || t('runtime.sceneProduction.untitled')}</button>
+        {shot.takes.length ? <select aria-label={t('runtime.sceneProduction.take', { name: shot.title })} value={shot.take?.id || ''} disabled={busy}
           onChange={event => { setFocus(shot.id); update({ ...edit, takes: { ...edit.takes, [shot.id]: event.target.value } }) }}>
-          {!shot.take && <option value="">原版本已移除，请重选</option>}
-          {shot.takes.map((take, index) => <option key={take.id} value={take.id}>{index === 0 ? '首选可用版本' : '历史版本 ' + index}
-            {take.model ? ' · ' + take.model : ''}</option>)}</select> : <span>待生成</span>}
-        <button type="button" disabled={busy || !i} aria-label={'上移 ' + shot.title} onClick={() => move(i, -1)}>↑</button>
-        <button type="button" disabled={busy || i + 1 === ordered.length} aria-label={'下移 ' + shot.title} onClick={() => move(i, 1)}>↓</button>
+          {!shot.take && <option value="">{t('runtime.sceneProduction.takeRemoved')}</option>}
+          {shot.takes.map((take, index) => <option key={take.id} value={take.id}>{index === 0 ? t('runtime.sceneProduction.preferredTake') : t('runtime.sceneProduction.earlier', { index })}
+            {take.model ? ' · ' + take.model : ''}</option>)}</select> : <span>{t('runtime.sceneBlocking.pending')}</span>}
+        <button type="button" disabled={busy || !i} aria-label={t('runtime.sceneProduction.moveUp', { name: shot.title })} onClick={() => move(i, -1)}>↑</button>
+        <button type="button" disabled={busy || i + 1 === ordered.length} aria-label={t('runtime.sceneProduction.moveDown', { name: shot.title })} onClick={() => move(i, 1)}>↓</button>
       </li>)}</ol>
     </div>
   </DesignModal>
 }
 
 export function SceneVideoReviewDialog({ projectId }: { projectId?: string | null }) {
+  const { t } = useTranslation()
   const { request, choice } = useSceneVideoReview()
   const state = useProjectCanvasStore()
   const target = request || choice
@@ -122,9 +128,9 @@ export function SceneVideoReviewDialog({ projectId }: { projectId?: string | nul
   if (!target || !valid) return null
   if (request) return <SceneCut key={request.projectId + '/' + request.canvasId} request={request} />
   if (!choice) return null
-  return <DesignModal opened centered title="选择要审片的场次" onClose={closeSceneVideoReview}>
+  return <DesignModal opened centered title={t('runtime.sceneProduction.chooseReview')} onClose={closeSceneVideoReview}>
     <div className="scene-video-review__actions">{state.canvases.filter(scene => choice.canvasIds.includes(scene.id)).map(scene =>
       <button type="button" key={scene.id} onClick={() => openSceneVideoReview({ projectId: choice.projectId, canvasId: scene.id, mode: choice.mode })}>
-        {scene.name}</button>)}{!choice.canvasIds.length && <span>此项目尚无场次画布。</span>}</div>
+        {scene.name}</button>)}{!choice.canvasIds.length && <span>{t('runtime.sceneProduction.noSceneCanvas')}</span>}</div>
   </DesignModal>
 }

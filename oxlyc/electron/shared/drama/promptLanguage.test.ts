@@ -18,10 +18,12 @@ describe('built-in portrait framing and prompt languages', () => {
     const builtin = { mode: 'builtin' as const, source: 'prompt-skill', fingerprint: '', promptSkillId: '' }
     const { prompt } = prepareAssetPrompt(assetReviewPrompt(assets[0], { prompt: english }), builtin, false, assets)
     const studio = '单人定妆照，画面中只出现一次该角色。纯灰色背景。'
-    expect(prompt).toBe('Single-character studio portrait. The character appears only once in the frame. Solid neutral gray background. ' + english)
+    expect(prompt).toContain('film still. Cinematic drama. "' + english + '"')
+    expect(prompt).toMatch(/single-character studio portrait.*solid neutral gray background.*Color palette:.*--ar 9:16 --v 9$/)
     expect(basicPortraitPrompt(prompt)).toBe(prompt)
-    expect(basicPortraitPrompt(lead + english)).toBe(prompt)
-    expect(basicPortraitPrompt(studio + english)).toBe(prompt)
+    const legacy = 'Single-character studio portrait. The character appears only once in the frame. Solid neutral gray background. ' + english
+    expect(basicPortraitPrompt(lead + english)).toBe(legacy)
+    expect(basicPortraitPrompt(studio + english)).toBe(legacy)
     expect(basicPortraitPrompt('"' + english + '"')).toMatch(/^Single-character studio portrait\./)
     expect(basicPortraitPrompt(lead + 'An actor with a badge reading "商会".')).toMatch(/^Single-character studio portrait\./)
     expect(basicPortraitPrompt(chinese)).toBe(studio + chinese)

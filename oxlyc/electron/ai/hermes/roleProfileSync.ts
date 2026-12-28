@@ -306,6 +306,8 @@ export type RoleProfileSyncResult = {
 }
 
 export type SyncOptions = {
+  /** Background opens yield between complete role updates to keep desktop IPC responsive. */
+  continueOpening?: () => boolean
   homeDir?: string
   /** Task admission must report the exact failing profile instead of claiming readiness. */
   throwOnError?: boolean
@@ -501,9 +503,14 @@ export async function ensureAllRoleProfiles(projectId: string, options: SyncOpti
   }
   let count = 0
   for (const role of roles) {
+    if (options.continueOpening) {
+      await new Promise<void>(resolve => setImmediate(resolve))
+      if (!options.continueOpening()) return count
+    }
     const result = await ensureRoleProfile(projectId, role, options)
     if (result) count += 1
   }
+  if (options.continueOpening && !options.continueOpening()) return count
   // 非会议场景 A2A：导演等角色通过 A2A 直接找其它角色 Profile 沟通。
   try {
     await configureA2aForRoleProfiles(projectId, options.homeDir)

@@ -203,16 +203,27 @@ describe("HermesClient", () => {
     const fetchImpl = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(streamResponse([
         'data: {"event":"message.delta","run_id":"run_abc","delta":"方案"}\n\n',
-        'data: {"event":"run.completed","run_id":"run_abc","output":"方案"}\n\n',
+        'data: {"event":"run.completed","run_id":"run_abc","output":"方案","pending_steer":"保留原稿"}\n\n',
         ': stream closed\n\n',
       ]))
-      .mockResolvedValueOnce(jsonResponse({ object: "hermes.run", run_id: "run_abc", status: "completed", output: "方案" }));
+      .mockResolvedValueOnce(jsonResponse({ object: "hermes.run", run_id: "run_abc", status: "completed", output: "方案", pending_steer: "保留原稿" }));
     const client = new HermesClient({ apiKey: "secret-token", fetchImpl });
     const seen: HermesRunEvent[] = [];
     const status = await client.streamRun("run_abc", (event) => { seen.push(event); });
     expect(seen.map((event) => event.type)).toEqual(["content", "completed"]);
-    expect(status).toMatchObject({ runId: "run_abc", status: "completed", output: "方案" });
+    expect(seen.at(-1)).toMatchObject({ type: 'completed', pendingSteer: '保留原稿' });
+    expect(status).toMatchObject({ runId: "run_abc", status: "completed", output: "方案", pendingSteer: "保留原稿" });
   });
+
+  it.each([{ run_id: 'other' }, { run_id: undefined }, { object: 'other' }, { accepted: 'true' }])(
+    'rejects malformed or unscoped guidance receipts %j', async bad => {
+      const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({
+        object: 'hermes.run.steer', run_id: 'run_abc', accepted: true, ...bad,
+      }));
+      const client = new HermesClient({ apiKey: 'fixture', fetchImpl });
+      await expect(client.steerRun('run_abc', '补充')).rejects.toMatchObject({ code: 'invalid-response' });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
 
   it("steers an active Hermes 0.21 run without stopping it", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({
@@ -289,6 +300,12 @@ describe("readHermesConnectionConfig", () => {
 
 
 describe('Astra native request contract', () => {
+  it.each(['gpt-6-astra', 'deepseek-flash'])('omits the default sentinel on a %s run', async model => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ run_id: 'run_default', status: 'started' }))
+    const client = new HermesClient({ apiKey: 'gateway-secret', fetchImpl })
+    await client.startRun({ input: 'fixture', sessionId: 'canvas', sessionKey: 'canvas', model, provider: 'custom', reasoningEffort: 'default' })
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).not.toHaveProperty('model_options')
+  })
   it.each(['none', 'low', 'high', 'max'])('preserves the selected DeepSeek effort %s in the official Runs request', async effort => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ run_id: 'run_deepseek', status: 'started' }))
     const client = new HermesClient({ apiKey: 'gateway-secret', fetchImpl })

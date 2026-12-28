@@ -1,7 +1,7 @@
 // Opening the connection panel triggers this check automatically. Client files are
 // untrusted, so probe only the exact launcher generated for this Dopi installation.
 import { spawn } from 'node:child_process'
-import { mcpProbeEntry, type McpClientKey } from './mcpConfig'
+import { mcpProbeEntry, mcpTemplateEntry, type McpClientKey, type McpServerEntry } from './mcpConfig'
 import { isRecord, LEGACY_VERSIONS, SERVER_INFO } from './mcpVersions'
 
 export type McpVerifyReason = 'ok' | 'not-installed' | 'command-missing' | 'spawn-failed' | 'timeout' | 'handshake-failed'
@@ -49,7 +49,15 @@ export async function verifyMcp(client?: string): Promise<McpVerifyResult> {
   const entry = mcpProbeEntry(client)
   if (!entry) return fail('not-installed')
   if (entry === 'stale') return fail('spawn-failed', true, 'Launcher does not match the current Dopi configuration.')
+  return probeLauncher(entry)
+}
 
+/** Verifies the built-in stdio server. This never reads or installs a client's configuration. */
+export async function verifyMcpTemplate(policy: unknown): Promise<McpVerifyResult> {
+  return probeLauncher(mcpTemplateEntry(policy))
+}
+
+function probeLauncher(entry: McpServerEntry): Promise<McpVerifyResult> {
   return new Promise<McpVerifyResult>(resolve => {
     const started = Date.now()
     let settled = false

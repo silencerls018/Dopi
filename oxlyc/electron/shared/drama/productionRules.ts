@@ -28,11 +28,12 @@ export const characterInventoryRule = [
   '仅更换衣物、鞋帽或配饰时填 edit_kind=wardrobe，changes 只写穿戴改动。涉及妆发、伤情或其他外观变化时省略 edit_kind，写清实际变化的部位和外观。此阶段 edit_prompt 留空。',
   wardrobeContinuityRule,
 ].join('')
-export const basicPortraitRule = '未指定其他要求时，普通人物底图采用单人定妆照，纯灰色背景，无场景或布景。一个机位，同一人物只出现一次。依据当前剧本和已确认设定保留人物年龄阶段、辨识特征、发型、体态与完整服装。场次只提供人物依据，不把环境、剧情动作或其他人物写进背景。用户指定纯白、纯黑等其他背景或构图、所选 Skill 有专用要求时，按该要求和格式完整交付。'
+export const basicPortraitRule = '未指定其他要求时，普通人物底图采用单人定妆照，纯灰色背景，无场景或布景。一个机位，同一人物只出现一次。明确的群像按实际人数呈现。依据当前剧本和已确认设定保留人物年龄阶段、辨识特征、发型、体态与完整服装。场次只提供人物依据，不把环境、剧情动作或其他人物写进背景。用户指定纯白、纯黑等其他背景或构图、所选 Skill 有专用要求时，按该要求和格式完整交付。'
 export const fullCharacterBreakdownRule = [characterIdentityRule, wardrobeContinuityRule, basicPortraitRule, imageContextRule].join('\n')
 export const authoredCharacterRule = stageRule + referenceRule + '按用户提供的模板或所选规则保留完整成品正文。妆发、伤情等状态的垫图编辑指令另写，只说明相对参考图的变化。仅换衣装时编辑指令只写穿戴变化，用户自带模板的成品正文仍按模板完整交付。'
 export const authoredCharacterBreakdownRule = [authoredCharacterRule, wardrobeContinuityRule, imageContextRule].join('\n')
 export const propSelectionRule = '只拆实际入画且因剧情线索、可读细节或跨镜连续性需要单独制作的道具。出现次数、被拿过或有特写都不能单独作为理由。普通陈设随空间，穿戴随造型，现有图能裁出则复用。一次出现的关键证物也可独立制作。没有关键道具可留空。'
+export const assetVersionRule = '同一人物、地点或物件跨时期复用身份。区分一次性变化和需要单独出图的版本。在 asset_versions 保留 family、variant 和各个 states 的 label、scenes，按实际出场关联，不把后期状态覆盖到前期。人物用 look_edits 关联同阶段底图。场景昼夜或改建、道具完好或破损等需要衍生图时，在各自 asset_versions 登记同类 source_asset，沿用布局、结构和特征，写词阶段只描述相对图1的变化。清单阶段也保留来源和状态。'
 export const propBreakdownRule = propSelectionRule + ' 本段没有需登记的道具时，assets.道具资产 写 []。没有道具的人物行写 "props":[]。摘句没有对应道具时，该条 source_check 的 props 省略或写 []。每件拟独立制作或拿不准的道具在 asset_versions.道具资产[标准名].production 填 {status:"independent" 或 "review",reason:"本剧具体用途，以及为什么随景制作不足或仍需确认"}。在对应场次 source_check 的 props 登记标准名与支持该用途的原句。'
 
 export type PropProduction = { status: 'independent' | 'review'; reason: string; decision?: 'independent' | 'integrated'; hostId?: string }

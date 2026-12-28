@@ -6,7 +6,7 @@ import { readSkillDraft, saveSkillDraft } from '../../../electron/dramaAssets/dr
 import { readDramaDocument } from '../../../electron/dramaAssets/libraryStore'
 import type { DramaAsset, DramaLibrary } from './model'
 import { applyPromptChangesToLibrary, generateAssetPromptChanges, type WritingRules } from './promptRewrite'
-import { PromptReviewCheckpoint, restorePromptReview, type PromptReview } from './promptReviewCheckpoint'
+import { boardPromptReview, PromptReviewCheckpoint, restorePromptReview, type PromptReview } from './promptReviewCheckpoint'
 import { requestSkillWorkDraft } from './skillAssistant'
 import { normalizeCanvasAssistantPreferences } from '../generationCanvas/agent/canvasAssistantPreferences'
 import { reviewedWritingProfile } from '../../../electron/shared/drama/assetPromptReview'
@@ -31,6 +31,31 @@ const initial: PromptReview = { basis: '剧本一', wanted: ['折扇','铜灯','
 const taskId = 'b'.repeat(64)
 const load = (scope: string) => readSkillDraft(root, 'project', scope)
 const open = (scope: string) => new PromptReviewCheckpoint(load(scope), async (rev, next) => saveSkillDraft(root, 'project', rev, next, scope))
+
+it('uses only the requested production assets, in overview order, regardless of older checkbox selections', () => {
+  const mixed: DramaLibrary = { ...library, assets: [
+    ...assets,
+    { ...assets[0], id: '归档', archived: true },
+    { ...assets[0], id: '陈设', propProduction: { status: 'review', reason: '', decision: 'integrated' } },
+  ] }
+  const ids = ['钥匙', '归档', '陈设', '钥匙', '铜灯', '不存在']
+  const next = boardPromptReview(initial, mixed, ids)
+  expect(next).toMatchObject({ wanted: ['钥匙', '铜灯'], started: false, writing: undefined })
+  expect(boardPromptReview(initial, mixed, [])?.wanted).toEqual([])
+  expect(boardPromptReview(initial, mixed)?.wanted).toEqual(initial.wanted)
+  expect(boardPromptReview(initial, mixed, initial.wanted)).toEqual(initial)
+})
+
+it('keeps a pending review intact when another overview batch would overwrite it', async () => {
+  const review = { ...initial, accepted: ['钥匙'], changed: [{ asset: assets[1], prompt: '长柄铜钥匙' }] }
+  await open('library').write(review)
+  const saved = restorePromptReview(load('library').value, initial, library).review
+  expect(boardPromptReview(saved, library, ['铜灯'])).toBeNull()
+  expect(boardPromptReview(saved, library, [])).toBeNull()
+  expect(load('library').value).toEqual(review)
+  expect(boardPromptReview(saved, library)).toEqual(review)
+  expect(boardPromptReview(saved, library, ['钥匙', '折扇'])).toEqual({ ...review, wanted: ['钥匙', '折扇'] })
+})
 
 it('recovers the selected ID from a legacy bound preview and recognizes its already adopted candidate', () => {
   const profile = { mode: 'external', source: '电影', fingerprint: 'a'.repeat(64) } as const

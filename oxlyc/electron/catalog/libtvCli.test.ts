@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { libtvImageSizing } from "./libtvImageRatios";
 import { libtvCliTestUtils, mapLibtvParamsToSchema, normalizeLibtvOutput, projectLibtvPromptReferences, selectLibtvResultUrls } from "./libtvCli";
 
 describe("LibTV reference upload reuse", () => {
@@ -143,6 +144,26 @@ describe("LibTV schema parameter mapping", () => {
     }
     expect(() => mapLibtvParamsToSchema({ ratio: "6:11" }, schema, "image")).toThrow(/6:11/);
     expect(() => mapLibtvParamsToSchema({ ratio: "auto" }, { properties: { ratio: ["1:1"] } }, "image")).toThrow(/auto/);
+  });
+
+  it.each(["1:2", "9:21"])("sends %s as an explicit image ratio even with auto sizing available", (ratio) => {
+    const schema = {
+      properties: {
+        ratio: { enum: [{ value: "auto" }, "16:9"], originalField: "aspect" },
+        resolution: { lockedWhen: { ratio: "auto" }, enum: ["2K"] },
+        quality: ["low"],
+      },
+      config: { settings: { text2image: ["ratio", "resolution"], image2image: ["ratio", "resolution"] } },
+    };
+    expect(libtvImageSizing(schema, ratio)).toMatchObject({ native: false, lockResolution: false });
+    expect(libtvImageSizing(schema, "6:11").lockResolution).toBe(true);
+    for (const mode of ["text2image", "image2image"]) {
+      expect(mapLibtvParamsToSchema({ ratio, resolution: "2K", quality: ratio }, schema, "image", mode))
+        .toEqual({ settings: { aspect: ratio, resolution: "2K" } });
+    }
+    expect(() => mapLibtvParamsToSchema({ ratio }, { properties: {} }, "image")).toThrow(ratio);
+    expect(mapLibtvParamsToSchema({ ratio: "21:9" }, schema, "image")).toEqual({});
+    expect(mapLibtvParamsToSchema({ ratio }, schema, "video")).toEqual({});
   });
 
   it("uses the text-to-video settings group and originalField", () => {

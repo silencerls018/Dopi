@@ -1,8 +1,9 @@
 import fs from 'node:fs'
 import { materializeAssetToPath, toUrlList } from './dreaminaInputFiles'
 import type { MediaCliMode, MediaCliModel, MediaCliSlot } from './mediaCliContract'
+import { isRequestedRatioControl } from './requestedImageRatio'
 export type MediaCliReference = { kind: 'image' | 'video' | 'audio'; role: MediaCliSlot['kind']; path: string }
-export function validateMediaCliInputs(model: { provider: string; raw: Record<string, unknown> }, mode: MediaCliMode, prompt: string, params: Record<string, unknown>) {
+export function validateMediaCliInputs(model: { provider: string; raw: Record<string, unknown>; kind: string }, mode: MediaCliMode, prompt: string, params: Record<string, unknown>) {
   if (!prompt.trim()) throw new Error('请输入生成描述。')
   const refs = mode.slots.flatMap(s => {
     const urls = toUrlList(params[s.inputKey])
@@ -15,7 +16,7 @@ export function validateMediaCliInputs(model: { provider: string; raw: Record<st
   for (const c of mode.params) {
     let value = params[c.key]
     if (value === undefined || value === null || value === '') continue
-    if (c.options.length) {
+    if (c.options.length && !isRequestedRatioControl(model.kind, c, value)) {
       const selected = c.options.find(o => String(o.value) === String(value))
       if (!selected) throw new Error(`${c.label}已不在当前模型的可用范围内，请重新选择。`)
       value = selected.value

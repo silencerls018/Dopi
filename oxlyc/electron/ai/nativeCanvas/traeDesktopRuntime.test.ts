@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runTraeDesktopCanvasTurn } from './traeDesktopRuntime';
-import { traeDesktopModels } from './traeDesktopModelInventory';
+import { createTraeDesktopCanvasModelInventory, traeDesktopModels } from './traeDesktopModelInventory';
 import type { DesktopObject, TraeDesktopBridge } from './traeDesktopBridge';
 import type { NativeCanvasTurnInput } from './runtime';
 import type { createTraeDesktopMcpRelay } from './traeDesktopMcpRelay';
@@ -13,7 +13,7 @@ afterEach(() => vi.unstubAllEnvs());
 
 const directories: string[] = [];
 afterEach(() => { vi.useRealTimers(); for (const directory of directories.splice(0)) fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
-function fixture(onPrompt: (bridge: TraeDesktopBridge) => void) {
+function fixture(onPrompt: (bridge: TraeDesktopBridge) => void, receipt: DesktopObject = { started: true, messageId: 'own-message' }) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-trae-desktop-unit-')); directories.push(root);
   const input: NativeCanvasTurnInput = { projectRoot: root, projectId: 'p', canvasId: 'c', threadId: 't', agent: 'traedesktop',
     message: 'hello', model: 'native-model', skills: [], signal: new AbortController().signal, onEvent: vi.fn(), onApproval: vi.fn(async () => false) };
@@ -25,7 +25,7 @@ function fixture(onPrompt: (bridge: TraeDesktopBridge) => void) {
       if (method === 'models') return { loggedIn: true, models: [{ id: 'native-model', name: 'Native', status: true, reasoning_effort_config: { support_thinking: true, options: ['low', 'high'], default_level: 'low' } }] };
       if (method === 'registerMcp') return { serverId: 'mcp.config.ext.own' };
       if (method === 'create' || method === 'bind') return { sessionId: 'own-session' };
-      if (method === 'prompt') queueMicrotask(() => onPrompt(bridge));
+      if (method === 'prompt') { queueMicrotask(() => onPrompt(bridge)); return receipt; }
       return {};
     } };
   return { input, bridge, requests, release, dependencies: { connect: vi.fn(async () => bridge), beginTurn: () => release,
@@ -36,14 +36,52 @@ function answer(bridge: TraeDesktopBridge, summary = 'OK') {
   bridge.onEvent?.({ event: 'done', sessionId: 'own-session', data: { status: 'completed' } });
 }
 describe('personal TRAE native canvas lifecycle', () => {
+  it('does not treat the native Max mode capacity as a separate window control', async () => {
+    const f = fixture(() => undefined);
+    await expect(runTraeDesktopCanvasTurn({ ...f.input, contextWindow: 128000 }, f.dependencies)).rejects.toThrow('上下文窗口');
+    expect(f.dependencies.connect).not.toHaveBeenCalled();
+  });
+  it('recovers after desktop login and catalog sync without retaining a five-minute negative cache', async () => {
+    const f = fixture(() => undefined);
+    const discover = vi.fn(async () => f.bridge.entry);
+    const request = vi.spyOn(f.bridge, 'request').mockResolvedValueOnce({ loggedIn: false })
+      .mockResolvedValueOnce({ loggedIn: true, models: [] }).mockRejectedValueOnce(new Error('connection failed'));
+    const inventory = createTraeDesktopCanvasModelInventory({ discover, connect: f.dependencies.connect });
+    expect(await inventory()).toMatchObject({ installed: true, loggedIn: false });
+    expect(await inventory()).toMatchObject({ installed: true, loggedIn: true, models: [], message: expect.stringContaining('模型') });
+    expect(await inventory()).toMatchObject({ installed: true, loggedIn: false, message: 'connection failed' });
+    const success = await inventory();
+    expect(success).toMatchObject({ loggedIn: true, models: [{ id: 'native-model' }] });
+    expect(await inventory()).toEqual(success);
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(f.bridge.close).toHaveBeenCalledTimes(4);
+  });
+  it('verifies again when an older desktop read was still pending at sign-in', async () => {
+    const f = fixture(() => undefined);
+    const discover = vi.fn(async () => f.bridge.entry);
+    vi.spyOn(f.bridge, 'request').mockResolvedValueOnce({ loggedIn: false });
+    const inventory = createTraeDesktopCanvasModelInventory({ discover, connect: f.dependencies.connect });
+    const [before, first, second] = await Promise.all([inventory(), inventory(true), inventory(true)]);
+    expect(before.loggedIn).toBe(false);
+    expect(first.loggedIn && second.loggedIn).toBe(true);
+    expect(discover).toHaveBeenCalledTimes(2);
+    expect(discover).toHaveBeenLastCalledWith({ force: true });
+  });
   it('makes the session available for continuation after the desktop accepts the prompt', async () => {
     const f = fixture(() => undefined);
-    const submitted = vi.fn();
-    const running = runTraeDesktopCanvasTurn({ ...f.input, onPromptSubmitted: submitted }, f.dependencies);
+    const submitted = vi.fn(), ready = vi.fn();
+    const running = runTraeDesktopCanvasTurn({ ...f.input, onPromptSubmitted: submitted, onSteerReady: ready }, f.dependencies);
     await vi.waitFor(() => expect(submitted).toHaveBeenCalledOnce());
+    expect(ready).not.toHaveBeenCalled();
     expect(f.requests.some(row => row.method === 'prompt')).toBe(true);
     answer(f.bridge);
     await running;
+  });
+  it.each([{ started: true }, { messageId: 'own-message' }])('does not acknowledge an incomplete desktop receipt %j', async receipt => {
+    const f = fixture(() => undefined, receipt), submitted = vi.fn(), ready = vi.fn();
+    await expect(runTraeDesktopCanvasTurn({ ...f.input, onPromptSubmitted: submitted, onSteerReady: ready }, f.dependencies)).rejects.toThrow('未确认接收');
+    expect(submitted).not.toHaveBeenCalled();
+    expect(ready).not.toHaveBeenCalled();
   });
   it.each(['', '{"rows":[]}'])('uses only the answer following a breakdown tool read (answer=%s)', async final => {
     const f = fixture(() => undefined);

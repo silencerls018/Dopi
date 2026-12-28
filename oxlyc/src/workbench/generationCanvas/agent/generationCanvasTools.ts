@@ -1,3 +1,4 @@
+import { isRetiredCanvasKind } from '../../../../electron/shared/canvasControl'
 import type { GenerationCanvasEdge, GenerationCanvasNode, GenerationNodeKind } from '../model/generationCanvasTypes'
 import { getGenerationNodeExecutionKind } from '../model/generationNodeKinds'
 import { collectNodeContext } from '../model/nodeContext'
@@ -58,6 +59,7 @@ export const generationCanvasTools = {
     return state.nodes.filter((node) => selected.has(node.id))
   },
   create_nodes(nodes: CreateGenerationNodeToolInput[], edges: readonly { source: string; target: string }[] = []): GenerationCanvasNode[] {
+    if (nodes.some(node => isRetiredCanvasKind(node.kind))) throw new Error('该节点类型已停用，无法新建')
     const state = useGenerationCanvasStore.getState()
     const drafts = nodes.map((node, i) => ({ ...node, ...resolveCanvasDraft(node, state.generationDefaults),
       id: node.clientId || 'draft-' + i }))

@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import { useEffect, useRef, useState } from 'react'
 import { blockingActorColor, type BlockingFrame } from '../../../electron/shared/sceneBlocking'
 import { boardHeight, boardPosition, boardWidth, drawBlockingDiagram, floorPoint } from './blockingDiagram'
@@ -6,6 +7,7 @@ export type CastMember = { id: string; name: string }
 type Item = { kind: 'actor'; id: string } | { kind: 'anchor'; index: number }
 
 export function BlockingBoard({ frame, cast, colors, edit }: { frame: BlockingFrame; cast: CastMember[]; colors: Record<string, string>; edit: (change: Partial<BlockingFrame>) => void }) {
+  const { t } = useTranslation()
   const canvas = useRef<HTMLCanvasElement>(null)
   const dragging = useRef<{ item: Item; pointerId: number; dx: number; dy: number } | null>(null)
   const [item, setItem] = useState<Item | null>(null)
@@ -31,8 +33,8 @@ export function BlockingBoard({ frame, cast, colors, edit }: { frame: BlockingFr
     setItem({ kind: 'actor', id: member.id })
   }
   const available = cast.filter(person => !frame.actors.some(a => a.id === person.id))
-  return <section className="blocking-board" aria-label="手动排位">
-    <canvas ref={canvas} width={boardWidth} height={boardHeight} aria-label="45° 斜俯拍站位图，拖动人物或场景锚点"
+  return <section className="blocking-board" aria-label={t('runtime.sceneBlocking.manual')}>
+    <canvas ref={canvas} width={boardWidth} height={boardHeight} aria-label={t('runtime.sceneBlocking.canvasHint')}
       onPointerDown={event => {
         if (event.button !== 0 || dragging.current) return
         const cursor = coords(event)
@@ -56,31 +58,31 @@ export function BlockingBoard({ frame, cast, colors, edit }: { frame: BlockingFr
       }}
       onLostPointerCapture={event => { if (event.pointerId === dragging.current?.pointerId) dragging.current = null }}
       onPointerUp={event => { if (event.pointerId === dragging.current?.pointerId) dragging.current = null }} />
-    <div className="blocking-roster" aria-label="图中人物与锚点">
+    <div className="blocking-roster" aria-label={t('runtime.sceneBlocking.subjects')}>
       {frame.actors.map(a => <button type="button" key={a.id} aria-pressed={selected === a.id} onClick={() => setItem({ kind: 'actor', id: a.id })}>
         <i style={{ background: colors[a.id] || blockingActorColor(a.id) }} />{a.name}</button>)}
       {frame.anchors.map((a, index) => <button type="button" key={index} aria-pressed={selected === 'anchor:' + index} onClick={() => setItem({ kind: 'anchor', index })}>{a.label}</button>)}
     </div>
     {item && (actor || anchor) && <div className="blocking-coords">
       <strong>{actor?.name || anchor?.label}</strong>
-      {(['x', 'y'] as const).map((axis, i) => <label key={axis}>{['横向', '纵深'][i]}
+      {(['x', 'y'] as const).map((axis, i) => <label key={axis}>{[t('runtime.sceneBlocking.horizontal'), t('runtime.sceneBlocking.depth')][i]}
         <input type="number" min={0} max={100} value={(actor || anchor)![axis]} onChange={e => updateItem(item, { [axis]: Math.max(0, Math.min(100, Number(e.target.value))) })} /></label>)}
-      {actor && <label>朝向 °<input type="number" min={0} max={360} step={15} value={actor.facing} onChange={e => updateItem(item, { facing: Math.max(0, Math.min(360, Number(e.target.value))) })} /></label>}
-      <button type="button" onClick={() => { if (item.kind === 'actor') edit({ actors: frame.actors.filter(a => a.id !== item.id) }); else edit({ anchors: frame.anchors.filter((_, index) => index !== item.index) }); setItem(null) }}>移除</button>
+      {actor && <label>{t('runtime.sceneBlocking.facing')}<input type="number" min={0} max={360} step={15} value={actor.facing} onChange={e => updateItem(item, { facing: Math.max(0, Math.min(360, Number(e.target.value))) })} /></label>}
+      <button type="button" onClick={() => { if (item.kind === 'actor') edit({ actors: frame.actors.filter(a => a.id !== item.id) }); else edit({ anchors: frame.anchors.filter((_, index) => index !== item.index) }); setItem(null) }}>{t('runtime.sceneBlocking.remove')}</button>
     </div>}
-    {available.length > 0 && <label>本场角色<select value="" onChange={e => { const person = available.find(a => a.id === e.target.value); if (person) addActor(person) }}>
-      <option value="">添加项目角色…</option>{available.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>}
-    <div className="blocking-inline-input"><input aria-label="输入角色名称" placeholder="角色名" maxLength={80} value={name} onChange={e => setName(e.target.value)} />
+    {available.length > 0 && <label>{t('runtime.sceneBlocking.cast')}<select value="" onChange={e => { const person = available.find(a => a.id === e.target.value); if (person) addActor(person) }}>
+      <option value="">{t('runtime.sceneBlocking.addFromProject')}</option>{available.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>}
+    <div className="blocking-inline-input"><input aria-label={t('runtime.sceneBlocking.enterCharacter')} placeholder={t('runtime.sceneBlocking.characterName')} maxLength={80} value={name} onChange={e => setName(e.target.value)} />
       <button type="button" disabled={!name.trim()} onClick={() => {
         const text = name.trim()
         const known = cast.find(a => a.name === text) ?? frame.actors.find(a => a.name === text)
         addActor(known ?? { id: 'name:' + text.normalize('NFKC').toLowerCase(), name: text }); setName('')
-      }}>添加人物</button></div>
-    <div className="blocking-inline-input"><input aria-label="输入场景锚点" placeholder="A/B 共用锚点，如门口、长凳" maxLength={80} value={landmark} onChange={e => setLandmark(e.target.value)} />
+      }}>{t('runtime.sceneBlocking.addCharacter')}</button></div>
+    <div className="blocking-inline-input"><input aria-label={t('runtime.sceneBlocking.enterLandmark')} placeholder={t('runtime.sceneBlocking.landmarkExample')} maxLength={80} value={landmark} onChange={e => setLandmark(e.target.value)} />
       <button type="button" disabled={!landmark.trim()} onClick={() => {
         const index = frame.anchors.length
         edit({ anchors: [...frame.anchors, { label: landmark.trim(), x: 18 + (index % 4) * 20, y: 15 }] })
         setItem({ kind: 'anchor', index }); setLandmark('')
-      }}>添加锚点</button></div>
+      }}>{t('runtime.sceneBlocking.addLandmark')}</button></div>
   </section>
 }

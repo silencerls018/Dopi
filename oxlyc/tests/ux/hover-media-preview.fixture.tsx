@@ -26,7 +26,7 @@ useProjectCanvasStore.setState({ projectId: 'hover-test', activeCanvasId: 'curre
   { id: 'other', name: '1-2', createdAt: 1, updatedAt: 1, snapshot: { ...snapshot, nodes: [{ ...nodes[0], title: 'Other image', result: { ...nodes[0].result!, url: `${media}/other.png` } }] } },
 ] })
 Object.assign(window, { hoverTest: { store: useGenerationCanvasStore, canvases: useProjectCanvasStore } })
-function AssetPanelFixture(): JSX.Element {
+function AssetPanelFixture(): React.JSX.Element {
   const [active, setActive] = React.useState(true)
   React.useEffect(() => {
     const changeActive = (event: Event) => setActive((event as CustomEvent<boolean>).detail)

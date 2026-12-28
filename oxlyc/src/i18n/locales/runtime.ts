@@ -1,4 +1,9 @@
+import { zhSceneBlocking, enSceneBlocking } from './sceneBlocking'
+import { zhSceneProduction, enSceneProduction } from './sceneProduction'
+
 export const zhRuntime = {
+  sceneBlocking: zhSceneBlocking,
+  sceneProduction: zhSceneProduction,
   design: {
     cancel: '取消',
     gotIt: '知道了',
@@ -42,10 +47,8 @@ export const zhRuntime = {
     audio: { menu: '声音', title: '声音', placeholder: '输入台词或旁白...' },
     shot: { menu: '镜头', title: '镜头', placeholder: '记录镜头设计、调度、对白或拍摄说明...' },
     output: { menu: '输出', title: '输出', placeholder: '整理最终输出说明或交付备注...' },
-    panorama: { menu: '全景图', title: '全景图', placeholder: '上传或截取全景参考图...' },
     scene3d: { menu: '3D 场景', title: '3D 场景', placeholder: '在 3D 场景中摆放模型并截图...' },
     whiteboard: { menu: '画板', title: '画板', placeholder: '在画板里绘制参考，再描述要生成的画面...' },
-    model3d: { menu: '3D 模型', title: '3D 模型', placeholder: '描述要生成的 3D 模型（外形、材质、风格）...' },
     asset: { menu: '素材', title: '素材', placeholder: '描述素材内容...' },
   },
   browser: {
@@ -134,6 +137,24 @@ export const zhRuntime = {
     spendMessage: '确认后将消耗模型额度生成。',
     spendMessageWithPrompt: '提示词：「{{prompt}}」。确认后将消耗模型额度生成。',
     confirmGenerate: '确认生成',
+    selectedModel: '所选模型',
+    spendModelCredits: '画布助手将使用 {{model}} 生成内容，会消耗模型额度。',
+    sceneDeletion: {
+      title_one: '删除 {{count}} 个子项目？',
+      title_other: '删除 {{count}} 个子项目？',
+      confirm_one: '删除 {{count}} 个子项目',
+      confirm_other: '删除 {{count}} 个子项目',
+      message_one: '以下画布和其中的 {{count}} 个节点将从项目移除。此操作无法撤销。硬盘中的图片和视频会保留。',
+      message_other: '以下画布和其中的 {{count}} 个节点将从项目移除。此操作无法撤销。硬盘中的图片和视频会保留。',
+      item_one: '{{name}}（{{count}} 个节点）',
+      item_other: '{{name}}（{{count}} 个节点）',
+      closed: '发起请求的项目或画布已关闭。',
+      missing: '子项目已删除或不在当前项目，请重新读取场次列表。',
+      busy: '「{{scene}}」的「{{node}}」已锁定或有未结束的任务，请先处理。',
+      lastCanvas: '项目至少需要一张画布。请保留一张，或先新建空白画布再删除所选子项目。',
+      review: '场次或节点清单已变化，请重新核对后删除。',
+      changed: '子项目清单已变化，删除未执行。',
+    },
     planTitle: 'AI 助手想在画布落一套方案',
     planMessage: 'AI 想创建 {{count}} 个节点，确认后落到画布（可撤销、不花额度）。',
     planConfirm: '落到画布',
@@ -187,6 +208,8 @@ type TranslationShape<T> = {
 }
 
 export const enRuntime = {
+  sceneBlocking: enSceneBlocking,
+  sceneProduction: enSceneProduction,
   design: { cancel: 'Cancel', gotIt: 'Got it', confirm: 'Confirm' },
   modelCatalog: {
     desktopUnavailable: 'The local model catalog is unavailable. Open model setup and check the desktop runtime.',
@@ -239,7 +262,6 @@ export const enRuntime = {
     audio: { menu: 'Audio', title: 'Audio', placeholder: 'Enter dialogue or narration...' },
     shot: { menu: 'Shot', title: 'Shot', placeholder: 'Describe shot design, blocking, dialogue, or filming notes...' },
     output: { menu: 'Output', title: 'Output', placeholder: 'Add final output or delivery notes...' },
-    panorama: { menu: 'Panorama', title: 'Panorama', placeholder: 'Upload or capture a panorama reference...' },
     scene3d: {
       menu: '3D Scene',
       title: '3D Scene',
@@ -249,11 +271,6 @@ export const enRuntime = {
       menu: 'Whiteboard',
       title: 'Whiteboard',
       placeholder: 'Draw a reference, then describe the image to generate...',
-    },
-    model3d: {
-      menu: '3D Model',
-      title: '3D Model',
-      placeholder: 'Describe the 3D model, including shape, material, and style...',
     },
     asset: { menu: 'Asset', title: 'Asset', placeholder: 'Describe the asset...' },
   },
@@ -343,6 +360,24 @@ export const enRuntime = {
     spendMessage: 'Confirm to spend model credits and start generation.',
     spendMessageWithPrompt: 'Prompt: “{{prompt}}”. Confirm to spend model credits and start generation.',
     confirmGenerate: 'Confirm generation',
+    selectedModel: 'the selected model',
+    spendModelCredits: 'The canvas assistant will use {{model}} to generate content. This will spend model credits.',
+    sceneDeletion: {
+      title_one: 'Delete {{count}} subproject?',
+      title_other: 'Delete {{count}} subprojects?',
+      confirm_one: 'Delete {{count}} subproject',
+      confirm_other: 'Delete {{count}} subprojects',
+      message_one: 'The listed canvases and {{count}} node will be removed from the project. This cannot be undone. Images and videos on disk will be kept.',
+      message_other: 'The listed canvases and {{count}} nodes will be removed from the project. This cannot be undone. Images and videos on disk will be kept.',
+      item_one: '{{name}} ({{count}} node)',
+      item_other: '{{name}} ({{count}} nodes)',
+      closed: 'The project or canvas that requested deletion has been closed.',
+      missing: 'A subproject was deleted or is outside this project. Refresh the scene list.',
+      busy: '“{{node}}” in “{{scene}}” is locked or has an unfinished task. Resolve it first.',
+      lastCanvas: 'Keep at least one canvas in this project. You can create a blank canvas before deleting the selected subprojects.',
+      review: 'The scenes or nodes have changed. Review them again before deleting.',
+      changed: 'The subproject list has changed. Nothing was deleted.',
+    },
     planTitle: 'The AI assistant wants to lay out a plan on the canvas',
     planMessage: 'The AI wants to create {{count}} nodes; confirm to add them to the canvas (undoable, no credits).',
     planConfirm: 'Add to canvas',

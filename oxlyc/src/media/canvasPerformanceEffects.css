@@ -6,7 +6,6 @@
   background: var(--generation-connection-highlight, var(--oxlyc-accent));
 }
 
-:root[data-canvas-performance='true'] .generation-canvas-v2-node[data-appear='true'],
 :root[data-canvas-performance='true'] .generation-canvas-v2-node[data-focus-flash='true'] .generation-canvas-v2-node__preview,
 :root[data-canvas-performance='true'] .generation-canvas-v2-node__magic-reference-button,
 :root[data-canvas-performance='true'] .generation-canvas-v2-node__magic-reference-button.is-busy svg,

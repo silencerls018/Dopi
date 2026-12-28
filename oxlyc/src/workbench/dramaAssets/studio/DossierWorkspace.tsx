@@ -1,3 +1,4 @@
+import { assetText } from '../assetText'
 import { useState } from 'react'
 import { composeStudioText } from '../../../../electron/shared/drama/studioPrompt'
 import { AssetDossier, type AssetDossierProps } from '../dossier/AssetDossier'
@@ -6,6 +7,7 @@ import type { DramaAsset } from '../model'
 import type { DramaImageRef } from '../persistence'
 import { VisualProfileDialog } from '../vision/VisualProfileDialog'
 import { AssetStudioBody } from './AssetStudioBody'
+import { studioSlot } from './studioDraft'
 import { studioRecipe, updateStudioAsset, type StudioGenerationSeed } from './recipe'
 
 type Props = Omit<AssetDossierProps, 'renderBody'> & {
@@ -18,7 +20,7 @@ export function DossierWorkspace(props: Props) {
   const [local, setLocal] = useState<{ asset: DramaAsset; stateIndex?: number }>()
   return <>
     <AssetDossier {...props} renderBody={(asset, stateIndex) => <AssetStudioBody
-      key={JSON.stringify([session.projectId, asset.id, stateIndex])} asset={asset} stateIndex={stateIndex} doc={doc} session={session}
+      key={JSON.stringify([session.projectId, studioSlot(asset, stateIndex)])} asset={asset} stateIndex={stateIndex} doc={doc} session={session}
       onVisual={() => setLocal({ asset, stateIndex })} onTurnaround={onTurnaround} onAdvanced={onAdvanced} />} />
     {local && <StudioVisualSettings {...local} session={session} doc={doc} close={() => setLocal(undefined)} />}
   </>
@@ -29,14 +31,14 @@ export function StudioVisualSettings({ session, doc, asset, stateIndex, close }:
 }) {
   const [start] = useState(asset ? asset.visualProfile : doc.library.visualProfile)
   const check = (profile: typeof start) => {
-    if (JSON.stringify(start) !== JSON.stringify(profile)) throw new Error('视觉设定已更新，请重新打开核对。')
+    if (JSON.stringify(start) !== JSON.stringify(profile)) throw new Error(assetText('视觉设定已更新，请重新打开核对。'))
   }
   return <VisualProfileDialog library={doc.library} script={doc.skillSource?.script || doc.importedScript || ''} asset={asset}
     onClose={close} onSave={visualProfile => asset ? updateStudioAsset(session, asset, live => {
       check(live.visualProfile)
       return { ...live, visualProfile }
     }) : session.update(current => {
-      if (!current) throw new Error('请重新打开资产库。')
+      if (!current) throw new Error(assetText('请重新打开资产库。'))
       check(current.library.visualProfile)
       return { ...current, library: { ...current.library, visualProfile } }
     })}

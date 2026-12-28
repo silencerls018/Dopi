@@ -1,3 +1,4 @@
+import * as nodeRuntime from '../../runtime/nodeRuntime';
 import { canvasRun } from './fixtures/canvasDirectoryCall';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -31,16 +32,20 @@ const tools = [{ name: 'oxlyc_read_canvas', inputSchema: { type: 'object' } }, {
 const modelA = 'm:minimax:MiniMax-M3:u', modelB = 'm:fixture:Other%20Provider:v:thinking';
 const entry = { executable: 'node', args: ['fixture/cli.js'], cliPath: 'fixture/cli.js' };
 type Send = (frame: MiniMaxFrame) => void;
-function fixture(prompt: (frame: MiniMaxFrame, send: Send) => void, options: { steer?: boolean; rejectEffort?: boolean; rejectModel?: string; authError?: boolean; explicitDefault?: boolean;
+function fixture(prompt: (frame: MiniMaxFrame, send: Send) => void, options: { steer?: boolean; rejectEffort?: boolean; rejectModel?: string; authError?: boolean; modelAuthError?: boolean; noModels?: boolean; explicitDefault?: boolean;
+  context?: 'supported' | 'ignored' | 'empty' | 'drift';
   loadOnly?: boolean; wrongResumeId?: boolean; version?: string; resumeError?: string; reply?: (frame: MiniMaxFrame, send: Send) => void } = {}) {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
     exitCode: null, signalCode: null, kill: vi.fn(() => { child.emit('close', 0); return true; }) }) as unknown as RpcChild;
   const requests: MiniMaxFrame[] = [], send: Send = frame => { child.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n'); };
   let buffer = '', model = modelA, effort = 'medium', permission = 'bypassPermissions';
+  let context = '512000';
   const configs = () => [
-    { id: 'model', currentValue: model, options: [{ value: modelA, name: 'MiniMax fixture' }, { value: modelB, name: 'Other provider' }] },
+    { id: 'model', currentValue: model, options: options.noModels ? [] : [{ value: modelA, name: 'MiniMax fixture' }, { value: modelB, name: 'Other provider' }] },
     { id: 'thinkingEffort', currentValue: effort, options: [...(options.explicitDefault ? ['default'] : []), ...(model === modelB ? ['low', 'high'] : ['low', 'medium', 'high'])].map(value => ({ value })) },
     { id: 'permissionMode', currentValue: permission, options: [{ value: 'default', name: 'Ask' }, { value: 'bypassPermissions', name: 'Full access' }] },
+    ...(options.context && model === modelA ? [{ id: 'contextWindow', currentValue: context,
+      options: ['512000', '1000000', '1M', '0400000', '1e4', '99999999999999999'].map(value => ({ value })) }] : []),
   ];
   child.stdin.on('data', chunk => {
     buffer += chunk.toString(); let end: number;
@@ -60,12 +65,18 @@ function fixture(prompt: (frame: MiniMaxFrame, send: Send) => void, options: { s
             sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'OLD HISTORY' } } } });
           send({ id: frame.id, result: { sessionId: options.wrongResumeId && frame.method !== 'session/new' ? 'wrong-session' : 'minimax:native', configOptions: configs() } });
         } else if (frame.method === 'session/set_config_option') {
+          if (options.modelAuthError) { send({ id: frame.id, error: { code: -32000, message: 'Authentication required' } }); return; }
           if (frame.params?.configId === 'model' && frame.params.value === options.rejectModel) {
             send({ id: frame.id, error: { code: -32603, message: 'Internal error' } }); return;
           }
           if (frame.params?.configId === 'model') { model = String(frame.params.value); effort = model === modelB ? 'low' : 'medium'; }
           if (frame.params?.configId === 'thinkingEffort' && !options.rejectEffort) effort = String(frame.params.value);
           if (frame.params?.configId === 'permissionMode') permission = String(frame.params.value);
+          if (frame.params?.configId === 'permissionMode' && options.context === 'drift') context = '512000';
+          if (frame.params?.configId === 'contextWindow') {
+            if (options.context === 'empty') { send({ id: frame.id, result: {} }); return; }
+            if (options.context !== 'ignored') context = String(frame.params.value);
+          }
           send({ id: frame.id, result: { configOptions: configs() } });
         } else if (frame.method === 'session/close') send({ id: frame.id, result: {} });
         else if (frame.method === 'session/prompt') prompt(frame, send);
@@ -93,6 +104,28 @@ const deps = (fake: ReturnType<typeof fixture>, overrides = {}) => ({ resolveEnt
   timeoutMs: 2000, createMcpClient: () => ({ listTools: async () => tools, callTool: vi.fn(async () => ({ content: [{ type: 'text', text: 'receipt' }] })) }), ...overrides });
 
 describe('MiniMax Code official ACP canvas', () => {
+  it('uses only per-model decimal context tiers and applies the explicit default on resume', async () => {
+    const probe = fixture(done, { context: 'supported', version: '0.8.8' });
+    const inventory = createMiniMaxCanvasModelInventory({ resolveEntry: () => entry, launch: probe.launch });
+    const { models } = await inventory(true);
+    expect(models[0].contextWindow).toEqual({ options: [512000, 1000000], defaultTokens: 512000 });
+    expect(models[1].contextWindow).toBeUndefined();
+    const data = input();
+    for (const contextWindow of [1000000, 512000]) {
+      const fake = fixture(done, { context: 'supported' });
+      await runMiniMaxCanvasTurn({ ...data, contextWindow }, deps(fake));
+      expect(fake.requests.some(frame => frame.method === (contextWindow === 512000 ? 'session/resume' : 'session/new'))).toBe(true);
+      expect(fake.requests.find(frame => frame.params?.configId === 'contextWindow')?.params?.value).toBe(String(contextWindow));
+    }
+  });
+  it('never sends a prompt when the context is unsupported, unconfirmed, or reset by a later configuration', async () => {
+    for (const context of ['supported', 'ignored', 'empty', 'drift'] as const) {
+      const fake = fixture(done, { context });
+      const contextWindow = context === 'supported' ? 400000 : context === 'empty' ? 512000 : 1000000;
+      await expect(runMiniMaxCanvasTurn({ ...input(), contextWindow }, deps(fake))).rejects.toThrow('上下文');
+      expect(fake.requests.some(frame => frame.method === 'session/prompt')).toBe(false);
+    }
+  });
   it('resumes the same project writer across scenes and keeps chats, one-shot tasks and projects separate', async () => {
     const data = { ...input(), threadId: miniMaxAssetWriterThread };
     const turn = async (change: Partial<NativeCanvasTurnInput>, method: string) => {
@@ -182,11 +215,15 @@ describe('MiniMax Code official ACP canvas', () => {
     const pending = runMiniMaxCanvasTurn({ ...input(), onSteerReady: ready, onPromptSubmitted: submitted }, deps(fake));
     await vi.waitFor(() => expect(fake.requests.some(frame => frame.method === 'session/prompt')).toBe(true));
     expect(submitted).not.toHaveBeenCalled();
+    expect(ready).not.toHaveBeenCalled();
+    fake.send({ method: 'session/update', params: { sessionId: 'foreign', update: { sessionUpdate: 'agent_thought_chunk' } } });
+    expect(ready).not.toHaveBeenCalled();
     fake.send({ method: 'session/update', params: { sessionId: 'minimax:native', update: { sessionUpdate: 'agent_thought_chunk' } } });
     await vi.waitFor(() => expect(submitted).toHaveBeenCalledOnce());
     const steer = ready.mock.calls.find(([handler]) => handler)?.[0];
     expect(!!steer).toBe(supported);
     if (steer) {
+      expect(ready.mock.invocationCallOrder[0]).toBeLessThan(submitted.mock.invocationCallOrder[0]);
       await steer('queued-1', '保留道具');
       expect(fake.requests.find(r => r.method === 'mcode/session/steer')?.params)
         .toEqual({ sessionId: 'minimax:native', text: '保留道具', clientRequestId: 'queued-1' });
@@ -195,6 +232,33 @@ describe('MiniMax Code official ACP canvas', () => {
     await pending;
     expect(fake.requests.filter(r => r.method === 'session/prompt')).toHaveLength(1);
     if (steer) await expect(steer('late', '补充')).rejects.toThrow();
+  });
+  it('rejects queue, empty and mismatched-turn receipts, preserving an in-flight reply across the prompt end', async () => {
+    const ready = vi.fn<NonNullable<NativeCanvasTurnInput['onSteerReady']>>();
+    let response: Record<string, unknown> | undefined = { mode: 'steered', turnId: 'turn-a' };
+    const fake = fixture((_frame, send) => send({ method: 'session/update', params: { sessionId: 'minimax:native',
+      update: { sessionUpdate: 'agent_thought_chunk' } } }), { steer: true, reply: (frame, send) => {
+      if (frame.method === 'mcode/session/steer' && response) send({ id: frame.id, result: response });
+    } });
+    const run = runMiniMaxCanvasTurn({ ...input(), onSteerReady: ready }, deps(fake));
+    await vi.waitFor(() => expect(ready).toHaveBeenCalledWith(expect.any(Function)));
+    const steer = ready.mock.calls[0][0]!;
+    await steer('one', '第一条');
+    for (const [index, result] of [{ mode: 'queued', turnId: 'turn-a' }, { mode: 'steered' }, { mode: 'steered', turnId: 'turn-b' }].entries()) {
+      response = result;
+      await expect(steer('bad-' + index, '未接收')).rejects.toThrow('未确认');
+    }
+    response = undefined;
+    const late = steer('last', '最后一条');
+    const request = fake.requests.find(r => r.params?.clientRequestId === 'last')!;
+    done(fake.requests.find(r => r.method === 'session/prompt')!, fake.send);
+    await vi.waitFor(() => expect(ready).toHaveBeenLastCalledWith(null));
+    await expect(steer('stale', '晚到')).rejects.toThrow('本轮已结束');
+    fake.send({ id: request.id, result: { mode: 'steered', turnId: 'turn-a' } });
+    await late;
+    await expect(run).resolves.toMatchObject({ text: '完成' });
+    expect(fake.requests.filter(r => r.method === 'session/prompt')).toHaveLength(1);
+    expect(fake.requests.some(r => r.method === 'session/cancel')).toBe(false);
   });
   it('reads a changed JSON deliverable from the breakdown workspace without reusing an earlier file', async () => {
     const data = input(); data.scope = 'drama'; data.execution = createDraftExecution(data);
@@ -398,6 +462,21 @@ describe('MiniMax Code model metadata and discovery', () => {
     expect(fake.requests.map(frame => frame.method)).toEqual(['initialize', 'authenticate']);
     expect(await createMiniMaxCanvasModelInventory({ resolveEntry: () => null })(false)).toMatchObject({ installed: false, loggedIn: false });
   });
+  it('does not reuse an expired account after every model configuration failed authentication', async () => {
+    const expired = fixture(done, { modelAuthError: true }), ready = fixture(done);
+    const launch = vi.fn().mockReturnValueOnce(expired.child).mockReturnValueOnce(ready.child);
+    const models = createMiniMaxCanvasModelInventory({ resolveEntry: () => entry, launch, timeoutMs: 2000 });
+    expect(await models(false)).toMatchObject({ loggedIn: false, models: [], message: expect.stringContaining('尚未登录') });
+    expect((await models(false)).models).toHaveLength(2);
+  });
+  it('retries an empty catalog after confirmed native authentication without asking for a second login', async () => {
+    const empty = fixture(done, { noModels: true }), ready = fixture(done);
+    const launch = vi.fn().mockReturnValueOnce(empty.child).mockReturnValueOnce(ready.child);
+    const models = createMiniMaxCanvasModelInventory({ resolveEntry: () => entry, launch, timeoutMs: 2000 });
+    expect(await models(false)).toMatchObject({ loggedIn: true, models: [], message: expect.stringContaining('已登录') });
+    expect((await models(false)).models).toHaveLength(2);
+    expect(empty.requests.some(frame => frame.method === 'session/prompt')).toBe(false);
+  });
   it('retains real catalog choices when one native variant metadata request fails, without copying stale effort', async () => {
     const fake = fixture(done, { rejectModel: modelA });
     const models = createMiniMaxCanvasModelInventory({ resolveEntry: () => entry, launch: fake.launch, timeoutMs: 2000 });
@@ -407,6 +486,7 @@ describe('MiniMax Code model metadata and discovery', () => {
       { id: modelB, reasoningEfforts: ['low', 'high'], defaultReasoningEffort: 'low' },
     ] });
     expect(result.models[0].reasoningEfforts).toBeUndefined(); expect(result.capabilityNote).toContain('部分模型');
+    expect(result.models[0].unavailableReason).toContain('未确认');
     expect(fake.requests.some(frame => frame.method === 'session/prompt')).toBe(false);
   });
   it('discovers official package/managed launcher while rejecting desktop and connector tools', () => {
@@ -438,6 +518,25 @@ describe('MiniMax Code model metadata and discovery', () => {
     fs.writeFileSync(launcher, '#!/bin/sh\n', { mode: 0o700 });
     expect(resolveMiniMaxCanvasEntry({}, root)).toEqual({ executable: launcher, args: [], cliPath: path.join(pkg, 'cli.js') });
   });
+  it('uses the verified Dopi runtime only for a real CLI without its own Node or an installed Node', () => {
+    const root = temporary(), cli = path.join(root, '用户 目录', 'cli.js');
+    const bundled = path.join(root, 'Dopi', 'node-runtime', 'node.exe');
+    const runtime = vi.spyOn(nodeRuntime, 'resolveNodeRuntime').mockReturnValue(bundled);
+    try {
+      const env = { OXLYC_MINIMAX_CLI: cli };
+      expect(resolveMiniMaxCanvasEntry(env, root)).toBeNull();
+      expect(runtime).not.toHaveBeenCalled();
+      fs.mkdirSync(path.dirname(cli)); fs.writeFileSync(cli, '');
+      fs.writeFileSync(path.join(path.dirname(cli), 'package.json'), JSON.stringify({ name: '@minimax-ai/code', bin: { mcode: './cli.js' } }));
+      expect(resolveMiniMaxCanvasEntry(env, root)).toEqual({ executable: bundled, args: [cli], cliPath: cli });
+      const installed = path.join(root, process.platform === 'win32' ? 'node.exe' : 'node');
+      fs.writeFileSync(installed, '');
+      expect(resolveMiniMaxCanvasEntry({ ...env, PATH: root }, root)?.executable).toBe(installed);
+      expect(runtime).toHaveBeenCalledOnce();
+      runtime.mockImplementation(() => { throw new Error('missing runtime'); });
+      expect(() => resolveMiniMaxCanvasEntry(env, root)).toThrow('missing runtime');
+    } finally { runtime.mockRestore(); }
+  });
   it('starts the resolved mcode login command for the chosen account region', async () => {
     const root = temporary(), cli = path.join(root, 'cli.js'), record = path.join(root, 'args.json');
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: '@minimax-ai/code', bin: { mcode: './cli.js' } }));
@@ -453,7 +552,7 @@ describe('MiniMax Code model metadata and discovery', () => {
   it('removes inherited embedding credentials, bounds JSONL frames and never forwards raw stderr', async () => {
     const fake = fixture(done), errors = vi.fn();
     const rpc = new MiniMaxCanvasRpc(entry, temporary(), { MCODE_AUTH_BROKER_CAP_FILE: 'secret', MAVIS_ACCESS_TOKEN: 'secret',
-      ELECTRON_RUN_AS_NODE: '1', MINIMAX_DATA_DIR: 'official-profile', HTTPS_PROXY: 'http://proxy' }, fake.launch);
+      ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '--require bad.js', node_path: 'bad', MINIMAX_DATA_DIR: 'official-profile', HTTPS_PROXY: 'http://proxy' }, fake.launch);
     rpc.onError = errors;
     const env = vi.mocked(fake.launch).mock.calls[0][2]?.env;
     expect(env).toEqual({ MINIMAX_DATA_DIR: 'official-profile', HTTPS_PROXY: 'http://proxy' });

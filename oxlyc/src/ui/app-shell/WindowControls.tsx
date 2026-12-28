@@ -9,7 +9,7 @@ const isWindows = window.oxlycDesktop?.platform === "win32";
  * Windows 自绘窗口控制（最小化/最大化/关闭）。frame:false 去掉原生标题栏后由它接管。
  * 非 Windows（mac/Linux 原生 chrome）渲染为 null——红绿灯交系统，不自绘、不重复（P1）。
  */
-export function WindowControls({ className }: { className?: string }): JSX.Element | null {
+export function WindowControls({ className }: { className?: string }): React.JSX.Element | null {
   const { t } = useTranslation();
   const [maximized, setMaximized] = React.useState(false);
 

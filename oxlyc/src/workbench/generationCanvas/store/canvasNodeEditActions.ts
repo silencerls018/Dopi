@@ -8,6 +8,7 @@ import type { CanvasNodeActions, CanvasSliceCreator } from './canvasStoreTypes'
 import { changedShotPromptReferences, updateShotBlockingAssetEdges } from './shotBlockingEdgeUpdates'
 import { updateShotBlockingResultMentions, type ShotMentionUpdate } from './shotBlockingResultMentions'
 import { applyVideoDurationFromTitle } from '../nodes/videoDurationFromTitle'
+import { isBoundShotBlockingImage, shotDrawingTitle } from '../../../../electron/shared/shotBlockingLinks'
 
 // 编辑突发(burst)粒度的撤销点:提示词/参数是逐键连续写入,原先完全不打 barrier →
 // Cmd+Z 一撤直接跳回上一个结构操作,把整段输入连带丢掉(「回退不到我之前的地方」,
@@ -41,7 +42,14 @@ export const createNodeEditActions: CanvasSliceCreator<Pick<CanvasNodeActions, '
       // Category mirrors are views of one node. Independent nodes may share a file.
       const sourceId = existing.meta?.classificationMirrorOf || existing.id
       const updates = new Map<string, Partial<GenerationCanvasNode>>()
+      const owner = existing.kind === 'video' ? pre.nodes.find(node => node.id === sourceId) : undefined
       for (const node of pre.nodes) {
+        // Keep default drawing names in the same undo step. Legacy generic titles resolve at display time.
+        if (owner && node.meta?.blockingForVideoNodeId === owner.id && isBoundShotBlockingImage(node) &&
+          !node.meta.canvasTitleOverride && !node.locked && node.title === shotDrawingTitle(owner)) {
+          const renamed = shotDrawingTitle({ ...owner, title })
+          if (renamed !== node.title) updates.set(node.id, { title: renamed })
+        }
         if ((node.meta?.classificationMirrorOf || node.id) !== sourceId || node.result?.url !== existing.result?.url) continue
         const meta = node.meta ?? {}
         const withDuration = node.locked || ['running', 'queued', 'recoverable'].includes(node.status ?? '')

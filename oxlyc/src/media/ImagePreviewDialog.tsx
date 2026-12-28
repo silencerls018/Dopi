@@ -22,12 +22,12 @@ type Props = {
 }
 
 /** One original-image viewer for canvas nodes, results and the asset library. */
-export function ImagePreviewDialog(props: Props): JSX.Element {
+export function ImagePreviewDialog(props: Props): React.JSX.Element {
   // A new source must start at fit, even if the caller reuses this dialog instance.
   return <ImagePreviewContent key={props.url} {...props} />
 }
 
-function ImagePreviewContent({ url, title, ariaLabel, nativeModal, onClose, onOpenStateElement, overlay, onToggleInfo, infoVisible }: Props): JSX.Element {
+function ImagePreviewContent({ url, title, ariaLabel, nativeModal, onClose, onOpenStateElement, overlay, onToggleInfo, infoVisible }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const root = React.useRef<HTMLDivElement | HTMLDialogElement | null>(null)
   const setRoot = React.useCallback((element: HTMLDivElement | HTMLDialogElement | null) => { root.current = element }, [])
@@ -52,7 +52,7 @@ function ImagePreviewContent({ url, title, ariaLabel, nativeModal, onClose, onOp
   const [dragging, setDragging] = React.useState(false)
   const drag = React.useRef<{ id: number; origin: PreviewPoint; view: ImagePreviewTransform; moved: boolean; background: boolean } | null>(null)
   const [awake, setAwake] = React.useState(true)
-  const hideTimer = React.useRef<ReturnType<typeof setTimeout>>()
+  const hideTimer = React.useRef<ReturnType<typeof setTimeout>>(undefined)
   const wake = React.useCallback(() => {
     setAwake(true)
     clearTimeout(hideTimer.current)

@@ -6,7 +6,7 @@ import { useTextApis } from './textApiState'
 import { nativeCanvasAgentChoices } from '../generationCanvas/agent/nativeCanvasAgents'
 
 /** Loaded only after the compatibility switch is enabled and the user opens this section. */
-export function LegacyNativeAccountSettings({ onOpenRoles }: { onOpenRoles: () => void }): JSX.Element {
+export function LegacyNativeAccountSettings({ onOpenRoles }: { onOpenRoles: () => void }): React.JSX.Element {
   const { t } = useTranslation()
   const [selected, setSelected] = React.useState<AccountId>('workbuddy')
   const connection = useAccountLoginState()

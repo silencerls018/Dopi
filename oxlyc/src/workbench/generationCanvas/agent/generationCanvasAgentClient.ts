@@ -1,3 +1,4 @@
+import { chatText } from '../../../../electron/shared/canvasChatCopy'
 import { useProjectCanvasStore } from '../../project/projectCanvasStore'
 import { promptEditContext } from '../../../../electron/shared/canvasPromptEdit'
 import { getDesktopActiveProjectId } from '../../../desktop/activeProject'
@@ -73,6 +74,7 @@ type SendGenerationCanvasAgentMessageInput = {
   onCancelReady?: (cancel: (waitForRelease?: boolean) => void | Promise<void>) => void
   onAccepted?: () => void
   onSteerReady?: (steer: ((messageId: string, text: string) => Promise<void>) | null) => void
+  onSteerPending?: (messageIds: string[]) => void
   /** 待发附件（图片/PDF 走原生多模态；文档抽文本）。透传给共享 runWorkbenchAgent。 */
   attachments?: AgentAttachmentPayload[]
   priorDocuments?: AgentAttachmentPayload[]
@@ -142,7 +144,7 @@ export async function sendGenerationCanvasAgentMessage(
     : selectedCanvasNodes(input.snapshot.nodes, input.snapshot.selectedNodeIds ?? [])
   if (input.promptEdit && (!directory || input.mode === 'chat' || input.assetFeedback || input.sceneReference ||
       selection.length !== 1 || selection[0].id !== input.promptEdit.nodeId)) {
-    throw new Error('改词目标和本轮选中的节点不一致，请重新指定节点。')
+    throw new Error(chatText('改词目标和本轮选中的节点不一致，请重新指定节点。', 'The prompt target differs from your selection. Specify the target node again.'))
   }
   const focus = !independent && directory && !input.sceneReference && !input.assetFeedbackCardId && input.assetFeedback !== 'history' ? input.canvasFocus : undefined
   // Paging only changes the prompt. Host tools always need the exact send-time selection.
@@ -203,6 +205,7 @@ export async function sendGenerationCanvasAgentMessage(
     onCancelReady: input.onCancelReady,
     onAccepted: input.onAccepted,
     onSteerReady: input.onSteerReady,
+    onSteerPending: input.onSteerPending,
     onToolCall: (event) => {
       if (independent) {
         void event.confirm({ ok: false, denied: true, message: '独立任务不读取或操作画布。' }).catch(() => {})

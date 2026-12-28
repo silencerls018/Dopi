@@ -1,5 +1,6 @@
 import { elevenScope, elevenRequest, ElevenConnectionError, sameElevenAccess, type ElevenAccess } from './elevenAccess'
 import { BrowserWindow, dialog, type WebContents } from 'electron'
+import { uiText } from '../i18n/uiText'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { openAsBlob, promises as fs } from 'node:fs'
@@ -61,7 +62,7 @@ async function pick(sender: WebContents): Promise<MusicFinetuneResult> {
   const account = fingerprint(credential())
   const selected = await dialog.showOpenDialog(parent, {
     properties: ['openFile', 'multiSelections'],
-    filters: [{ name: 'Audio', extensions: [...audioTypes.keys()] }],
+    filters: [{ name: uiText('audio'), extensions: [...audioTypes.keys()] }],
   })
   if (selected.canceled) return { ok: true, rows: [] }
   const files = [...new Set(selected.filePaths)]

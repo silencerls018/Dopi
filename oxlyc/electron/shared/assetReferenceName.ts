@@ -1,4 +1,7 @@
 import { decodePromptMentionUrl, parseDramaCardReference } from './drama/cardReference'
+import { videoReferenceSections } from './videoReferenceSections'
+
+export { shotDiagramSectionTitle, videoAssetReferenceRange, videoAssetSectionEnd, videoAssetSectionHeader, videoImageReferenceRange } from './videoReferenceSections'
 
 /** One reference-name grammar for authored assets, prompt parsing and canvas delivery. */
 export const ASSET_REFERENCE_TAG_SOURCE = String.raw`@[\p{L}\p{N}（）()](?:[\p{L}\p{N}_\\/·・｜（）()-]|\.(?=[\p{L}\p{N}_\\/·・｜（）()-]))*`
@@ -32,22 +35,8 @@ export function repeatedAssetCaption(tail: string, name: string): string {
     ? tail.slice(0, end) : ''
 }
 
-/** Reference section header used by DOPI v3 and the quick-video prompt template. */
-export const videoAssetSectionHeader = /^[ \t]*(?:#{1,6}[ \t]+)?(?:\[素材引用\]|【素材引用】|素材引用[：:])[ \t]*\r?$/m
-
 /** The angle-delimited description makes even a multiword name unambiguous. */
 export const describedAssetReferenceLine = /^[ \t]*(?:[-*+][ \t]+)?@([^@<>\r\n]+?)[ \t]+<.*>[ \t]*[，,。；;.]?[ \t]*$/u
-
-const videoAssetSectionEnd = /^[ \t]*(?:#{1,6}\s|(?:固定文字|剧本原文)[：:]|(?:\[|【)[^@\r\n]{1,80}(?:\]|】)[ \t]*\r?$|~~~|\x60{3})/m
-
-/** Absolute offsets of the reference block within the original prompt. */
-export function videoAssetReferenceRange(prompt: string): { start: number; end: number } | undefined {
-  const header = videoAssetSectionHeader.exec(prompt)
-  if (!header) return undefined
-  const start = header.index + header[0].length
-  const next = videoAssetSectionEnd.exec(prompt.slice(start))
-  return { start, end: next ? start + next.index : prompt.length }
-}
 
 /** Write the assistant's plain-text declaration into the section consumed by canvas references. */
 export function upsertPromptAssetReference(prompt: string, assetName: string, description: string, knownReferenceUrls: readonly string[] = []): string {
@@ -59,8 +48,14 @@ export function upsertPromptAssetReference(prompt: string, assetName: string, de
   const tag = '@' + name
   const entry = tag + ' <' + detail + '>'
   const newline = prompt.includes('\r\n') ? '\r\n' : '\n'
-  const range = videoAssetReferenceRange(prompt)
-  const body = range ? prompt.slice(range.start, range.end) : prompt
+  const sections = videoReferenceSections(prompt)
+  const range = sections.find(entry => entry.kind === 'asset') ?? sections.find(entry => entry.kind === 'image')
+  const standalone = sections.find(entry => entry.kind === 'diagram')
+  if (!range && standalone) {
+    const before = upsertPromptAssetReference(prompt.slice(0, standalone.heading), assetName, description, knownReferenceUrls)
+    return before.trimEnd() + newline + newline + prompt.slice(standalone.heading)
+  }
+  const body = range ? prompt.slice(range.start, range.diagram ?? range.end) : prompt
   function appendSection(text: string, row: string) {
     const separator = !text || /\r?\n\r?\n$/u.test(text) ? '' : text.endsWith('\n') ? newline : newline + newline
     return text + separator + '【素材引用】' + newline + row

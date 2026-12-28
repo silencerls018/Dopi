@@ -13,6 +13,10 @@ import {
 } from './canvasGraph'
 
 describe('capabilityCore/canvasGraph', () => {
+  it.each(['model3d', 'panorama'])('refuses to create a retired %s via the assistant', kind => {
+    expect(() => addNodes(emptyCanvasSnapshot(), [{ kind }])).toThrow('未知画布节点类型')
+  })
+
   it('numbers only new shots in creation order with or without an interactive category', () => {
     const original = { ...emptyCanvasSnapshot(), capabilityCanvasId: 'one', capabilityCategoryId: 'shots',
       nodes: [{ id: 'existing', title: 'A', kind: 'image', position: { x: 0, y: 0 }, shotIndex: 7 }] }

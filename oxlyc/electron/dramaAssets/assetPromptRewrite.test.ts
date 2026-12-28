@@ -51,7 +51,7 @@ it('keeps an explicit template and retrieves both portrait and reference edit wi
   const dir = path.join(root, 'writers')
   fs.unlinkSync(path.join(root, '.oxlyc/drama-writing.json'))
   fs.copyFileSync(path.join(dir, 'ksrmj.md'), path.join(dir, 'ksrmj-2.md'))
-  expect(await run({ action: 'read' })).toMatchObject({ status: 'writing_skill_required' })
+  expect(await run({ action: 'read' })).toMatchObject({ ruleSource: '默认写词规则', writingProfile: { mode: 'builtin' } })
   const rules = '使用用户指定格式。保留原始景别与构图。'
   const first = await run({ action: 'read', rules, assetIds: [adult.id] })
   expect(first).toMatchObject({ scope: { rules, assetIds: [adult.id] }, writingProfile: { mode: 'external', source: '用户自定义模板' } })
@@ -78,7 +78,7 @@ it('keeps an explicit template and retrieves both portrait and reference edit wi
   const live = restorePromptReview(review, review, data).review
   expect(ensureCharacterBases(applyPromptChangesToLibrary(data, live.changed, live.writing!.profile)).assets[1])
     .toMatchObject({ prompt, sourcePrompt: prompt, dependencies: [{ editPrompt }] })
-  expect(await run({ action: 'read' })).toMatchObject({ status: 'writing_skill_required' })
+  expect(await run({ action: 'read' })).toMatchObject({ ruleSource: '默认写词规则', writingProfile: { mode: 'builtin' } })
 })
 
 it('keeps a user template intact on an old wardrobe card while sending the separate reference edit', async () => {
@@ -218,11 +218,17 @@ it('answers the current Skill from settings even before an asset library exists'
   expect(readSkillDraft(directory, emptyProject, 'library').value).toBeNull()
 })
 
-it('asks before reading materials or saving candidates with an unresolved writer and accepts the chosen file ID', async () => {
+it('uses the table by default, asking only if the saved writer vanished, and accepts a chosen file ID', async () => {
   const dir = path.join(root, 'writers')
   fs.unlinkSync(path.join(root, '.oxlyc/drama-writing.json'))
   fs.copyFileSync(path.join(dir, 'ksrmj.md'), path.join(dir, 'ksrmj-2.md'))
   const [first, second] = listDirectoryWritingSkills()
+  expect(await run({ action: 'read' })).toMatchObject({ ruleSource: '默认写词规则',
+    writingProfile: { mode: 'builtin', promptSkillId: '' }, materialPaths: ['writing-rules'] })
+  const missing = path.join(dir, 'retired.md')
+  fs.writeFileSync(missing, '# Retired writer\nold rules')
+  setProjectPromptSkill(root, projectId, listDirectoryWritingSkills().find(s => s.fileName === 'retired.md')!.id)
+  fs.unlinkSync(missing)
   for (const args of [{ action: 'read' }, { action: 'material', path: 'SKILL.md' }, { action: 'submit' }]) {
     expect(await run(args)).toMatchObject({ status: 'writing_skill_required',
       choices: [ { id: first.id, fileName: first.fileName }, { id: second.id, fileName: second.fileName }, { id: '' } ] })

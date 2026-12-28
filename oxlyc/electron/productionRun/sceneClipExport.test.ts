@@ -1,5 +1,6 @@
 import type { IpcMainInvokeEvent } from 'electron'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { setUiTextLocale } from '../i18n/uiText'
 
 const io = vi.hoisted(() => ({ save: vi.fn(), readProject: vi.fn(), write: vi.fn(), bytes: vi.fn(), download: vi.fn() }))
 vi.mock('electron', () => ({ BrowserWindow: { fromWebContents: () => null }, dialog: { showSaveDialog: io.save } }))
@@ -16,6 +17,22 @@ beforeEach(() => {
   vi.clearAllMocks()
   io.readProject.mockReturnValue({ payload: { generationCanvases: [{ id: 'scene', name: 'S1', snapshot: { nodes: [
     { id: 'n', kind: 'video', result: { id: 'r', type: 'video', url: 'oxlyc-local://asset/p/v.mp4' } }] } }] } })
+})
+afterEach(() => setUiTextLocale('zh-CN'))
+
+it('localizes the save name and errors without translating scene names or changing the project boundary', async () => {
+  const project = io.readProject().payload
+  project.generationCanvases[0].name = '第一场 $&'
+  io.save.mockResolvedValue({ canceled: true })
+  await exportSceneClips(event('app://work/?projectId=p'), request)
+  expect(io.save).toHaveBeenLastCalledWith(expect.objectContaining({ defaultPath: '第一场 $&-视频片段.zip' }))
+  setUiTextLocale('en')
+  await exportSceneClips(event('app://work/?projectId=p'), request)
+  expect(io.save).toHaveBeenLastCalledWith(expect.objectContaining({ defaultPath: '第一场 $&-video-clips.zip' }))
+  await expect(exportSceneClips(event('app://work/?projectId=p'), { ...request, canvasId: 'missing' })).rejects.toThrow('saved scene')
+  await expect(exportSceneClips(event('app://work/?projectId=other'), request)).rejects.toThrow('project in this window')
+  expect(io.write).not.toHaveBeenCalled()
+  expect(io.download).not.toHaveBeenCalled()
 })
 it('rejects another project or child frame before looking up media or opening a dialog', async () => {
   await expect(exportSceneClips(event('app://work/?projectId=other'), request)).rejects.toThrow('当前窗口项目')

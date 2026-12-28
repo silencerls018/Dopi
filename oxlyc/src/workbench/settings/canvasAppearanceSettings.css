@@ -1,4 +1,14 @@
 .appearance-pet { container-type: inline-size; }
+.pet-handoff {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(212px, 38%);
+  gap: 16px;
+  align-items: center;
+  margin-top: 14px;
+}
+@container (max-width: 480px) {
+  .pet-handoff { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
 .pet-size {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(278px, 46%);

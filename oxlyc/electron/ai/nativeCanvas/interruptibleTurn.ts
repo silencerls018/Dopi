@@ -7,7 +7,14 @@ type Run = (input: NativeCanvasTurnInput) => Promise<NativeCanvasResult>
 /** For transports with no in-flight input, the explicit stop-and-send action waits
  * for native teardown, then submits the chosen message using the same saved session. */
 export async function runInterruptibleTurn(run: Run, input: NativeCanvasTurnInput): Promise<NativeCanvasResult> {
-  if (!input.onSteerReady || input.scope || input.execution) return run(input)
+  if (!input.onSteerReady) return run(input)
+  if (input.scope || input.execution) return run({ ...input, onSteerReady: undefined })
+  // Restart only on transports with a verified stop path. Never replay a previous
+  // prompt's files, one-off instructions or targets when sending another message.
+  const mayRestart = ['doubao', 'doubaocli', 'traedesktop', 'zcode'].includes(input.agent ?? '') &&
+    !input.skills.length && !input.attachments?.length && !input.priorDocuments?.length &&
+    !input.promptEdit && !input.chatDraft && !input.operationCanvasId && !input.scriptRouting &&
+    !input.assetReference && !input.assetFeedbackCardId && (!input.assetFeedback || input.assetFeedback === 'inspect')
   let pending: Followup | undefined
   let prefix = ''
   try {
@@ -29,7 +36,7 @@ export async function runInterruptibleTurn(run: Run, input: NativeCanvasTurnInpu
         if (!active || signal.aborted) return
         pending?.accept()
         pending = undefined
-        if (!advertised) {
+        if (!advertised && mayRestart) {
           advertised = true
           input.onSteerReady?.(stopAndSend, 'interrupt')
         }
@@ -50,7 +57,7 @@ export async function runInterruptibleTurn(run: Run, input: NativeCanvasTurnInpu
         })
         input.signal.throwIfAborted()
         if (!interrupt.signal.aborted) {
-          pending?.accept()
+          if (pending) throw new Error('未收到新消息提交确认，请核对后重试')
           return { ...result, text: prefix + result.text }
         }
       } catch (error) {

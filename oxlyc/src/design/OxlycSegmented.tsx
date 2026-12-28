@@ -29,7 +29,7 @@ export type OxlycSegmentedProps = {
   itemClassName?: string
 }
 
-export function OxlycSegmented({ value, options, onChange, ariaLabel, className, itemClassName }: OxlycSegmentedProps): JSX.Element {
+export function OxlycSegmented({ value, options, onChange, ariaLabel, className, itemClassName }: OxlycSegmentedProps): React.JSX.Element {
   return (
     // grid 等宽列（2026-07-17 用户反馈：flex-1 下换行的孤项被拉伸，「多出来的选项要和其他一样大」）：
     // auto-fit+minmax——所有项严格等宽；选项少于一行时空轨道塌陷、项拉伸**填满父容器**（1K/2K 两项

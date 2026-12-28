@@ -21,7 +21,7 @@ type OxlycAppBarProps = {
   onRevealTaskNode?: (nodeId: string) => void
 }
 
-export default function OxlycAppBar({ workspaceMode, onRevealTaskNode, projectId, projectName, projectHeading }: OxlycAppBarProps): JSX.Element {
+export default function OxlycAppBar({ workspaceMode, onRevealTaskNode, projectId, projectName, projectHeading }: OxlycAppBarProps): React.JSX.Element {
   const { t } = useTranslation()
 
   return (

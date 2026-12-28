@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { readJsonFile, writeJsonFileAtomic } from '../jsonFile'
 import { resolveWorkspaceRelativePath } from '../workspace/workspacePaths'
-import { canonicalWritingSkillId, defaultDirectoryWritingSkillId, getWritingDirectory, isDirectoryWritingSkill, listDirectoryWritingSkills, removeDirectoryWritingSkill, wasDirectoryWritingSkillRemoved } from './writingDirectory'
+import { canonicalWritingSkillId, getWritingDirectory, isDirectoryWritingSkill, listDirectoryWritingSkills, removeDirectoryWritingSkill, wasDirectoryWritingSkillRemoved } from './writingDirectory'
 import { readWritingSkillPackage } from './skillBinding'
 import { getSettingsRoot } from '../settings/settingsRoot'
 import type { DramaWritingSkillInventory } from '../shared/dramaSkill'
@@ -49,7 +49,8 @@ export function projectWritingSelection(root: string, projectId: string): {
   if (source && typeof source === 'object' && 'promptSkillId' in source && typeof source.promptSkillId === 'string' && source.promptSkillId) {
     return { projectDefault: canonicalWritingSkillId(source.promptSkillId), hasWritingSelection: true, inheritedFromImport: true }
   }
-  return { projectDefault: defaultDirectoryWritingSkillId(), hasWritingSelection: false }
+  // The director is an optional, editable starter. Its presence on disk is never a project choice.
+  return { projectDefault: '', hasWritingSelection: false }
 }
 
 export function effectiveProjectPromptSkill(root: string, projectId: string) {

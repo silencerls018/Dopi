@@ -25,6 +25,11 @@ async function seedPortraits(page) {
     const role = { key: 'SHIFT', name, type: '配角' }
     doc.library.cast.push(role)
     doc.skillSource.raw.roles.push(role)
+    // Two records and two directions for one pair should still occupy one slot.
+    const exchange = { from: 'LIN', to: 'ZHOU', direction: 'mutual', sceneId: '01', label: '交接车票',
+      quote: '周叔两鬓花白，穿藏蓝制服，平静地把一张缺角的红车票递给她' }
+    doc.skillSource.raw.meta.character_relations.push(exchange)
+    doc.library.characterRelations.push(exchange)
     doc.library.assets.push({ ...zhou, id: 'layout-night-shift', subjectId: 'role:SHIFT', subject: name,
       name, sourceName: name, canonicalName: name, usages: [], dependencies: [] })
     doc.generation[lin.id] = { status: 'ready', selected: final, history: [candidate, final] }
@@ -96,8 +101,40 @@ export async function verifyCharacterGraph(app, page, exampleJson, script) {
   await child.close()
   const url = await seedPortraits(page)
   child = await open()
-  await child.getByRole('button', { name: '人物关系', exact: true }).click()
+  await child.getByRole('button', { name: '资产档案', exact: true }).click()
+  const strip = child.locator('.dd-people')
+  await strip.waitFor()
+  assert.equal(await strip.locator('.dd-peer').count(), 1)
+  assert.doesNotMatch(await strip.innerText(), /交票|交接车票|←|→/)
+  if (await strip.getByText('周叔', { exact: true }).count()) {
+    await strip.getByText('周叔', { exact: true }).click()
+  }
+  await strip.getByText('林岚', { exact: true }).waitFor()
+  await strip.getByRole('button', { name: '查看当前人物关系' }).click()
   const graph = child.getByRole('region', { name: '人物关系', exact: true })
+  const button = name => graph.getByRole('button', { name, exact: true })
+  const focus = graph.getByRole('combobox', { name: '聚焦人物', exact: true })
+  const mode = graph.getByRole('combobox', { name: '关系类型', exact: true })
+  const scene = graph.getByRole('combobox', { name: '关系图场次', exact: true })
+  const network = async () => {
+    await button('全剧总览').click()
+    await button('查看连线图').click()
+  }
+  assert.equal(await focus.inputValue(), 'ZHOU')
+  assert.equal(await button('人物聚焦').getAttribute('aria-pressed'), 'true')
+  assert.equal(await graph.locator('.dr-focus-link').count(), 1)
+  await graph.getByText('周叔 → 林岚', { exact: true }).waitFor()
+  await graph.getByText('林岚 ↔ 周叔', { exact: true }).waitFor()
+  await button('聚焦人物 林岚').press('Enter')
+  assert.equal(await focus.inputValue(), 'LIN')
+  await button('返回上一位人物').click()
+  assert.equal(await focus.inputValue(), 'ZHOU')
+  await button('全剧总览').click()
+  await button('聚焦人物 林岚').hover()
+  assert.equal(await button('聚焦人物 ' + longName).getAttribute('data-muted'), 'true')
+  assert.equal(await button('聚焦人物 周叔').getAttribute('data-muted'), null)
+  await button('聚焦人物 林岚').click()
+  assert.equal(await focus.inputValue(), 'LIN')
   const node = name => graph.getByRole('button', { name: '查看人物 ' + name, exact: true })
   const win = await app.browserWindow(child)
   for (const [width,height,zoom] of [[1280,760,1],[800,560,1.5]]) {
@@ -108,6 +145,10 @@ export async function verifyCharacterGraph(app, page, exampleJson, script) {
       return w.getContentSize()
     }, [width,height,zoom])
     await child.waitForFunction(([w,h,z]) => Math.abs(innerWidth-w/z)<=2 && Math.abs(innerHeight-h/z)<=2,[...size,zoom])
+    await focus.selectOption('LIN')
+    assert.equal(await graph.locator('.dr-focus-center img').getAttribute('src'), url)
+    assert.equal(await graph.locator('.dr-focus-branch img').count(), 0)
+    await network()
     const lin = node('林岚'), zhou = node('周叔'), missing = node(longName)
     assert.equal(await lin.locator('image').getAttribute('href'), url)
     const decoded = await lin.locator('image').evaluate(async item => {
@@ -128,11 +169,15 @@ export async function verifyCharacterGraph(app, page, exampleJson, script) {
     })
     assert.ok(nameFits, 'Long character names and status must fit their card')
     await missing.press('Enter')
-    await graph.getByRole('heading', { name: longName, exact: true }).waitFor()
+    assert.equal(await focus.inputValue(), 'SHIFT')
+    await graph.locator('aside').getByRole('heading', { name: longName, exact: true }).waitFor()
+    assert.equal(await graph.locator('.dr-focus-link').count(), 0)
+    await network()
     const directed = graph.getByRole('button', { name: '周叔 → 林岚，交票', exact: true })
     assert.equal(await directed.getAttribute('data-from'),'ZHOU')
     assert.equal(await directed.getAttribute('data-to'),'LIN')
     await verifyEndpoints(directed,true)
+    await verifyEndpoints(button('林岚 ↔ 周叔，交接车票'),false)
     await directed.press('Enter')
     await graph.getByText('平静地把一张缺角的红车票递给她', {exact:true}).waitFor()
     if (zoom === 1) {
@@ -140,10 +185,27 @@ export async function verifyCharacterGraph(app, page, exampleJson, script) {
       await mkdir(dir, {recursive:true})
       await child.screenshot({path:path.join(dir,'portraits-and-arrow.png')})
     }
-    await graph.getByRole('button', {name:'同场出现',exact:true}).click()
-    const pair = graph.locator('g[data-from][data-to]').first()
-    await verifyEndpoints(pair,false)
-    await graph.getByRole('button', {name:'剧情关系',exact:true}).click()
+    await focus.selectOption('LIN')
+    await mode.selectOption('scene')
+    await scene.selectOption('02')
+    await graph.getByText('同场出现 · 1 场', { exact: true }).waitFor()
+    const line = graph.locator('.dr-focus-lines line').first()
+    assert.ok(await line.evaluate(el => {
+      const css = getComputedStyle(el)
+      return css.strokeDasharray !== 'none' && css.markerStart === 'none' && css.markerEnd === 'none'
+    }), 'Co-appearance should be dashed and carry no directional arrow')
+    await mode.selectOption('fragment')
+    await graph.locator('aside').getByText('哨响后', { exact: true }).waitFor()
+    await scene.selectOption('04')
+    assert.equal(await focus.inputValue(), 'LIN')
+    assert.equal(await graph.locator('.dr-focus-link').count(), 0)
+    await button('查看全部场次').click()
+    assert.equal(await scene.inputValue(), '')
+    await mode.selectOption('relations')
+    await button('出现场次').click()
+    await graph.locator('.dr-focus-link').click()
+    await graph.getByText('平静地把一张缺角的红车票递给她', { exact: true }).waitFor()
+    await network()
     await lin.scrollIntoViewIfNeeded()
     const previous = await lin.getAttribute('transform'), center = await lin.boundingBox()
     await child.mouse.move(center.x+center.width/2,center.y+center.height/2)
@@ -153,6 +215,7 @@ export async function verifyCharacterGraph(app, page, exampleJson, script) {
     assert.notEqual(await lin.getAttribute('transform'),previous)
     await verifyEndpoints(directed,true)
     await graph.getByRole('button', {name:'重置关系图布局'}).click()
+    await button('人物聚焦').click()
     console.log(`Verified character portraits, role statuses, directed and mutual endpoints at ${size.join('×')}/${zoom*100}%.`)
   }
 }

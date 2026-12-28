@@ -81,6 +81,7 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
     pushUndoSnapshot(currentState)
     set((state) => {
       state.nodes = upsertNode(state.nodes, nextNode)
+      state.transientCreatedNodeIds = [nextNode.id]
       if (nextNode.kind==='video' && nextNode.prompt?.includes('@[asset:'))
         promptEdges=updateShotBlockingAssetEdges(state.nodes,state.edges,new Set([nextNode.id]))
       state.selectedNodeIds = input.select === false ? state.selectedNodeIds : [nextNode.id]
@@ -218,6 +219,7 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
         group.updatedAt = Date.now()
       }
       state.nodes.push(...createdMirrors)
+      if (createdMirrors.length) state.transientCreatedNodeIds = createdMirrors.map(node => node.id)
       bumpPersistRevision(state)
       Object.assign(state, getHistoryFlags())
     })
@@ -474,6 +476,7 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
       const original = current.nodes.find((candidate) => candidate.id === nodeId)
       if (original && history.length) original.history = history
       current.nodes.push(copiedNode)
+      current.transientCreatedNodeIds = [copiedNode.id]
       if (copiedNode.groupId) {
         const group = current.groups.find((candidate) => candidate.id === copiedNode.groupId)
         if (group && !group.nodeIds.includes(copiedNode.id)) {
@@ -551,6 +554,7 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
       original.position = originalPosition
       // 拆分只整理已有图片；原节点的运行、失败、恢复状态及 taskId 均由 runner 管理。
       state.nodes.push(...created)
+      if (options.origin !== 'recovery') state.transientCreatedNodeIds = created.map(node => node.id)
       if (source.groupId) {
         const group = state.groups.find((candidate) => candidate.id === source.groupId)
         if (group) {
@@ -603,6 +607,7 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
     pushUndoSnapshot(state)
     set((current) => {
       current.nodes.push(copiedNode)
+      current.transientCreatedNodeIds = [copiedNode.id]
       current.edges.push(...copiedEdges)
       if (copiedNode.groupId) {
         const group = current.groups.find((candidate) => candidate.id === copiedNode.groupId)
@@ -666,6 +671,7 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
     pushUndoSnapshot(state)
     set((current) => {
       current.nodes.push(...copiedNodes)
+      current.transientCreatedNodeIds = copiedNodes.map(node => node.id)
       current.edges.push(...copiedEdges)
       copiedNodes.forEach((copiedNode) => {
         if (!copiedNode.groupId) return
@@ -746,6 +752,7 @@ export const createCanvasNodeActions: CanvasSliceCreator<CanvasNodeActions> = (s
     pushUndoSnapshot(get())
     set((state) => {
       state.nodes.push(copiedNode)
+      state.transientCreatedNodeIds = [copiedNode.id]
       state.selectedNodeIds = [copiedNode.id]
       bumpPersistRevision(state)
       Object.assign(state, getHistoryFlags())

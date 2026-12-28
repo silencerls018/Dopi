@@ -1,0 +1,18 @@
+.pet-actions .pet-task-shortcut {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto 15px;
+  width: 100%;
+  min-height: 34px;
+  margin-top: 7px;
+  padding: 5px 9px;
+  gap: 6px;
+  white-space: nowrap;
+  text-align: left;
+  color: var(--workbench-ink);
+  background-color: color-mix(in srgb, var(--oxlyc-accent) 7%, transparent);
+}
+.pet-task-shortcut strong { font-weight: 550; }
+.pet-task-shortcut span { overflow: hidden; text-overflow: ellipsis; }
+.pet-task-shortcut small { font-size: 11px; color: var(--workbench-muted); }
+.pet-task-shortcut svg { color: var(--oxlyc-accent); }
+.pet-task-shortcut:is([data-pet-task="running"], [data-pet-task="queued"]) small { color: var(--oxlyc-accent); }

@@ -7,7 +7,7 @@ import { copyTextToClipboard } from '../../utils/copyTextToClipboard'
 type SelectedText = { text: string; x: number; y: number }
 
 /** Scoped to the transcript; canvas menus and editable fields keep their own behavior. */
-export function TextSelectionCopyMenu({ containerRef }: { containerRef: RefObject<HTMLElement> }): JSX.Element | null {
+export function TextSelectionCopyMenu({ containerRef }: { containerRef: RefObject<HTMLElement | null> }): React.JSX.Element | null {
   const { t } = useTranslation()
   const [selection, setSelection] = useState<SelectedText | null>(null)
   const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle')

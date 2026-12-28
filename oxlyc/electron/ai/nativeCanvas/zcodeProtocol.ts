@@ -5,6 +5,7 @@ import type { NativeCanvasResult } from '../../shared/nativeCanvas';
 import { AcpRpc, acpAbortable, isAcpObject, type AcpJson, type AcpFrame } from './acpRpc';
 import type { NativeCanvasTurnInput } from './runtime';
 import type { ZCodeModelSelection as Model } from './zcodeModelInventory';
+import { assertNativeReasoning, reasoningLevels } from './reasoning';
 
 type ZCodeLaunch = {
   command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string; workspaceKey: string;
@@ -129,12 +130,20 @@ function sameModel(actual: AcpJson, expected: Model) {
   return actual.providerId === expected.providerId && actual.modelId === expected.modelId;
 }
 
+export function zcodeReasoningLevels(reasoning: unknown) {
+  const levels = object(reasoning).levels;
+  return Array.isArray(levels) ? reasoningLevels(levels.map(item => object(item).value)) : undefined;
+}
+
 function requestedModel(snapshot: AcpJson, selection: Model, level?: string): Model {
   const available = object(object(snapshot.settings).model).available;
   const option = Array.isArray(available) ? available.find(item => sameModel(object(item?.ref), selection)) : undefined;
   if (!option || option.disabledReason) throw new Error('所选 ZCode 模型不可用，请刷新模型列表');
-  const reasoningLevel = level ?? selection.options?.reasoningLevel ?? option.reasoning?.defaultLevel
-    ?? option.ref?.options?.reasoningLevel;
+  const explicit = level ?? selection.options?.reasoningLevel;
+  const reasoningEfforts = zcodeReasoningLevels(option.reasoning);
+  if (explicit !== undefined) assertNativeReasoning({ name: '当前 ZCode 模型', reasoningEfforts }, explicit);
+  const reasoningLevel = explicit ?? [option.reasoning?.defaultLevel, option.ref?.options?.reasoningLevel]
+    .find(value => typeof value === 'string' && reasoningEfforts?.includes(value));
   return reasoningLevel ? { ...selection, options: { reasoningLevel } } : selection;
 }
 
@@ -259,12 +268,20 @@ async function sendTurn(host: Host, input: ZCodeProtocolInput, model: Model, ses
     if (result.resultType !== 'success') throw new Error('ZCode 本轮未完成，请检查模型额度和调用次数限制');
     if (typeof result.response !== 'string' || !result.response.trim()) throw new Error('ZCode 未返回回复正文');
     return { text: result.response, usage: readUsage(result) };
-  } finally {
+  } catch (error) {
     if (!ended) {
       ended = true;
-      const stop = rpc.request('session/stop', { sessionId }).catch(() => undefined);
-      await Promise.race([stop, new Promise<void>(resolve => setTimeout(resolve, 800).unref())]);
+      // ZCode app-server rejects concurrent session/send. Never authorize a
+      // stop-and-send follow-up if the previous stop may not have reached it.
+      const stop = rpc.request('session/stop', { sessionId }).then(() => true, () => false);
+      let timer: NodeJS.Timeout | undefined;
+      const stopped = await Promise.race([stop, new Promise<boolean>(resolve => {
+        timer = setTimeout(() => resolve(false), 2000);
+      })]);
+      clearTimeout(timer);
+      if (input.signal.aborted && !stopped) throw new Error('ZCode 未确认停止本轮，请核对会话，未发送补充消息', { cause: error });
     }
+    throw error;
   }
 }
 

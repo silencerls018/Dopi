@@ -30,6 +30,7 @@ import {
   getActiveThreadId,
   hydrateArea,
   listThreads,
+  peekCanvasThreads,
   serializeArea,
   startNewThread,
   syncActiveMessages,
@@ -437,16 +438,28 @@ export function getActiveConversationId(area: ConvArea): string | null {
   return getActiveThreadId(projectId, area, now(), getAssistantRoleId(area))
 }
 
+/** Reading a result changes neither message contents nor the conversation's position in history. */
+export function markCanvasReplyRead(projectId: string, roleId: string, threadId: string, messageId: string) {
+  if (activeProjectId() !== projectId || !isProjectConversationReady(projectId) || getCanvasAssistantRole() !== roleId) return
+  const area = peekCanvasThreads(projectId, roleId)
+  const thread = area?.activeId === threadId && area.threads.get(threadId)
+  if (!thread || !thread.canvasUnread?.includes(messageId)) return
+  thread.canvasUnread = thread.canvasUnread.filter(id => id !== messageId)
+  bump()
+  scheduleConversationsWrite(() => projectId)
+}
+
 /** A draft belongs to one conversation, even when the pet or sidebar is closed. */
 export function setCanvasConversationWire(projectId: string, roleId: string, threadId: string, canvasId: string,
-  wire?: Omit<CanvasAssistantWire, 'canvasId'>) {
+  wire?: Omit<CanvasAssistantWire, 'canvasId'>): boolean {
   if (!canvasId || !isCanvasAssistantRole(roleId) || !isProjectConversationReady(projectId) ||
-      useProjectTaskHistoryState.getState().resettingProjectId === projectId) return
+      useProjectTaskHistoryState.getState().resettingProjectId === projectId) return false
   const thread = getActiveThread(projectId, 'generation', now(), roleId)
-  if (thread.id !== threadId) return
+  if (thread.id !== threadId) return false
   const current = thread.canvasWires?.find(item => item.canvasId === canvasId)
-  if (current?.nodeId === wire?.nodeId && current?.wireSide === wire?.wireSide && current?.referenceId === wire?.referenceId) return
+  if (current?.nodeId === wire?.nodeId && current?.wireSide === wire?.wireSide && current?.referenceId === wire?.referenceId) return true
   replaceCanvasReference(projectId, thread, canvasId, wire)
+  return true
 }
 
 /** A late reply may consume its original reference, never a replacement or a reconnected port. */
@@ -460,7 +473,8 @@ export function consumeCanvasReference(projectId: string, roleId: string, thread
 
 function replaceCanvasReference(projectId: string, thread: ConversationThread, canvasId: string, wire?: Omit<CanvasAssistantWire, 'canvasId'>) {
   const next = thread.canvasWires?.filter(item => item.canvasId !== canvasId) ?? []
-  if (wire) next.push({ canvasId, nodeId: wire.nodeId, wireSide: wire.wireSide, referenceId: wire.referenceId })
+  if (wire) next.push({ canvasId, nodeId: wire.nodeId, wireSide: wire.wireSide, referenceId: wire.referenceId,
+    ...(wire.petMenu && { petMenu: true }) })
   thread.canvasWires = next
   thread.updatedAt = now()
   bump()

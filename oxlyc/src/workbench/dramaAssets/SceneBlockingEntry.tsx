@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { IconFocusCentered, IconX } from '@tabler/icons-react'
@@ -11,6 +12,7 @@ export { OPEN_SCENE_BLOCKING, type BlockingEntryScope } from './blockingEntryEve
 const Editor = lazy(() => import('./SceneBlockingEditor'))
 
 export function SceneBlockingEntry({ eventOnly, enterCanvas, projectId, canvasId, sceneId, sceneName, nodeId, phase }: BlockingEntryScope & { eventOnly?: boolean; enterCanvas?: () => void }) {
+  const { t } = useTranslation()
   const scope = useMemo(() => ({ projectId, canvasId, sceneId, sceneName, nodeId, phase }),
     [projectId, canvasId, sceneId, sceneName, nodeId, phase])
   const [request, setRequest] = useState<BlockingEntryScope | null>(null)
@@ -44,19 +46,19 @@ export function SceneBlockingEntry({ eventOnly, enterCanvas, projectId, canvasId
   }
   const host = request && (returnFocus.current?.ownerDocument ?? trigger.current?.ownerDocument ?? document)
   return <>
-    {!eventOnly && <button type="button" ref={trigger} onClick={() => setRequest(scope)} aria-label="本场站位图" title="本场站位图">
-      <IconFocusCentered size={16} aria-hidden="true" /><span>站位图</span>
+    {!eventOnly && <button type="button" ref={trigger} onClick={() => setRequest(scope)} aria-label={t('runtime.sceneBlocking.currentDiagrams')} title={t('runtime.sceneBlocking.currentDiagrams')}>
+      <IconFocusCentered size={16} aria-hidden="true" /><span>{t('runtime.sceneBlocking.diagram')}</span>
     </button>}
-    {request && host && createPortal(<dialog ref={dialog} className="scene-blocking-dialog" aria-label="人物站位图"
+    {request && host && createPortal(<dialog ref={dialog} className="scene-blocking-dialog" aria-label={t('runtime.sceneBlocking.blockingDiagram')}
       onCancel={e => { e.preventDefault(); close() }} onKeyDown={e => e.stopPropagation()}>
-      <header><div><IconFocusCentered size={20} aria-hidden /><strong>人物站位图</strong></div>
+      <header><div><IconFocusCentered size={20} aria-hidden /><strong>{t('runtime.sceneBlocking.blockingDiagram')}</strong></div>
         <div><SceneBlockingBatchEntry projectId={request.projectId} onWritePrompts={() => {
           prepareAllBlocking(request.projectId, !!eventOnly)
           close()
           enterCanvas?.()
         }} />
-          <button type="button" className="blocking-close" onClick={close} aria-label="关闭站位图" title="关闭"><IconX size={19} aria-hidden /></button></div></header>
-      <Suspense fallback={<p role="status">正在载入站位图…</p>}>
+          <button type="button" className="blocking-close" onClick={close} aria-label={t('runtime.sceneBlocking.closeDiagram')} title={t('runtime.sceneBlocking.close')}><IconX size={19} aria-hidden /></button></div></header>
+      <Suspense fallback={<p role="status">{t('runtime.sceneBlocking.loadingDiagram')}</p>}>
         <Editor key={[request.projectId, request.canvasId, request.sceneId, request.nodeId, request.phase].join(':')} {...request}
           onDrawShot={eventOnly && request.canvasId ? id => {
             if (!prepareShotBlocking(request.projectId, request.canvasId!, id)) return false

@@ -55,7 +55,7 @@ export function VendorOnboardCard({
   onToggleModel,
   onToggleModels,
   onChanged,
-}: VendorOnboardCardProps): JSX.Element {
+}: VendorOnboardCardProps): React.JSX.Element {
   const { t } = useTranslation()
   // 已连通默认折叠 key 输入（显「已保存」）；点「更换」展开输入。
   const [editing, setEditing] = React.useState(!hasApiKey)

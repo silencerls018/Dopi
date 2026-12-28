@@ -1,3 +1,4 @@
+import { chatText } from '../../shared/canvasChatCopy'
 import { readCatalog } from '../../catalog/catalogStore'
 import { resolveCatalogTextApi } from '../../catalog/generalApiRuntime'
 import { isRunningHubStandardModel, runningHubAccessDenied } from '../../catalog/runninghubAccess'
@@ -10,8 +11,8 @@ import { buildLanguageModelForVendor } from '../vendorLanguageModel'
 /** Resolve the exact selection and credentials from one main-process catalog snapshot.
  * A deleted/disabled entry, a native account bridge or an alias must never pick a replacement. */
 export function directCanvasModel(vendorKey: string, modelKey: string, reasoningEffort?: string) {
-  if (reasoningEffort && reasoningEffort !== 'default') throw new Error('直连对话使用模型默认推理设置，请刷新模型选择。')
-  const unavailable = '所选直连模型不可用，请在模型与服务中检查文本 API、地址及密钥。'
+  if (reasoningEffort && reasoningEffort !== 'default') throw new Error(chatText('直连对话未开放手动调节推理强度，请刷新模型选择。', 'Manual reasoning settings are unavailable in direct chat. Refresh the model list.'))
+  const unavailable = chatText('所选直连模型不可用，请在模型与服务中检查文本 API、地址及密钥。', 'Model unavailable. Check the text API, endpoint and key in Models & services.')
   if (!vendorKey || !modelKey || isLegacyNativeTextVendor(vendorKey)) throw new Error(unavailable)
   try {
     const catalog = readCatalog()

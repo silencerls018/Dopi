@@ -1,6 +1,8 @@
 import { videoAssetReferenceRange } from './assetReferenceName'
 import { decodePromptMentionUrl } from './drama/cardReference'
 import { describeShotBlockingImage } from './shotBlockingDescription'
+import { assertContinuityEditable, separateShotHeadings } from './shotBlockingContinuity'
+import { conditionalDiagramInstruction, layoutShotDiagramSection } from './shotDiagramInstruction'
 
 type ShotNode = { id: string; kind: string; meta?: Record<string, unknown> }
 
@@ -115,33 +117,34 @@ export function withoutLegacyShotDiagramTemplate(prompt: string, matches?: (url:
   return prompt.slice(0,range.start) + safe + prompt.slice(range.end)
 }
 
-export function formatShotBlockingCue(cue: ShotBlockingCue) {
+export function formatShotBlockingCue(cue: ShotBlockingCue, legacy = false) {
   const conflict = shotBlockingCueConflict(cue)
   if (conflict) throw new Error(conflict)
   const cast = cue.actors.map(actor => actor.name + '（线色：' + actor.color + '）位于' + actor.position + (actor.facing ? '，面向' + actor.facing : '') +
     (actor.endPosition && actor.endPosition !== actor.position ? '，结束时位于' + actor.endPosition : ''))
   const scope = cue.appliesTo ? '适用范围：' + cue.appliesTo.replace(/[。；;]+$/u,'') + '。' : ''
-  if (!cast.length) return cuePrefix + '本镜无人入画。' + scope + '成片不显示线稿、姓名、色标或箭头。'
-  return cuePrefix + cast.join('；') + '。' + scope + '本图仅供角色位置与朝向接戏，成片沿用原造型，不显示线稿、姓名、色标或箭头。'
+  const body = cuePrefix + (cast.length ? cast.join('；') + '。' : '本镜无人入画。') + scope
+  if (legacy) return body + (cast.length ? '本图仅供角色位置与朝向接戏，成片沿用原造型，不显示线稿、姓名、色标或箭头。' : '成片不显示线稿、姓名、色标或箭头。')
+  return body + conditionalDiagramInstruction + (cast.length ? '成片沿用原造型，不显示线稿、姓名、色标或箭头。' : '成片不显示线稿、姓名、色标或箭头。')
 }
 
 /** Update only the exact line saved by the previous placement. Other sections and line endings are user content. */
-export function applyShotBlockingCue(prompt: string, cue: ShotBlockingCue, previousLine?: string) {
+export function applyShotBlockingCue(prompt: string, cue: ShotBlockingCue, previousLine?: string, previousContinuity?: unknown) {
+  prompt = separateShotHeadings(prompt)
+  assertContinuityEditable(prompt, previousContinuity)
   const line = formatShotBlockingCue(cue)
-  const eol = prompt.includes('\r\n') ? '\r\n' : '\n'
   const range = videoAssetReferenceRange(prompt)
-  if (!range) return prompt + (prompt ? eol + eol : '') + '[素材引用]' + eol + line
+  if (!range) return layoutShotDiagramSection(prompt,[line])
   const body = prompt.slice(range.start, range.end)
   const marked = [...body.matchAll(/[^\r\n]+/gu)].filter(match => match[0].trimStart().startsWith(cuePrefix) || legacyCuePlaceholder.test(match[0]))
   if (marked.length) {
     const old = marked[0]
-    if (marked.length !== 1 || (old[0] !== line && old[0] !== previousLine && !legacyCuePlaceholder.test(old[0])))
+    if (marked.length !== 1 || (old[0] !== line && old[0] !== previousLine && old[0] !== formatShotBlockingCue(cue,true) && !legacyCuePlaceholder.test(old[0])))
       throw new Error('视频的逐镜站位文字已经人工修改，请先核对原节点中的站位行。')
     const index = range.start + old.index!
-    return prompt.slice(0,index) + line + prompt.slice(index + old[0].length)
+    return layoutShotDiagramSection(prompt.slice(0,index) + line + prompt.slice(index + old[0].length))
   }
-  const index = prompt[range.start - 1] === '\r' ? range.start - 1 : range.start
-  return prompt.slice(0,index) + eol + line + prompt.slice(index)
+  return layoutShotDiagramSection(prompt,[line])
 }
 
 export function assertBlockingVideo(nodes: readonly ShotNode[], videoNodeId: string) {

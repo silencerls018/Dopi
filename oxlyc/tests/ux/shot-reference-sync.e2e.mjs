@@ -31,7 +31,7 @@ await withProductionFixture('tests/ux/shot-reference-sync.fixture.tsx', 'shot-re
   assert.match(await entry.getAttribute('title'), /队长已到长椅旁/u)
   const visible = await editor.innerText()
   assert.equal(visible.split('本镜站位（自动同步）：').length, 2)
-  assert.equal(visible.split('如引用站位图，该图只用于说明人物站位。图中的人物线色、姓名、手绘线条和箭头均为辅助标记，不属于真实场景，最终视频中不得出现。').length, 2)
+  assert.equal(visible.split('如引用站位图，仅参考人物的相对位置、朝向和走位。严禁在视频的任何一帧中展示本图或其局部，包括首帧、尾帧和转场。图中的人物线色、姓名、手绘线条和箭头均为辅助标记，不属于真实场景，最终视频中不得出现。').length, 2)
   assert.ok(!visible.includes('队长在入口'))
   assert.ok(visible.includes('跟拍到门口。'))
   assert.ok(visible.indexOf('本镜站位') > visible.indexOf('球员素材。'))

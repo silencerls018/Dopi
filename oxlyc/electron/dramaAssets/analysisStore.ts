@@ -29,6 +29,8 @@ export type AnalysisTask = ProjectAnalysisSummary & {
   units: BreakdownUnit[];
   isWhole: boolean;
   sourceRef?: CanvasScriptRef | AttachmentScriptRef;
+  designs?: import('./analysisDesign').AnalysisDesign[];
+  designBrief?: string;
   existingRaw?: RawProject;
   confirmedAssets?: Array<{ name: string; prompt?: string; reference?: string; roleKey?: string; subject?: string }>;
   projectDirectory?: ReturnType<typeof import("../shared/drama/originalBreakdownMerge").priorDirectory>;
@@ -108,7 +110,8 @@ function fullAttemptKey(task: AnalysisTask) {
   if (!source.every(Boolean) || !units.length) return;
   const text = createHash("sha256");
   for (const unit of units) text.update(unit.text.replace(/\s+/gu, ""));
-  return digest([source, scope, task.skillId, skillSha, task.promptSkillId, profile.promptSkillId,
+  return digest([source, task.designs?.map(item => [item.url, item.checksum]), task.designBrief,
+    scope, task.skillId, skillSha, task.promptSkillId, profile.promptSkillId,
     profile.mode, profile.source, profile.fingerprint, task.rules, text.digest("hex")]);
 }
 

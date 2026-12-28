@@ -42,7 +42,7 @@ export function computeCanvasEdgeAutoPanDelta(
 }
 
 export function useCanvasEdgeAutoPanController(
-  stageRef: React.RefObject<HTMLDivElement>,
+  stageRef: React.RefObject<HTMLDivElement | null>,
   setViewport: React.Dispatch<React.SetStateAction<Viewport>>,
 ): EdgeAutoPanApi {
   const frameRef = React.useRef<number | null>(null)

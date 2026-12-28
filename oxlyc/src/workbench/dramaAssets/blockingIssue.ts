@@ -1,0 +1,66 @@
+import { getUiTextLocale } from '../../../electron/i18n/uiText'
+import { missingBlockingScript } from '../../../electron/shared/blockingGeneration'
+
+// Persisted jobs and the IPC layer can still carry the original strings. Translate
+// only known Dopi messages on display so retry checks and provider details survive.
+const issues = new Map<string, string>([
+  [missingBlockingScript, 'Import the script or enter an image prompt for this scene.'],
+  ['本场剧本已修改，请核对站位后重新采用图片。', 'The script changed. Check the blocking before reusing these images.'],
+  ['无法找到原来的场次剧本，请核对来源或转为手动排位。', 'Original script not found. Check the source or switch to manual blocking.'],
+  ['本场只有标题，请先补充剧本正文或保存本场绘图提示词。', 'This scene has only a title. Add the script or save an image prompt.'],
+  ['多份剧本使用同一场号，请在画布助手中选择原剧本并保存这场的站位提示词。', 'Multiple scripts use this scene number. Choose the original script in Canvas assistant and save the blocking prompt.'],
+  ['原聊天剧本已移走，请重新登记原文。', 'The original chat script was moved. Add the original text again.'],
+  ['已保存的剧本与来源记录不一致。', 'The saved script does not match its source.'],
+  ['找不到当前项目目录。', 'Project folder not found.'],
+  ['找不到本次站位图所属的项目。', 'Project for this blocking image not found.'],
+  ['站位资料属于另一个项目。', 'This blocking belongs to another project.'],
+  ['场次画布属于另一个项目。', 'This scene canvas belongs to another project.'],
+  ['画布所属项目已变化，请重新打开项目。', 'The canvas project changed. Reopen the project.'],
+  ['本场尚未关联画布，请先在按场制作中选择本场画布。', 'Choose a canvas for this scene in Scene production first.'],
+  ['多个场次关联同一个画布，请先核对场次关联。', 'Multiple scenes share this canvas. Check the scene links first.'],
+  ['未能确认这张画布与本场的关联，请核对场次。', 'Check the scene. Its link to this canvas could not be verified.'],
+  ['场次与画布不匹配，请重新选择场次。', 'The canvas does not match. Select the scene again.'],
+  ['请选择场次或画布。', 'Select a scene or canvas.'],
+  ['请选择 PNG、JPEG 或 WebP 图片。', 'Choose a PNG, JPEG or WebP image.'],
+  ['图片内容无效或超过 32 MB。', 'Invalid image or file larger than 32 MB.'],
+  ['本场剧本或来源已变更，请先核对最新原文。', 'The script or source changed. Check the latest text first.'],
+  ['另一场刚分配了角色颜色，请重新载入配色后再保存站位图。', 'Character colors changed in another scene. Reload colors before saving.'],
+  ['请先填写本场调度动作。', 'Describe the movement in this scene first.'],
+  ['开场只能衔接上一镜的结尾。', 'The opening can only follow the end of the previous shot.'],
+  ['开场图已更新，请用当前开场图生成走位后站位。', 'The opening image changed. Use the new one to generate the image after movement.'],
+  ['本场站位已更新，请重新读取后再保存。', 'Blocking changed. Reload the scene before saving.'],
+  ['生成结果与本场画布不匹配。', 'The result does not match this scene canvas.'],
+  ['项目内尚无此图片结果，请先完成素材归档。', 'Archive the image in this project first.'],
+  ['站位图片无效或超过 32 MB。', 'Invalid blocking image or file larger than 32 MB.'],
+  ['此生成结果不是支持的站位图片。', 'This image format is not supported for blocking.'],
+  ['本场绘图提示词已更新，生成结果保留在画布节点。', 'The prompt changed. The result is still on the canvas node.'],
+  ['本场站位有更新，请刷新后补图。', 'Blocking changed. Refresh before generating missing images.'],
+  ['找回的站位图任务与当前场次不一致。', 'The recovered blocking task belongs to a different scene.'],
+  ['本场提示词已更新，请重新查看后再生成。', 'The prompt changed. Review it before generating.'],
+  ['角色配色已更新，请重新查看本场提示词。', 'Character colors changed. Review the scene prompt.'],
+  ['这张站位图已更新，请重新查看后再生成。', 'The blocking image changed. Review it before generating.'],
+  ['尚未找到本场站位提示词。', 'No blocking prompt found for this scene.'],
+  ['重新生成只支持当前选中的一张图片。', 'Only the selected image can be regenerated.'],
+  ['站位图任务记录与场次不一致。', 'The blocking task record does not match the scene.'],
+  ['本场剧本已修改，请核对新提示词后生成。', 'The script changed. Check the new prompt before generating.'],
+  ['本场走位已更改，请核对当前站位图。', 'Movement changed. Check the current blocking image.'],
+  ['排队期间本场站位已更改，请确认新方案后生成。', 'Blocking changed while queued. Review the new plan before generating.'],
+  ['本场缺少绘图提示词，请先补全提示词。', 'Enter the missing image prompt first.'],
+  ['请先完成开场图，走位后图会沿用它的机位和场景。', 'Generate the opening image first. The next image uses the same camera and setting.'],
+  ['本场站位或参考图已修改，请按新方案生成。', 'Blocking or references changed. Generate with the new plan.'],
+  ['已恢复上次进度。请点击生成，继续尚未提交的图片。', 'Progress restored. Click Generate to submit the remaining images.'],
+  ['供应商仍在生成，可稍后取回原任务。', 'Still generating. Retrieve the original task later.'],
+  ['尚未取回原任务。', 'Original task not retrieved yet.'],
+  ['图片模型报告生成失败。', 'Image generation failed.'],
+  ['供应商未返回可用图片，请核对原任务。', 'No usable image returned. Check the original task.'],
+  ['出图期间本场站位已更改，已保留当前方案。', 'Blocking changed during generation. The current plan was kept.'],
+  ['所选模型不能从提示词生成开场图，请更换图片模型。', 'Choose an image model that can generate an opening from text.'],
+  ['所选模型不能引用开场图，请更换支持参考图的图片模型。', 'Choose a model that accepts the opening image as a reference.'],
+  ['当前图片模型的请求没有传递开场参考图，请选择支持参考图的模型。', 'The opening reference was not sent. Choose a model that supports references.'],
+  ['本次图片未能保存到当前项目，或图片超过 32 MB。', 'Could not save the image to this project. Check the 32 MB limit.'],
+])
+
+export function blockingIssue(value: string): string {
+  const detail = value.replace(/^Error invoking remote method '[^']+': (?:Error: )?/u, '')
+  return getUiTextLocale() === 'en' ? issues.get(detail) ?? detail : detail
+}

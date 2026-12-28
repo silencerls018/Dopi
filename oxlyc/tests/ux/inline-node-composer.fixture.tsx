@@ -44,7 +44,11 @@ window.oxlycDesktop = {
 await i18n.changeLanguage('zh-CN')
 await Promise.all([preloadModelOptions('image'), preloadModelOptions('video'), getCatalogHealth()])
 
-function load(count = 2) {
+function load(count = 2, projectId?: string) {
+  if (projectId) {
+    setDesktopActiveProjectId(projectId)
+    useProjectCanvasStore.setState({ projectId })
+  }
   const nodes = Array.from({ length: count }, (_, index) => {
     const kind = index % 2 ? 'image' : 'video'
     return { ...createGenerationNode({ id: `node-${index}`, kind, x: index % 2 * 680 + 140, y: Math.floor(index / 2) * 850 + 155 }),
@@ -71,9 +75,7 @@ if (preview) {
 Object.assign(window, { inlineTest: { canvas, load, audit,
   portrait,
   imageReferences: (single = false) => {
-    load(4)
-    setDesktopActiveProjectId('fixture-project')
-    useProjectCanvasStore.setState({ projectId: 'fixture-project' })
+    load(4, 'fixture-project')
     const store = canvas.getState()
     store.updateNode('node-1', { position: { x: 200, y: 120 }, meta: { modelKey: single ? 'fixture-zimage' : 'fixture-image-pro', modelVendor: 'fixture', vendor: 'fixture', archetype: { id: single ? 'libtv-z-image' : 'libtv-general-image-pro', modeId: 't2i' } } })
     for (const index of [0, 2, 3]) store.updateNode(`node-${index}`, { kind: 'image', title: `参考素材 ${index}`, position: { x: 1800, y: index * 700 }, result: { id: `reference-${index}`, type: 'image', url: `/image/reference-${index}.png`, createdAt: index + 1 }, status: 'success' })

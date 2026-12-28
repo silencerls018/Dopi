@@ -2,7 +2,7 @@ import { uiText } from '../i18n/uiText'
 import { hardenedFetch } from '../hardenedFetch'
 import { mutateCatalog, readCatalog } from './catalogStore'
 import { compileRunningHubEndpoint, rhRecord, type RunningHubEndpoint, type RunningHubSchema, type RunningHubSyncResult } from './runninghubSchema'
-import { RUNNINGHUB_QUERY_OP, RUNNINGHUB_STATUS_MAPPING, RUNNINGHUB_VENDOR_SEED } from './runninghub3d'
+import { RUNNINGHUB_QUERY_OP, RUNNINGHUB_STATUS_MAPPING, RUNNINGHUB_VENDOR_SEED } from './runninghubShared'
 import type { CatalogState } from './types'
 import { runningHubCredentialIdentity, RUNNINGHUB_ACCESS_MESSAGE } from './runninghubAccess'
 import { checkRunningHubStandardAccess } from './runninghubAccessCheck'
@@ -24,12 +24,12 @@ export function planRunningHubCatalog(raw: unknown, state: CatalogState) {
     let modelKey = existing?.modelKey || compiled.endpoint.split('/').slice(0, -1).join('/') || compiled.endpoint
     const old = state.models.find(m => m.vendorKey === 'runninghub' && m.modelKey === modelKey)
     // Never reinterpret a user-written call script or a manually configured transport.
-    if (old?.customCall || (existing && !existing.id.startsWith('seed-') && existing.create.catalogSource !== 'runninghub-registry')) { skipped++; continue }
+    if (old?.kind === 'model3d' || old?.customCall || (existing && !existing.id.startsWith('seed-') && existing.create.catalogSource !== 'runninghub-registry')) { skipped++; continue }
     const group = groups.get(modelKey)
     if (group?.some(e => e.mode.transportTaskKind === compiled.mode.transportTaskKind || e.kind !== compiled.kind)) modelKey = compiled.endpoint
     const target = state.models.find(m => m.vendorKey === 'runninghub' && m.modelKey === modelKey)
     const targetMapping = state.mappings.find(m => m.vendorKey === 'runninghub' && m.modelKey === modelKey && m.taskKind === compiled.mode.transportTaskKind)
-    if (target?.customCall || (targetMapping && !targetMapping.id.startsWith('seed-') && targetMapping.create.catalogSource !== 'runninghub-registry')) { skipped++; continue }
+    if (target?.kind === 'model3d' || target?.customCall || (targetMapping && !targetMapping.id.startsWith('seed-') && targetMapping.create.catalogSource !== 'runninghub-registry')) { skipped++; continue }
     if (target && !rhRecord(target.meta).runninghubSchema && !existing) { skipped++; continue }
     groups.set(modelKey, [...(groups.get(modelKey) || []), compiled])
   }
@@ -84,7 +84,7 @@ async function synchronize(): Promise<RunningHubSyncResult> {
             || state.mappings.find(m => m.vendorKey === 'runninghub' && m.modelKey === modelKey && m.create.catalogSource === 'runninghub-registry' && m.create.path === e.create.path)
           tx.upsertMapping({ ...mapping, vendorKey: 'runninghub', modelKey, taskKind: e.mode.transportTaskKind,
             name: mapping?.name || e.label, enabled: mapping?.enabled ?? true, create: e.create,
-            query: { ...RUNNINGHUB_QUERY_OP, response_mapping: { ...RUNNINGHUB_QUERY_OP.response_mapping, assets: ['results[*].url', 'results[*].fileUrl'] } }, statusMapping: RUNNINGHUB_STATUS_MAPPING })
+            query: RUNNINGHUB_QUERY_OP, statusMapping: RUNNINGHUB_STATUS_MAPPING })
         }
         if (old) updated++; else added++
       }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CanvasAssistantAttachment } from '../../../../electron/shared/canvasAttachments'
-import { attachmentActions, expandAttachmentAction, pinnedAttachment } from './attachmentActions'
+import { attachmentActions, expandAttachmentAction, needsNodeVideo, pinnedAttachment } from './attachmentActions'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 
 const source = { projectId: 'pilot', canvasId: 'day', nodeId: 'frame' }
@@ -13,6 +13,15 @@ const node = { id: 'frame', kind: 'image', title: '落日', prompt: '海边栈�
 const documentActions = ['assets', 'storyboard', 'imageNodes', 'videoNodes']
 
 describe('attachment action routing', () => {
+  it('only resolves a video file when processing an existing clip', () => {
+    const video: GenerationCanvasNode = { ...node, kind: 'video', result: { ...node.result!, type: 'video', url: 'oxlyc-local://asset/pilot/shot.mp4' } }
+    for (const message of ['压缩到 10 MB', '截取前 3 秒', '导出静音版', 'Convert to MP4', '不要改提示词，只压缩这段视频', '把这个节点的视频压缩到10MB'])
+      expect(needsNodeVideo(video, message), message).toBe(true)
+    for (const message of ['调整提示词，结尾静音', '怎么压缩这段视频？', '帮我检查原词', '请修改这个节点的提示词', '不要压缩', '把节点缩小一点', '帮我把视频窗口尺寸改小一点'])
+      expect(needsNodeVideo(video, message), message).toBe(false)
+    expect(needsNodeVideo({ ...video, result: undefined }, '压缩一下')).toBe(false)
+    expect(needsNodeVideo(node, '压缩一下')).toBe(false)
+  })
   it('offers document tools for a pinned rich text node even when the writing box is empty', () => {
     const pin: GenerationCanvasNode = { ...node, kind: 'text', result: undefined, prompt: '',
       contentJson: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '第一场' }] }] } }

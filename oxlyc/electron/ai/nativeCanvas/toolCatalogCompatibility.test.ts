@@ -59,6 +59,22 @@ describe('creative Skill catalog migration', () => {
     const updated = { ...prior, inputSchema: { properties: { ...prior.inputSchema.properties, assetReference: generatedAssetReferenceSchema } } };
     expect(nativeCanvasToolCatalogUpgrade([updated], nativeCanvasToolsHash([prior], format), format)).toEqual({ relayTools: [updated] });
   });
+  it.each([
+    ['canonical','93b8efd65ccb75b2d00ca3420652ebdd4415c4b5d522c668ec8f03b358c6fbd3'],
+    ['json','41b7b08a1e4183b6587f35ca88885095fb25613f85aa481bce4a28563f890b28'],
+    ['canonical','47ef3e9676423ce0c5743604c691b2f3cf6d954f17557ab6ec442c84fc5f7b5f'],
+    ['json','6542b725b6e2cae093a6a3b7ef4c0510ec555d6ba9745ea4aad470dd10fd329a'],
+    ['canonical','306b1fe3459643c0b3e041707ec52376f38df7fd3f089d21e3f6fe4957194777'],
+    ['json','2c87f029837edd19e5b8f86ae1f453e67a1028d13c78bd2c428bdb6188b88c85'],
+  ] as const)('relays only the recorded scene cue text changes (%s, %s)', (format, savedHash) => {
+    const { projectId: _projectId, ...properties } = structuredClone(sceneCanvasTool.inputSchema.properties);
+    const scene = { name: SCENE_CANVAS_TOOL, description: sceneCanvasTool.description, inputSchema: { ...sceneCanvasTool.inputSchema, properties } };
+    expect(nativeCanvasToolCatalogUpgrade([scene], savedHash, format)).toEqual({ relayTools: [scene] });
+    const altered = { ...scene, annotations: { readOnlyHint: true } };
+    expect(nativeCanvasToolCatalogUpgrade([altered], savedHash, format)).toBeNull();
+    Object.assign(properties.drafts.items.properties.shotBlockingCue.properties.appliesTo, { description: 'custom' });
+    expect(nativeCanvasToolCatalogUpgrade([scene], savedHash, format)).toBeNull();
+  });
   it.each([['canonical','01d0771fed356e9aea23d07a6c94333c66448b4bdb8f7e85a6432bd0aa28791b'],
     ['json','fa647d437c5bbd87b87b735c7710c351e26dc463cdb7b3e22067a58f0b3af48f']] as const)(
     'upgrades the exact pre-planning scene tool when the assistant resumes (%s)', (format, savedHash) => {

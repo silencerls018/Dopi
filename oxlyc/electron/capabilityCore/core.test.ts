@@ -705,6 +705,8 @@ describe('capabilityCore/core (磁盘网关：直写 project.json)', () => {
     expect(request.prompt).toContain('角色 @图1')
     expect(request.prompt).toContain('起始站位 @图2')
     expect(request.prompt).toContain('结束站位 @图2')
+    expect(request.prompt).toMatch(/@图2 这是人物站位参考图。[^\n]*严禁在视频的任何一帧中展示本图或其局部/u)
+    expect(request.prompt).not.toContain('@图1 这是人物站位参考图')
     expect(request.prompt).toContain('原声 @音频1')
     expect(request.prompt).toContain('手绘线条和箭头均为辅助标记，不属于真实场景，最终视频中不得出现。')
     expect(JSON.stringify(request.extras)).not.toContain(hidden)
@@ -726,8 +728,9 @@ describe('capabilityCore/core (磁盘网关：直写 project.json)', () => {
       ...gateway,readDoc:()=>gateway.readDoc('01B'),apply:(next,expected)=>gateway.apply(next,expected,'01B'),deliverGeneration:undefined,confirmSpend:async()=>'fixture'},run)
     const {request}=run.mock.calls[0][0] as {request:{prompt:string;extras:Record<string,unknown>}}
     expect(request.extras.archetypeInput).toMatchObject({reference_image_urls:[result('old').url,result('end').url]})
-    expect(request.prompt).toMatch(/起始站位图：@图1[^\n]*NOAH（蓝色线）在长桌北侧/u)
-    expect(request.prompt).toMatch(/结束站位图：@图2[^\n]*NOAH（蓝色线）在走廊门口/u)
+    expect(request.prompt).toMatch(/@图1 这是人物站位参考图（开场）[^\n]*NOAH（蓝色线）在长桌北侧/u)
+    expect(request.prompt).toMatch(/@图2 这是人物站位参考图（结尾）[^\n]*NOAH（蓝色线）在走廊门口/u)
+    expect(request.prompt.match(/严禁在视频的任何一帧中展示本图或其局部/gu)).toHaveLength(2)
     expect(request.prompt.match(/NOAH（蓝色线）/gu)).toHaveLength(2)
     expect(request.prompt).not.toContain('别处')
     expect(request.extras.firstFrameUrl).toBeUndefined()
@@ -750,7 +753,8 @@ describe('capabilityCore/core (磁盘网关：直写 project.json)', () => {
       {...gateway,readDoc:()=>gateway.readDoc('01B'),apply:(next,expected)=>gateway.apply(next,expected,'01B'),deliverGeneration:undefined,confirmSpend:async()=>'fixture'},run)
     const {request}=run.mock.calls[0][0] as {request:{prompt:string;extras:Record<string,unknown>}}
     expect(request.extras.archetypeInput).toMatchObject({reference_image_urls:['manual','actor','open','office','close'].map(file)})
-    expect(request.prompt).toContain('@图2\n@图3\n@图4\n@图5\n@图3')
+    expect(request.prompt).toContain('[素材引用]\n@图2\n@图4\n\n【人物站位参考图｜严禁入镜】\n')
+    expect(request.prompt.match(/@图\d 这是人物站位参考图/gu)?.sort()).toEqual(['@图1 这是人物站位参考图','@图3 这是人物站位参考图','@图5 这是人物站位参考图'])
     expect(JSON.stringify(request.extras)).not.toContain(file('changed'))
     expect(request.extras.firstFrameUrl).toBeUndefined()
   })
@@ -1255,12 +1259,37 @@ describe('capabilityCore/core (磁盘网关：直写 project.json)', () => {
     const error = '校验失败：params.count=1 不符合当前模型 schema 允许范围'
     const result = await generateOnProject({ projectId: project.id, prompt: '飞船', vendor: 'libtv-live', modelKey: 'mj-v8.2' }, gateway,
       async () => {
-        expect(readGenerationActivity()).toEqual([{ projectId: project.id, canvasId: 'canvas-1-1' }])
+        expect(readGenerationActivity()).toEqual([{ projectId: project.id, canvasId: 'canvas-1-1',
+          runId: expect.stringMatching(/^generation-/), mediaKind: 'image' }])
         return { status: 'failed', assets: [], error }
       })
     expect(readGenerationActivity()).toEqual([])
     expect(result).toMatchObject({ status: 'failed', error })
     expect((await gateway.readDoc()).nodes.find(node => node.id === result.nodeId)).toMatchObject({ status: 'error', error })
+  })
+
+  it.each([
+    ['video', undefined, 'video'],
+    ['audio', undefined, 'audio'],
+    ['text', undefined, 'other'],
+    ['image', 'image_to_video', 'video'],
+    ['image', 'image_to_3d', 'other'],
+    ['audio', 'transcribe', 'other'],
+  ] as const)('reports only scoped run metadata for %s / %s', async (intent, kind, mediaKind) => {
+    const project = createNamedProject('活动范围')
+    const gateway = createDiskGateway(project.id)
+    let during: ReturnType<typeof readGenerationActivity> = []
+    const result = await generateOnProject({
+      projectId: project.id, prompt: 'private prompt', vendor: 'fixture', modelKey: 'private-model', intent, kind,
+    }, gateway, async () => {
+      during = readGenerationActivity()
+      return { status: 'failed', error: 'test failure', assets: [] }
+    })
+    const node = (await gateway.readDoc()).nodes.find(item => item.id === result.nodeId)
+    const runId = node?.meta?.capabilityGenerationId
+    expect(runId).toEqual(expect.stringMatching(/^generation-/))
+    expect(during).toEqual([{ projectId: project.id, canvasId: 'canvas-1-1', runId, mediaKind }])
+    expect(readGenerationActivity()).toEqual([])
   })
 
   it('generate：video + 有参考图 → image_to_video', async () => {

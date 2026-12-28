@@ -12,6 +12,8 @@ import { resolveWorkspaceRelativePath } from "../workspace/workspacePaths";
 export type CanvasScriptRef = { sourceCanvasId: string; sourceNodeId: string };
 export type AnalysisAttachmentSource = {
   attachmentId: string; attachmentUrl: string; title: string; script: string; assertActive: () => void;
+  designs?: import('./analysisDesign').AnalysisDesign[];
+  designBrief?: string;
 };
 export type AttachmentScriptRef = { attachmentUrl: string; textSha256: string; fullScript?: string };
 type Candidate = CanvasScriptRef & { canvasName: string; title: string };

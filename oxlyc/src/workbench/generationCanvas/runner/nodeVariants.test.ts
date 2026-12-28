@@ -1,6 +1,10 @@
 // ×N 变体连发：直接生成、串行、失败即停不连烧。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { confirmAndRunNodeVariants } from './generationRunController'
+import {
+  canRunGenerationNode, confirmAndRunNode, confirmAndRunNodeVariants,
+  regenerateNodeInPlace, rerunGenerationNodeAsNewNode, runGenerationNode,
+} from './generationRunController'
+import { mintSpendGrant } from '../../api/taskApi'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { setCanvasEventSinkForTests } from '../events/canvasEventEmitter'
 import { __resetCanvasUndoJournalForTests } from '../events/canvasUndoJournal'
@@ -25,6 +29,25 @@ describe('confirmAndRunNodeVariants', () => {
 
   afterEach(() => {
     setCanvasEventSinkForTests(null)
+  })
+
+  it.each(['model3d', 'panorama'] as const)('never grants, duplicates or submits a stored %s node', async kind => {
+    const state = useGenerationCanvasStore.getState()
+    const node = { id: 'legacy', title: 'Old file', kind, position: { x: 0, y: 0 }, result: fakeResult('old') }
+    state.restoreSnapshot({ nodes: [node], edges: [], selectedNodeIds: [], groups: [] })
+    const before = structuredClone(useGenerationCanvasStore.getState().nodes)
+    const executor = vi.fn(async () => fakeResult('unexpected'))
+    vi.mocked(mintSpendGrant).mockClear()
+    expect(canRunGenerationNode(node)).toBe(false)
+    await confirmAndRunNode(node.id)
+    await confirmAndRunNode(node.id, { rerun: true })
+    await confirmAndRunNodeVariants(node.id, 3, { executor })
+    await regenerateNodeInPlace(node.id)
+    await expect(rerunGenerationNodeAsNewNode(node.id, { executor })).rejects.toThrow()
+    await expect(runGenerationNode(node.id, { executor })).rejects.toThrow()
+    expect(executor).not.toHaveBeenCalled()
+    expect(mintSpendGrant).not.toHaveBeenCalled()
+    expect(useGenerationCanvasStore.getState().nodes).toEqual(before)
   })
 
   it('直接执行 N 次，产物堆进同一节点（最后一张为主图）', async () => {

@@ -76,6 +76,10 @@ export function mediaOptions(raw, kind) {
     if (!ratios.length) continue;
     const row = { id, name, model: item.option_key, ratios, locked: Boolean(item.subscribe_config?.need_upgrade) };
     if (kind === 'image') {
+      // A missing preset can be requested, but an explicit account restriction still applies.
+      const restricted = options.find(option => option.key === 'image_creation_ratio').option_list
+        .filter(option => option && !available(option)).map(option => option.option_key);
+      if (restricted.length) row.restrictedRatios = restricted;
       rows.push({ ...row, backgrounds: values('transparent_mode') });
       continue;
     }
@@ -181,7 +185,9 @@ export function mediaRequest(input, choices) {
   if (kind === 'video') checkVideoReferences(selected, input);
   else if (referenceVideos?.length || referenceAudios?.length) throw new Error('豆包图片生成只接受参考图片。');
   const ratio = parameters.aspect_ratio || 'auto';
-  if (!selected.ratios.includes(ratio))
+  // The standalone bridge runs without the app bundle. Match REQUESTED_IMAGE_RATIOS.
+  const requestedRatio = kind === 'image' && (ratio === '1:2' || ratio === '9:21');
+  if (selected.restrictedRatios?.includes(ratio) || (!requestedRatio && !selected.ratios.includes(ratio)))
     throw new Error('豆包当前不支持所选比例，请重新选择。');
   const params = { model: selected.model, ratio };
   if (kind === 'image') {

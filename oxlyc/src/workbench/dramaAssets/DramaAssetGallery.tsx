@@ -1,3 +1,4 @@
+import { assetText } from './assetText'
 import React from 'react'
 import { createPortal } from 'react-dom'
 import { IconArrowLeft, IconCheck, IconPhoto, IconSearch, IconUpload, IconZoomIn } from '@tabler/icons-react'
@@ -9,7 +10,7 @@ import { useProjectCanvasStore } from '../project/projectCanvasStore'
 import { sortedPictures, type Picture } from './candidateUploads'
 import './dramaAssetPicker.css'
 
-const sources = { all: '全部', canvas: '当前画布', project: '项目素材' } as const
+const sources = { get all() { return assetText('全部') }, get canvas() { return assetText('当前画布') }, get project() { return assetText('项目素材') } } as const
 type Source = AssetSource | 'all'
 const sourceOf = (asset: AssetRef) => asset.otherCanvas ? 'project' : asset.source
 type Props = {
@@ -77,7 +78,7 @@ export function DramaAssetGallery({ projectId, assetName, reference, bases, trig
       if (group.length === 1) continue
       group.forEach((item, i) => {
         const path = item.origin.source === 'project' && item.origin.relativePath.split(/[\\/]/).slice(0, -1).join('/')
-        const sequence = `同名图 ${i + 1} / ${group.length}`
+        const sequence = assetText('同名图 {0} / {1}', i + 1, group.length)
         labels.set(item.renderUrl, path ? path + ' · ' + sequence : sequence)
       })
     }
@@ -113,7 +114,7 @@ export function DramaAssetGallery({ projectId, assetName, reference, bases, trig
   }, [host, busy, onClose])
 
   if (!host) return null
-  const title = bases ? '选择生图底图' : creating ? '选择资产图片' : multiple ? '选择候选图' : '选择参考图'
+  const title = bases ? assetText('选择生图底图') : creating ? assetText('选择资产图片') : multiple ? assetText('选择候选图') : assetText('选择参考图')
   const contents = <section className="drama-asset-gallery" data-large={large || undefined} role="region" aria-label={title}
     onKeyDown={event => {
       if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
@@ -129,24 +130,24 @@ export function DramaAssetGallery({ projectId, assetName, reference, bases, trig
     <header className="drama-gallery-heading">
       <div><h2>{title}</h2><p>{assetName}{reference !== undefined && ' · ' + reference}</p></div>
       <div className="drama-gallery-heading-actions">
-        <button className="drama-gallery-density" type="button" aria-pressed={large} title={large ? '切回标准缩略图' : '放大缩略图对比细节'}
-          onClick={() => setLarge(value => !value)}><IconZoomIn size={16} aria-hidden="true" />大缩略图</button>
-        <button type="button" disabled={busy} onClick={onClose} aria-label={creating ? '返回添加资产' : '返回资产详情'}><IconArrowLeft size={16} />{creating ? '返回添加' : '返回详情'}</button>
+        <button className="drama-gallery-density" type="button" aria-pressed={large} title={large ? assetText('切回标准缩略图') : assetText('放大缩略图对比细节')}
+          onClick={() => setLarge(value => !value)}><IconZoomIn size={16} aria-hidden="true" />{assetText('大缩略图')}</button>
+        <button type="button" disabled={busy} onClick={onClose} aria-label={creating ? assetText('返回添加资产') : assetText('返回资产详情')}><IconArrowLeft size={16} />{creating ? assetText('返回添加') : assetText('返回详情')}</button>
       </div>
     </header>
     <div className="drama-gallery-tools">
-      <div className="drama-gallery-sources" role="group" aria-label="图片来源">
+      <div className="drama-gallery-sources" role="group" aria-label={assetText('图片来源')}>
         {(Object.keys(sources) as Source[]).map(key =>
           <button key={key} type="button" aria-pressed={source === key} onClick={() => setSource(key)}>
             {sources[key]} <span>{counts[key]}</span>
           </button>)}
       </div>
       <label className="drama-gallery-search"><IconSearch size={16} aria-hidden="true" />
-        <input ref={search} type="search" aria-label="搜索图片名称" placeholder="搜索图片名称" value={query} onChange={e => setQuery(e.target.value)} />
+        <input ref={search} type="search" aria-label={assetText('搜索图片名称')} placeholder={assetText('搜索图片名称')} value={query} onChange={e => setQuery(e.target.value)} />
       </label>
-      <label className="drama-gallery-upload" title={multiple ? '可多选或拖入图片，按文件名排序' : '上传一张参考图'}><IconUpload size={16} aria-hidden="true" />
-        {busy ? '处理中…' : <span>上传<span className="drama-gallery-upload-suffix">{multiple ? '图片（可多选）' : '本地文件'}</span></span>}
-        <input type="file" accept="image/*" multiple={multiple} aria-label="上传本地文件" disabled={busy} onChange={e => {
+      <label className="drama-gallery-upload" title={multiple ? assetText('可多选或拖入图片，按文件名排序') : assetText('上传一张参考图')}><IconUpload size={16} aria-hidden="true" />
+        {busy ? assetText('处理中…') : <span>{assetText('上传')}<span className="drama-gallery-upload-suffix">{multiple ? assetText('图片（可多选）') : assetText('本地文件')}</span></span>}
+        <input type="file" accept="image/*" multiple={multiple} aria-label={assetText('上传本地文件')} disabled={busy} onChange={e => {
           const files = sortedPictures(e.target.files ?? [])
           e.target.value = ''
           upload(files)
@@ -161,13 +162,13 @@ export function DramaAssetGallery({ projectId, assetName, reference, bases, trig
           const index = order.get(item.renderUrl)
           const picked = used.has(item.renderUrl) && !index
           const detail = duplicateInfo.get(item.renderUrl)
-          const origin = item.otherCanvas ? '画布 · ' + (canvasNames.get(item.canvasId ?? '') || '其他场次') : sources[item.source]
-          const action = bases ? '选择底图' : creating ? '选择图片' : multiple ? '添加候选图' : '绑定参考图'
+          const origin = item.otherCanvas ? assetText('画布 · ') + (canvasNames.get(item.canvasId ?? '') || assetText('其他场次')) : sources[item.source]
+          const action = bases ? assetText('选择底图') : creating ? assetText('选择图片') : multiple ? assetText('添加候选图') : assetText('绑定参考图')
           return <div key={item.renderUrl} className="drama-gallery-tile" data-picked={!!index || picked || undefined}
             data-drama-preview-src={item.renderUrl} data-drama-preview-label={item.name}>
             <button type="button" data-asset-picker-item data-drama-preview-src={item.renderUrl} data-drama-preview-label={item.name}
               aria-label={action + ' · ' + item.name + ' · ' + origin + (detail ? ' · ' + detail : '')}
-              disabled={busy || picked} title={picked ? '已选用此图' : action + ' · ' + item.name}
+              disabled={busy || picked} title={picked ? assetText('已选用此图') : action + ' · ' + item.name}
               aria-pressed={multiple ? !!index : undefined} onClick={() => pick(item)}>
               <span className="drama-gallery-art">
                 <AssetBrowserThumb asset={item.thumbUrl ? { ...item, thumbUrl: undefined } : item} playSize={24} active tileSize={large ? 540 : 280} />
@@ -177,32 +178,32 @@ export function DramaAssetGallery({ projectId, assetName, reference, bases, trig
                 <small>{origin}{detail && ' · ' + detail}</small>
               </span>
             </button>
-            {picked && <span className="drama-gallery-used"><IconCheck size={13} />{multiple ? '已添加' : '当前参考'}</span>}
+            {picked && <span className="drama-gallery-used"><IconCheck size={13} />{multiple ? assetText('已添加') : assetText('当前参考')}</span>}
             {index && <span className="drama-gallery-used is-new"><IconCheck size={13} />{index}</span>}
           </div>
         })}
       </div> : <div className="drama-gallery-empty" role="status">
         <IconPhoto size={30} stroke={1.5} aria-hidden="true" />
-        <p>{loading ? '正在读取图片…' : query ? '没有匹配的图片' : '这里还没有图片'}</p>
-        {query && <button type="button" onClick={() => { setQuery(''); search.current?.focus() }}>清除搜索</button>}
+        <p>{loading ? assetText('正在读取图片…') : query ? assetText('没有匹配的图片') : assetText('这里还没有图片')}</p>
+        {query && <button type="button" onClick={() => { setQuery(''); search.current?.focus() }}>{assetText('清除搜索')}</button>}
       </div>}
     </div>
     {multiple && <footer className="drama-gallery-confirm">
       <div>
-        <strong role="status">{picks.length ? '已选 ' + picks.length + ' 张' : '可多选'}</strong>
-        <small>{bases ? '第一张用作人物底图，可切换，不加入候选图' : '按点选顺序添加，可跨来源选择'}</small>
+        <strong role="status">{picks.length ? assetText('已选 ') + picks.length + assetText(' 张') : assetText('可多选')}</strong>
+        <small>{bases ? assetText('第一张用作人物底图，可切换，不加入候选图') : assetText('按点选顺序添加，可跨来源选择')}</small>
       </div>
       {!!picks.length && <>
-        <div className="drama-gallery-picks" aria-label="已选图片">
+        <div className="drama-gallery-picks" aria-label={assetText('已选图片')}>
           {picks.map((picture, i) => <button type="button" key={i} disabled={busy} onClick={() => remove(i)}
-            title={'移除 ' + picture.name} aria-label={'移除第 ' + (i + 1) + ' 张 · ' + picture.name}>
+            title={assetText('移除 ') + picture.name} aria-label={assetText('移除第 ') + (i + 1) + assetText(' 张 · ') + picture.name}>
             {i + 1}. {picture.name} ×
           </button>)}
         </div>
-        <button type="button" disabled={busy} onClick={() => setPicks([])}>清空选择</button>
+        <button type="button" disabled={busy} onClick={() => setPicks([])}>{assetText('清空选择')}</button>
       </>}
       <button type="button" className="primary" disabled={busy || !picks.length} onClick={() => onChoose(picks)}>
-        {bases ? '选用 ' + picks.length + ' 张底图' : creating ? '选择 ' + picks.length + ' 张图片' : '添加 ' + picks.length + ' 张候选图'}
+        {bases ? assetText('选用 ') + picks.length + assetText(' 张底图') : creating ? assetText('选择 ') + picks.length + assetText(' 张图片') : assetText('添加 ') + picks.length + assetText(' 张候选图')}
       </button>
     </footer>}
   </section>

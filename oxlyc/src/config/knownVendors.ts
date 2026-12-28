@@ -149,7 +149,7 @@ export const KNOWN_VENDORS: readonly KnownVendor[] = [
     // Key 类型决定模型 API 权限；个人账户也可创建企业级-共享 Key（官方 API 文档）。
     vendorKey: 'runninghub',
     glyph: 'R',
-    tagline: '图片、视频与 3D 模型，支持同步官方目录',
+    tagline: '图片与视频模型，支持同步官方目录',
     credentialPlaceholder: '粘贴 RunningHub API Key（32 位）',
     credentialHint:
       '标准模型 API 需「企业级-共享」API Key，个人账户也可创建；「消费级-会员」Key 用于 AI 应用和工作流，不能直接调用标准模型。登录 RunningHub → API 设置获取。凭证本地加密存储。',

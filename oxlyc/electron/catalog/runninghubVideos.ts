@@ -1,8 +1,8 @@
 // RunningHub 视频模型（apimart 兼容集）：Seedance2.0 / Veo3.1 / 可灵3.0 / Wan2.7 / 海螺2.3 / Sora2。
 // 端点 + body 参数逐字照官方注册表 models_registry.json；i2v 图字段名各模型不同（注释标）。
-// 轮询/状态映射复用 runninghub3d 单源（P1）。本地图经通用 ANON_UPLOAD_CHAIN 自动传公网。
+// 轮询/状态映射复用 runninghubShared 单源（P1）。本地图经通用 ANON_UPLOAD_CHAIN 自动传公网。
 import type { HttpOperation, ProfileKind } from "./types";
-import { RUNNINGHUB_VENDOR_SEED, RUNNINGHUB_QUERY_OP, RUNNINGHUB_STATUS_MAPPING, RUNNINGHUB_HDR } from "./runninghub3d";
+import { RUNNINGHUB_VENDOR_SEED, RUNNINGHUB_QUERY_OP, RUNNINGHUB_STATUS_MAPPING, RUNNINGHUB_HDR } from "./runninghubShared";
 
 const P = (s: string) => `{{request.params.${s}}}`;
 const PROMPT = "{{request.prompt}}";

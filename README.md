@@ -3,8 +3,7 @@
 <p align="center"><strong>Dopi 是一款 AI 影视创作软件。在一张画布上排分镜、试运镜、配声音。</strong></p>
 
 <p align="center">
-  <a href="https://github.com/silencerls018/Dopi/releases/download/v1.0.0/Dopi-win-x64.exe"><strong>下载 Dopi 1.0.0 正式版 · Windows x64</strong></a> · <a href="https://github.com/silencerls018/Dopi/releases/tag/v1.0.0">更新说明与校验值</a><br>
-  <sub>安装程序和应用内显示 0.19.26。已安装该版本的用户无需重装。</sub><br>
+  <a href="https://github.com/silencerls018/Dopi/releases/download/v1.0.9/Dopi-win-x64.exe"><strong>下载 Dopi 1.0.9 正式版 · Windows x64</strong></a> · <a href="https://github.com/silencerls018/Dopi/releases/tag/v1.0.9">更新说明与校验值</a><br>
   <a href="#快速开始">快速开始</a> · <a href="#创作示例">创作示例</a> · <a href="#智能体与平台">支持的平台</a> · <a href="#版权与使用">许可</a> · <a href="#反馈与联系">反馈与定制</a> · <a href="oxlyc/README.md">English</a>
 </p>
 
@@ -16,7 +15,7 @@
   </tr>
 </table>
 
-**本次更新**　在本地播放器里用右键拖选波形，循环试听一段音乐。在画布或声音资产库里裁剪时，可以对照原音试听，再另存为新文件。
+**本次更新**　全剧资产库支持批量添加候选图，按角色的年龄阶段和服装切换造型，分开编辑各个 Skill 的提示词。视频节点移除了重复的站位参考栏。
 
 ![《潮汐之门》画布上，伊岚的角色参考图和五个分镜由彩色连线串起](oxlyc/docs/screenshots/canvas.jpg)
 
@@ -142,7 +141,7 @@ Dopi 个人自用免费。第三方模型和算力可能收费，未显示估价
 **图片、视频和声音**　用 RunningHub 生成首帧，在 TapNow 试拍跟镜头，再用 ElevenLabs 配音。
 
 <p align="center">
-  <img src="oxlyc/docs/media/integrations/media-1.png" width="276" alt="RunningHub 图片、视频与 3D 模型，TapNow 图片、视频与音频，OiiOii 生图、视频与配乐，LibTV 用参考素材生成图片和视频">
+  <img src="oxlyc/docs/media/integrations/media-1.png" width="276" alt="RunningHub 图片与视频，TapNow 图片、视频与音频，OiiOii 生图、视频与配乐，LibTV 用参考素材生成图片和视频">
   <img src="oxlyc/docs/media/integrations/media-2.png" width="276" alt="即梦 AI 高级会员可接入视频模型，6home 登录账号生成图片和视频，小云雀 连接漫剧画布制作图像和视频，纳逗 Pro 在个人或团队空间创作">
   <img src="oxlyc/docs/media/integrations/media-3.png" width="276" alt="Flova 用文字发起图片或视频任务，Seko 确认策划案后生成视频，天工 · Skywork 生成图片或编辑已有图片，ElevenLabs 为镜头配音、配乐">
 </p>

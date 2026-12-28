@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { shotBlockingCue, shotBlockingEndpoints, type SceneCanvasRequest } from './sceneCanvasTool'
+import { genericShotDrawingTitle } from './shotBlockingLinks'
 
 export const STAGE_SHOT_BLOCKING = 'canvas.stageShotBlocking'
 export const REUSE_SHOT_BLOCKING = 'canvas.reuseShotBlocking'
@@ -12,7 +13,7 @@ export const stageShotDraft = z.object({ ...fields, prompt: z.string().trim().mi
   d => (!d.vendor || !!d.modelKey) && !(d.baseVideoId && d.newBlockingSpace) && (d.prompt !== undefined || !(d.modelKey || d.params || d.baseVideoId || d.newBlockingSpace)),
   '新空间首图与底图互斥。指定供应商时请提供模型；只修视频文字时请只传 videoId、cue 和版本信息。')
 export const reuseShotDraft = z.object({ ...fields, sourceVideoId: id, prompt: z.string().trim().min(1).max(100000).optional(), replace: z.boolean().optional() }).strict()
-export type ShotOperation = z.infer<typeof stageShotDraft> | z.infer<typeof reuseShotDraft>
+export type ShotOperation = (z.infer<typeof stageShotDraft> | z.infer<typeof reuseShotDraft>) & { title?: string }
 
 export function parseShotBlockingRpc(method: string, params: Record<string, unknown>) {
   const { expectedCanvasId: _origin, canvasAssistantLease: _lease, ...input } = params
@@ -31,8 +32,10 @@ export function sceneShotOperations(request: SceneCanvasRequest): ShotOperation[
     if (!d.blockingForVideoNodeId || !d.shotBlockingCue || d.kind!=='image' || d.references || d.blocking)
       throw new Error('本批只能提交含视频 ID 与站位说明的逐镜图片。')
     const shared={videoId:d.blockingForVideoNodeId,cue:d.shotBlockingCue,...(d.shotBlockingEndpoints && {endpoints:d.shotBlockingEndpoints})}
-    if(d.reuseBlockingFromVideoNodeId) return reuseShotDraft.parse({...shared,sourceVideoId:d.reuseBlockingFromVideoNodeId,prompt:d.prompt,replace:d.replaceBlockingResult})
     if(d.blockingCueOnly) return stageShotDraft.parse(shared)
-    return stageShotDraft.parse({...shared,prompt:d.prompt,modelKey:d.modelKey,vendor:d.vendor,params:d.params,baseVideoId:d.baseBlockingFromVideoNodeId,newBlockingSpace:d.newBlockingSpace})
+    const operation = d.reuseBlockingFromVideoNodeId
+      ? reuseShotDraft.parse({...shared,sourceVideoId:d.reuseBlockingFromVideoNodeId,prompt:d.prompt,replace:d.replaceBlockingResult})
+      : stageShotDraft.parse({...shared,prompt:d.prompt,modelKey:d.modelKey,vendor:d.vendor,params:d.params,baseVideoId:d.baseBlockingFromVideoNodeId,newBlockingSpace:d.newBlockingSpace})
+    return genericShotDrawingTitle(d.title) ? operation : { ...operation, title: d.title }
   })
 }

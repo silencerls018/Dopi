@@ -385,7 +385,7 @@ export async function writeSingleAssetPrompt(input: AssetWritingContext, asset: 
   ].join('\n\n')
   const reply = await send(prompt)
   const change = parseSingleAssetWriting(reply, asset, !!input.imageTarget, input.imagePromptLanguage, writing.profile)
-  return prepareAssetPrompt(change, writing.profile, !!card.references.length, input.libraryAssets)
+  return prepareAssetPrompt(change, writing.profile, !!card.references.length, input.libraryAssets, input.visualProfile)
 }
 
 export async function generateAssetPromptChanges(input: RewriteRequest) {

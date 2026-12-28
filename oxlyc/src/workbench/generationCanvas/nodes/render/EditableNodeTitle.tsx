@@ -19,7 +19,7 @@ type Props = {
   className?: string
 }
 
-export function EditableNodeTitle({ nodeId, value, placeholder, className }: Props): JSX.Element {
+export function EditableNodeTitle({ nodeId, value, placeholder, className }: Props): React.JSX.Element {
   const { projectId, activeCanvasId } = useProjectCanvasStore.getState()
   return <InlineEditableTitle value={value} placeholder={placeholder} className={className}
     onSave={title => {
@@ -37,7 +37,7 @@ type InlineTitleProps = Omit<Props, 'nodeId'> & {
   label?: string
 }
 
-export function InlineEditableTitle({ value, placeholder, className, onSave, beginEditing, onFinish, label }: InlineTitleProps): JSX.Element {
+export function InlineEditableTitle({ value, placeholder, className, onSave, beginEditing, onFinish, label }: InlineTitleProps): React.JSX.Element {
   const { t } = useTranslation()
   const resolvedPlaceholder = placeholder ?? t('generationCommon.node.unnamed')
   const [editing, setEditing] = React.useState(false)

@@ -6,7 +6,7 @@ import type { AssetRef } from './assetTypes'
 import { ImagePreviewDialog } from '../../media/ImagePreviewDialog'
 
 // 成果与素材库复用独立的 body-portal 图片/视频预览，不依赖主画布是否挂载或可见。
-export function AssetPreviewDialog({ asset, onClose }: { asset: AssetRef; onClose: () => void }): JSX.Element | null {
+export function AssetPreviewDialog({ asset, onClose }: { asset: AssetRef; onClose: () => void }): React.JSX.Element | null {
   const { t } = useTranslation()
   const title = asset.name || ''
 

@@ -25,7 +25,7 @@ const coordinate = (index: number) => 6.2 + index * 3.27
 const grid = Array.from({ length: 49 }, (_, i) => ({ x: i % 7, y: Math.floor(i / 7) }))
   .filter(({ x, y }) => (x - 3) ** 2 + (y - 3) ** 2 <= 10.5)
 
-export function LoadingExpressionGlyph({ size, badge, active, autoplay = false }: { size: number; badge: boolean; active: boolean; autoplay?: boolean }): JSX.Element {
+export function LoadingExpressionGlyph({ size, badge, active, autoplay = false }: { size: number; badge: boolean; active: boolean; autoplay?: boolean }): React.JSX.Element {
   const preference = useWorkDotPreference()
   const { ref, animated } = useDotHover(preference.enabled && active, autoplay)
   const [order] = useState(() => [0, 1, 2, 3, ...(Math.random() < 0.5 ? [4, 5] : [5, 4])])

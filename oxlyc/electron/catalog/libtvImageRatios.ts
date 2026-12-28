@@ -1,5 +1,5 @@
 import { isJsonRecord } from '../jsonUtils'
-import { isImagePortraitRatio } from '../shared/imagePortraitRatios'
+import { isImagePortraitRatio, isRequestedImageRatio } from '../shared/imagePortraitRatios'
 
 const field = (value: unknown) => isJsonRecord(value) ? value : {}
 
@@ -13,9 +13,11 @@ export function libtvImageSizing(schema: unknown, ratio: unknown, format?: unkno
   const offers = (value: unknown) => Array.isArray(values) && values.some(item =>
     (isJsonRecord(item) ? item.value : item) === value)
   const native = offers(ratio)
-  const automatic = ratio === 'auto' || (isImagePortraitRatio(ratio) && !native && offers('auto'))
+  const passThroughRatio = isRequestedImageRatio(ratio) && (Array.isArray(raw) || isJsonRecord(raw))
+  const automatic = ratio === 'auto' || (isImagePortraitRatio(ratio) && !passThroughRatio && !native && offers('auto'))
   return {
     native,
+    passThroughRatio,
     lockResolution: !gif && automatic && field(field(properties.resolution).lockedWhen).ratio === 'auto',
     omitFrameSize: !gif && field(field(properties.frame_size).activeWhen).output_format === 'gif',
   }

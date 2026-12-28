@@ -3,10 +3,11 @@ import { useTranslation } from 'react-i18next'
 import { getDesktopBridge } from '../../../desktop/bridge'
 import { toast } from '../../../ui/toast'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
+import { legacyModelDownloadName } from './legacyFileView'
 
 // 下载结果到本地：图片/视频/素材统一一条路径——把 result.url（本地 oxlyc-local 或远端 http）另存到用户选定位置。
 // 从节点 UI 抽出成 hook，供图片浮动工具条按钮与视频浮条按钮共用（单一来源，P1）。
-// 文件名由节点标题 derive，扩展名由主进程按 url/类型补全（不在这里钉死最终名）。
+// 普通素材由主进程按 URL 补充扩展名。旧模型的签名链接可能没有后缀，需保留原格式。
 export function useResultDownload(node: GenerationCanvasNode): {
   canDownload: boolean
   downloading: boolean
@@ -28,9 +29,12 @@ export function useResultDownload(node: GenerationCanvasNode): {
         ? t('generationCommon.resultDownload.defaultVideoName')
         : t('generationCommon.resultDownload.defaultImageName'))
     const urlExt = /\.[a-z0-9]{1,5}(?:$|\?)/i.test(url) ? '' : type === 'video' ? '.mp4' : '.png'
+    const suggestedName = type === 'model3d'
+      ? legacyModelDownloadName(url, node.result?.assetName, node.title)
+      : base + urlExt
     setDownloading(true)
     void bridge.assets
-      .download({ url, suggestedName: base + urlExt })
+      .download({ url, suggestedName })
       .then((res) => {
         if (res.ok) toast(t('generationCommon.resultDownload.saved'), 'success')
         else if (!res.canceled) toast(t('generationCommon.resultDownload.failed'), 'error')
@@ -39,7 +43,7 @@ export function useResultDownload(node: GenerationCanvasNode): {
         toast(error instanceof Error ? error.message : t('generationCommon.resultDownload.failed'), 'error'),
       )
       .finally(() => setDownloading(false))
-  }, [url, type, node.title, t])
+  }, [url, type, node.title, node.result?.assetName, t])
 
   return { canDownload, downloading, download }
 }

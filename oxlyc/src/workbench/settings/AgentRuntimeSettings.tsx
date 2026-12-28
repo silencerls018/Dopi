@@ -21,7 +21,7 @@ function initialHermesUpdateChannel(): RuntimeUpdateChannel {
   }
 }
 
-export function AgentRuntimeSettings(): JSX.Element {
+export function AgentRuntimeSettings(): React.JSX.Element {
   const { t } = useTranslation()
   const [status, setStatus] = React.useState<PortableRuntimeStatus | null>(null)
   React.useEffect(() => {
@@ -37,7 +37,7 @@ export function AgentRuntimeSettings(): JSX.Element {
   return status.enabled ? <PortableAgentRuntimeSettings initial={status} /> : <LegacyAgentRuntimeSettings />
 }
 
-function LegacyAgentRuntimeSettings(): JSX.Element {
+function LegacyAgentRuntimeSettings(): React.JSX.Element {
   const { t } = useTranslation()
   const [updateChannel, setUpdateChannel] = React.useState<RuntimeUpdateChannel>(initialHermesUpdateChannel)
   const [updateTarget, setUpdateTarget] = React.useState<RuntimeUpdateTarget | null>(null)

@@ -1,10 +1,35 @@
 import type { PetNodePin } from './petNodeReference'
 
 export const PET_HANDOFF_EVENT = 'dopi:pet-handoff'
-export type CatchOrigin = { x: number; y: number; side: -1 | 1 }
+export type CatchOrigin = { x: number; y: number; side: -1 | 1; toss?: { lift: number } }
 export type PetHandoffDetail = PetNodePin & { phase: 'enter' | 'leave' | 'drop'; from?: CatchOrigin }
 
 type Point = Pick<PointerEvent, 'clientX' | 'clientY'>
+
+// A menu can reach the pet across the whole board. Use rendered rectangles
+// so camera zoom, a resized actor and app scaling share one coordinate space.
+export function menuThrowOrigin(card: DOMRect, actor: DOMRect, area: DOMRect): CatchOrigin | undefined {
+  if (!actor.width || !actor.height || !card.width || !card.height) return
+  const x = (Math.max(area.left, card.left) + Math.min(area.right, card.right)) / 2
+  const y = (Math.max(area.top, card.top) + Math.min(area.bottom, card.bottom)) / 2
+  if (x < area.left || x > area.right || y < area.top || y > area.bottom) return
+  const dx = x - (actor.left + actor.width / 2)
+  const dy = y - (actor.top + actor.height * .6)
+  const lift = Math.min(155, 36 + Math.hypot(dx, dy) * .14, Math.max(0, Math.min(y, y - dy) - area.top - 28))
+  return { x: (x - actor.left) / actor.width, y: (y - actor.top) / actor.height, side: dx > 0 ? 1 : -1,
+    toss: { lift: lift / actor.height } }
+}
+
+/** The reference has already been committed. A presentation must never pin a second time. */
+export function presentPetHandoff(actor: HTMLButtonElement, pin: PetNodePin, toss: boolean) {
+  const host = actor.closest('.workbench-generation__canvas')
+  if (!host || actor.disabled || actor.closest('[hidden], [data-carrying]') || !actor.checkVisibility({ visibilityProperty: true })) return false
+  const node = toss && host.querySelector('.generation-canvas-v2-node[data-node-id="' + CSS.escape(pin.nodeId) + '"]')
+  const from = node ? menuThrowOrigin(node.getBoundingClientRect(), actor.getBoundingClientRect(), host.getBoundingClientRect()) : undefined
+  return !actor.dispatchEvent(new CustomEvent<PetHandoffDetail>(PET_HANDOFF_EVENT, {
+    detail: { ...pin, phase: 'drop', from }, cancelable: true,
+  }))
+}
 
 // A captured pointer still targets the source card. The pet layer is inert
 // during canvas gestures, so hit-test the actor in viewport coordinates.

@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { confirmDialog } from '../../design/confirmDialogStore'
+import i18n from '../../i18n'
 import { handleCapabilityApply } from './capabilityApplyHandler'
 
 const mocks = vi.hoisted(() => ({ ready: vi.fn(), activeId: vi.fn(), read: vi.fn(), apply: vi.fn(), layout: vi.fn(), canvasId: 'canvas' }))
@@ -11,10 +13,31 @@ vi.mock('../generationCanvas/events/canvasEventEmitter', () => ({ flushProjectCa
 vi.mock('../project/projectCanvasStore', () => ({ useProjectCanvasStore: { getState: () => ({ activeCanvasId: mocks.canvasId }) } }))
 vi.mock('../creation/crewCanvasDeliveryReady', () => ({ isCrewCanvasDeliveryReady: mocks.ready }))
 vi.mock('../../desktop/bridge', () => ({ getDesktopBridge: () => ({ sceneBlocking: { inspect: scene.inspect, list: scene.list }, workspace: { ensureSceneFolder: scene.ensureFolder } }) }))
-vi.mock('../../i18n', () => ({ default: { t: (key: string) => key } }))
+vi.mock('../../design/confirmDialogStore', () => ({ confirmDialog: vi.fn() }))
 
 const snapshot = { nodes: [], edges: [], groups: [], selectedNodeIds: [] }
 beforeEach(() => { vi.clearAllMocks(); mocks.ready.mockReturnValue(true); mocks.activeId.mockReturnValue('project'); mocks.canvasId = 'canvas'; mocks.read.mockReturnValue(snapshot) })
+
+afterEach(async () => { await i18n.changeLanguage('zh-CN') })
+
+it('localizes the spend confirmation while keeping model and prompt text and rechecking the active canvas', async () => {
+  const request = { projectId: 'project', expectedCanvasId: 'canvas', modelKey: '模型 $&', prompt: '原文 {{model}} $t(common.cancel)' }
+  vi.mocked(confirmDialog).mockResolvedValueOnce(false)
+  expect(await handleCapabilityApply('canvas.assistant-confirm-generate', request)).toEqual({ confirmed: false })
+  expect(confirmDialog).toHaveBeenCalledWith(expect.objectContaining({
+    title: '确认生成', confirmLabel: '确认生成', cancelLabel: '取消',
+    message: '画布助手将使用 模型 $& 生成内容，会消耗模型额度。\n\n' + request.prompt,
+  }))
+  await i18n.changeLanguage('en')
+  vi.mocked(confirmDialog).mockImplementationOnce(async () => { mocks.canvasId = 'changed'; return true })
+  expect(await handleCapabilityApply('canvas.assistant-confirm-generate', request)).toEqual({ confirmed: false })
+  expect(confirmDialog).toHaveBeenLastCalledWith(expect.objectContaining({
+    title: 'Confirm generation', confirmLabel: 'Confirm generation', cancelLabel: 'Cancel',
+    message: 'The canvas assistant will use 模型 $& to generate content. This will spend model credits.\n\n' + request.prompt,
+  }))
+  await handleCapabilityApply('canvas.assistant-confirm-generate', request)
+  expect(confirmDialog).toHaveBeenCalledTimes(2)
+})
 
 describe('crew resume renderer readiness guard', () => {
   it('measures only newly created drafts on live apply and keeps the saved snapshot free of layout hints', async () => {

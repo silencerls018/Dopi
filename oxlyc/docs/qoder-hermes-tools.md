@@ -1,6 +1,10 @@
 # Qoder 与 Hermes 工具调用
 
-设置 → AI 与模型 → Qoder 本机文本后端：可以选择当前账号可用的模型（由 `--list-models` 读取）和 Qoder 安装文件。默认明确使用 `Auto`，不跟随 Qoder IDE 某个聊天窗口的选项；每次请求通过 `--model` 传入选定模型，保存后从下一次模型调用生效，不中断已经在跑的调用。
+画布助手的账号连接和 Hermes 的 Qoder 兼容接入都使用本机官方登录。网页提示登录成功后，Dopi 重新验证客户端账号并读取实时模型目录。仅向用户提供官方目录中可用的模型。已确认登录但目录为空、全部禁用或读取失败时，保持已登录状态并提供重新读取入口。检查客户端版本和账号不提交推理请求。
+
+独立 CLI 1.1.80 及更早版本和旧 IDE 的 worker 入口使用兼容 SDK。新版 CLI 通过官方 daemon 接口接入，账号验证和每次对话各自绑定独立进程，结束时释放。程序不会在失败后用另一套协议重放用户请求。SDK 依赖由锁文件固定，安装包不附带第三方客户端或账号。
+
+发布验证可在 Electron 主进程中用独立用户目录运行 `scripts/verify-qoder-sdk-preflight.cjs`，可传入实际安装包的 `app.asar/dist-electron` 路径。在隔离的全新用户目录中设置 `DOPI_QODER_EXPECT_SIGNED_OUT=1` 可验证明确的未登录状态。真实账号验证会比较画布与官方会话可用的模型标识，不打印账号、令牌或模型名称。模型数为零不代表可以发送消息。
 
 Windows 自动检测运行中的 Qoder / Qoder CN、安装注册表（含图标路径）、PATH 和默认目录；打开或返回设置页时自动复检，也可手动选择非默认位置的 `Qoder.exe` / `Qoder CN.exe` / `qodercli.exe`。手动选择失效时报告错误，不偷偷改用另一套安装。恢复自动检测会清除手动路径。配置保存在 OXLYC 的 `qoder-agent.json`，不修改 Qoder 本身设置。
 
@@ -27,7 +31,7 @@ Qoder 本机端点接收 Chat Completions 的 `tools`、`tool_choice` 与完整�
 
 ## 2026-10-20：BOT 状态和公开思考
 
-当前运行路径使用官方 `@qoder-ai/qoder-agent-sdk` 的 typed messages、初始化协议和账号鉴权；模型目录由 SDK 读取。上面的 CLI 参数说明属于早期实现。Hermes 仍负责工具执行和历史。
+当前运行路径使用官方 `@qoder-ai/qoder-agent-sdk` 的 typed messages、初始化协议和账号鉴权；模型目录由 SDK 读取。Hermes 仍负责工具执行和历史。
 
 SDK 的 `thinking_delta` 通过 Chat Completions `reasoning_content` 进入 Hermes 原生 `reasoning.delta` 和可折叠思考组件。完整 assistant 消息中的 thinking 只在该消息没有流式 thinking 时补发，正文和思考分别去重。仅显示模型公开返回的内容；某个模型没有返回时，不补造分析文字。
 

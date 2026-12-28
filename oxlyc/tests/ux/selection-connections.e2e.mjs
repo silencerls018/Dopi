@@ -48,7 +48,7 @@ await withProductionFixture('tests/ux/canvas-node-interactions.fixture.tsx', 'se
       canvas.setState({ selectedNodeIds: ids })
     }, { zoom, count, gap })
     await handle.waitFor()
-    await page.waitForFunction(() => !document.querySelector('[data-node-id][data-appear=true]'))
+    await page.waitForFunction(count => document.querySelectorAll('.generation-canvas-v2-node[data-node-id]').length === count, count + 1)
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   }
 

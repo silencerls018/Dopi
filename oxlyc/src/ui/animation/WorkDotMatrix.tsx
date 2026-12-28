@@ -10,7 +10,7 @@ export function WorkDotMatrix({ active = true, size = 20, preview, autoplay = fa
   autoplay?: boolean
   size?: number
   preview?: Partial<WorkDotPreference>
-}): JSX.Element {
+}): React.JSX.Element {
   const preference = useWorkDotPreference()
   const gradient = useId()
   const options = { ...preference, ...preview }

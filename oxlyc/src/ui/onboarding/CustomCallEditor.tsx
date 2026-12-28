@@ -54,7 +54,7 @@ export function CustomCallEditor({
   target: CustomCallTarget | null
   onClose: () => void
   onSaved: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const [material, setMaterial] = React.useState('')
   const [script, setScript] = React.useState('')

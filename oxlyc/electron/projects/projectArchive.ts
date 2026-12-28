@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { openAsBlob, promises as fs } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import path from 'node:path'
-import { BlobReader, TextReader, Uint8ArrayReader, ZipReader, ZipWriter, type Entry } from '@zip.js/zip.js'
+import type { ZipWriter, Entry } from '@zip.js/zip.js'
 
 // The ZIP can travel between Windows and macOS. Reject names which would
 // overwrite another file or acquire a different meaning on the receiving OS.
@@ -47,6 +47,7 @@ export async function checkedPackagePath(root: string, relative: string) {
 }
 
 async function addEntries(writer: ZipWriter<unknown>, root: string, entries: PackageEntry[]) {
+  const { BlobReader, TextReader, Uint8ArrayReader } = await import('@zip.js/zip.js')
   const names = new Map<string, string>()
   for (const entry of entries) {
     const parts = entry.relative.split('/')
@@ -88,6 +89,7 @@ export async function writeProjectArchive(projectDir: string, zipPath: string, e
   if (!path.isAbsolute(inside) && inside !== '..' && !inside.startsWith('..' + path.sep)) {
     throw new Error('请将压缩包保存在项目文件夹之外')
   }
+  const { ZipWriter } = await import('@zip.js/zip.js')
   const temporary = path.join(parent, '.dopi-' + randomUUID() + '.tmp')
   const file = await fs.open(temporary, 'wx', 0o600)
   try {
@@ -149,6 +151,7 @@ export async function extractProjectArchive(zipPath: string, stagingDir: string)
   if (!(await fs.lstat(stagingDir)).isDirectory() || (await fs.readdir(stagingDir)).length) {
     throw new Error('导入项目需要独立的空临时文件夹')
   }
+  const { ZipReader, BlobReader } = await import('@zip.js/zip.js')
   const reader = new ZipReader(new BlobReader(await openAsBlob(zipPath)), {
     useWebWorkers: false, checkSignature: true, checkOverlappingEntry: true, strictness: 'strict',
   })

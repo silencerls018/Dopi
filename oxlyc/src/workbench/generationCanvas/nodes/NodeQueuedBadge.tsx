@@ -4,7 +4,7 @@
 import { useTranslation } from 'react-i18next'
 import { SemanticDotIcon } from '../../../ui/animation/SemanticDotIcon'
 
-export function NodeQueuedBadge(): JSX.Element {
+export function NodeQueuedBadge(): React.JSX.Element {
   const { t } = useTranslation()
   return (
     <div

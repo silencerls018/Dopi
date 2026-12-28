@@ -52,8 +52,16 @@ async function relay(input: ZCodeProtocolInput, method: string, params?: unknown
   return (await response.json()).result
 }
 
+it('does not treat a reported ZCode capacity as a selectable tier', async () => {
+  const { input, deps } = fixture()
+  await expect(runZCodeCanvasTurn({ ...input, contextWindow: 1_000_000 }, deps)).rejects.toThrow('上下文档位')
+  expect(input.onPromptSubmitted).not.toHaveBeenCalled()
+})
+
 it('renews scoped tools on resume, reads only the selected Skill, and keeps the native cwd outside the project', async () => {
   const { input, deps, release } = fixture()
+  const ready = vi.fn()
+  input.onSteerReady = ready
   const turns: ZCodeProtocolInput[] = []
   const skill = path.join(root, 'skill')
   fs.mkdirSync(skill)
@@ -85,6 +93,7 @@ it('renews scoped tools on resume, reads only the selected Skill, and keeps the 
   await runZCodeCanvasTurn(input, { ...deps, run })
   expect(turns[1]).toMatchObject({ sessionId: 'session-one', cwd: turns[0].cwd, workspaceKey: turns[0].workspaceKey })
   expect(turns[1].mcpServers[0].headers).not.toEqual(turns[0].mcpServers[0].headers)
+  expect(ready).not.toHaveBeenCalled()
   expect(release).toHaveBeenCalledTimes(2)
 })
 

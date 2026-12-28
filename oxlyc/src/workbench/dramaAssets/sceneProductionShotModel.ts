@@ -1,3 +1,4 @@
+import i18n from '../../i18n'
 import { assetReferenceTagRegex, isVideoVoiceReference, videoAssetReferenceRange } from '../../../electron/shared/assetReferenceName'
 import { dramaVideoAssetDirectory, type DramaVideoAsset } from '../../../electron/shared/drama/videoAssetDirectory'
 import { isVideoLikeGenerationNodeKind } from '../generationCanvas/model/generationNodeKinds'
@@ -51,9 +52,9 @@ export function sceneProductionLists(nodes: readonly GenerationCanvasNode[]) {
 }
 
 export function sceneShotOutput(node: GenerationCanvasNode) {
-  if (node.result?.downloadStatus === 'failed') return '待找回文件'
-  if (node.result?.url) return node.result.type === 'video' ? '已有视频' : node.result.type === 'image' ? '已有图片' : '已有输出'
-  return '暂无成品'
+  if (node.result?.downloadStatus === 'failed') return i18n.t('runtime.sceneProduction.recoverFile')
+  if (node.result?.url) return node.result.type === 'video' ? i18n.t('runtime.sceneProduction.hasVideo') : node.result.type === 'image' ? i18n.t('runtime.sceneProduction.hasImage') : i18n.t('runtime.sceneProduction.hasOutput')
+  return i18n.t('runtime.sceneProduction.noOutput')
 }
 
 /** Unknown authored tags also need a row when the library has no matching media yet. */
@@ -91,9 +92,10 @@ export function makeShotDirectory(doc: LibraryDocument, projectId: string) {
 }
 
 export function sceneShotReferences(node: GenerationCanvasNode, nodes: GenerationCanvasNode[], edges: GenerationCanvasEdge[],
-  canvas: ProjectGenerationCanvasEntry, canvases: ProjectGenerationCanvasEntry[], sceneId: string, directory: ReturnType<typeof makeShotDirectory>) {
+  canvas: ProjectGenerationCanvasEntry, canvases: ProjectGenerationCanvasEntry[], sceneId: string, directory: ReturnType<typeof makeShotDirectory>,
+  lng = i18n.language) {
   const candidates = buildProjectReferenceCandidates({ projectId: directory.projectId, activeCanvasId: canvas.id, targetNodeId: node.id, currentNodes: nodes,
-    canvases, projectAssets: directory.projectAssets, projectAssetsLabel: '全剧资产' })
+    canvases, projectAssets: directory.projectAssets, projectAssetsLabel: i18n.t('runtime.sceneProduction.projectAssets', { lng }) })
   const looks = sceneCharacterLooks(directory.cards, canvas.id, sceneId)
   const intents = addMissingMentions(node.prompt || '', manualReferenceIntents(node, nodes, edges, candidates, looks,
     directory.projectId, canvas.id, canvases, 'production'), directory.cards)
@@ -114,7 +116,7 @@ export function sceneShotReferences(node: GenerationCanvasNode, nodes: Generatio
   for (const edge of incoming) {
     const source = sources.get(edge.source)
     if (source && !refs.some(ref => ref.source?.id === source.id)) {
-      refs.push({ slot: '画布连线', source, url: source.result?.url || null, status: 'edge' })
+      refs.push({ slot: i18n.t('runtime.sceneProduction.canvasLink', { lng }), source, url: source.result?.url || null, status: 'edge' })
     }
   }
   const archetype = archetypeForNode(node)

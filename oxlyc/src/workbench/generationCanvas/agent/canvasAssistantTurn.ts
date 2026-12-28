@@ -1,3 +1,4 @@
+import { chatText } from '../../../../electron/shared/canvasChatCopy'
 import { create } from 'zustand'
 import type { CanvasQueuedMessage } from '../../../../electron/shared/canvasAssistantQueue'
 import type { NativeCanvasSteer } from '../../../../electron/shared/nativeCanvas'
@@ -24,7 +25,7 @@ export type CanvasAssistantTurn = {
   hermesModel?: CanvasQueuedMessage['hermesModel']
   flushReply?: () => void
   cancel: (reason?: string) => void
-  prepareFollowup: (row: CanvasQueuedMessage) => () => void
+  prepareFollowup: (row: CanvasQueuedMessage, interrupted?: boolean) => () => void
 }
 
 type ConnectionDetails = { status: string; steer: NativeCanvasSteer | null; steerMode?: 'interrupt' }
@@ -49,9 +50,9 @@ export function startCanvasAssistantTurn(turn: CanvasAssistantTurn, status: stri
   const stopWatchingCanvas = useProjectCanvasStore.subscribe((state, previous) => {
     if (state.projectId !== turn.projectId || previous.projectId !== turn.projectId || state.canvases === previous.canvases) return
     if (turn.operationCanvasId && !state.canvases.some(canvas => canvas.id === turn.operationCanvasId)) {
-      turn.cancel('目标画布已被移除，Dopi 已停止后续操作。请重新选择画布。')
+      turn.cancel(chatText('目标画布已被移除，Dopi 已停止后续操作。请重新选择画布。', 'Target canvas removed. Dopi stopped further actions. Choose another canvas.'))
     } else if (!state.canvases.some(canvas => canvas.id === turn.canvasId) && previous.canvases.some(canvas => canvas.id === turn.canvasId)) {
-      turn.cancel('发起这次请求的场次已删除，助手已停止后续操作。')
+      turn.cancel(chatText('发起这次请求的场次已删除，助手已停止后续操作。', 'The original scene was deleted. The assistant stopped further actions.'))
     }
   })
   useCanvasAssistantTurn.setState(state => ({ connections: new Map(state.connections).set(key, { turn, status, steer: null }) }))
@@ -69,7 +70,7 @@ export function startCanvasAssistantTurn(turn: CanvasAssistantTurn, status: stri
 
 export function cancelRemovedProjectCanvasTurns(projectId: string) {
   for (const { turn } of useCanvasAssistantTurn.getState().connections.values()) {
-    if (turn.projectId === projectId) turn.cancel('发起这次请求的项目已移除。')
+    if (turn.projectId === projectId) turn.cancel(chatText('发起这次请求的项目已移除。', 'The original project was removed.'))
   }
 }
 

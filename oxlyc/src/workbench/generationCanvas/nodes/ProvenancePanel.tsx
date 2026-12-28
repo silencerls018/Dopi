@@ -29,7 +29,7 @@ function copyToClipboard(text: string): void {
   }
 }
 
-export default function ProvenancePanel({ node, open, onClose }: Props): JSX.Element | null {
+export default function ProvenancePanel({ node, open, onClose }: Props): React.JSX.Element | null {
   const { t, i18n } = useTranslation()
   if (!open) return null
   const provenance = node.result?.provenance
@@ -154,7 +154,7 @@ function ProvenanceRow({
   value: string
   mono?: boolean
   small?: boolean
-}): JSX.Element {
+}): React.JSX.Element {
   return (
     <div className="flex items-baseline gap-3">
       <div className={cn('text-oxlyc-ink-40 shrink-0 w-[80px] text-micro')}>{label}</div>

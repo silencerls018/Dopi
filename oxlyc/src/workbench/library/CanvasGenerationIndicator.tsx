@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { useGenerationQueueStore } from '../generationCanvas/runner/generationQueueStore'
 import { useCanvasHasLiveRun } from '../generationCanvas/store/liveNodeRuns'
 
-export function CanvasGenerationIndicator({ projectId, canvasId }: { projectId: string; canvasId: string }): JSX.Element | null {
+export function CanvasGenerationIndicator({ projectId, canvasId }: { projectId: string; canvasId: string }): React.JSX.Element | null {
   const { t } = useTranslation()
   const live = useCanvasHasLiveRun(projectId, canvasId)
   const queued = useGenerationQueueStore(state => state.entries.some(entry => {

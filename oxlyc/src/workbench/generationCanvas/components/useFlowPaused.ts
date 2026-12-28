@@ -8,8 +8,13 @@ function subscribeMotion(notify: () => void) {
   return () => query?.removeEventListener('change', notify)
 }
 
-export function useFlowPaused() {
+export function useFlowPauseReason() {
   const performanceMode = useCanvasPerformanceStore(s => s.enabled)
   const reduced = useSyncExternalStore(subscribeMotion, () => Boolean(reduceMotion()?.matches), () => false)
-  return performanceMode || reduced
+  if (reduced) return performanceMode ? 'both' : 'system'
+  return performanceMode ? 'performance' : null
+}
+
+export function useFlowPaused() {
+  return useFlowPauseReason() !== null
 }

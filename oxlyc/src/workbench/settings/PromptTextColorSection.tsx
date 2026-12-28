@@ -31,7 +31,7 @@ const colorPairs = [
   { id: 'grove', shot: promptToneColor('atmosphere'), dialogue: promptToneColor('blocking') },
 ] as const
 
-function PromptColorStarter(): JSX.Element {
+function PromptColorStarter(): React.JSX.Element {
   const { t, i18n } = useTranslation()
   const [pair, setPair] = React.useState<(typeof colorPairs)[number]>(colorPairs[0])
   const english = i18n.language === 'en'
@@ -64,7 +64,7 @@ function PromptColorStarter(): JSX.Element {
   )
 }
 
-function RuleColorPicker({ rule, onChange }: { rule: PromptTextColorRule; onChange: (color: string) => void }): JSX.Element {
+function RuleColorPicker({ rule, onChange }: { rule: PromptTextColorRule; onChange: (color: string) => void }): React.JSX.Element {
   const { t } = useTranslation()
   const customInputRef = React.useRef<HTMLInputElement>(null)
   const isPreset = PROMPT_TEXT_COLOR_PRESETS.includes(rule.color.toLowerCase())
@@ -113,7 +113,7 @@ function RuleColorPicker({ rule, onChange }: { rule: PromptTextColorRule; onChan
   )
 }
 
-function PreviewText({ text, rules, showCount = false }: { text: string; rules: readonly PromptTextColorRule[]; showCount?: boolean }): JSX.Element {
+function PreviewText({ text, rules, showCount = false }: { text: string; rules: readonly PromptTextColorRule[]; showCount?: boolean }): React.JSX.Element {
   const { t } = useTranslation()
   const ranges = React.useMemo(() => findPromptTextColorRanges(text, rules), [rules, text])
   const content: React.ReactNode[] = []
@@ -138,7 +138,7 @@ function SmallSwitch({
   checked: boolean
   label: string
   onChange: (checked: boolean) => void
-}): JSX.Element {
+}): React.JSX.Element {
   return (
     <label className="flex items-center gap-2 text-caption text-oxlyc-ink-60">
       <DesignSwitch checked={checked} size="sm" onChange={(event) => onChange(event.currentTarget.checked)} />
@@ -147,7 +147,7 @@ function SmallSwitch({
   )
 }
 
-export function PromptTextColorSection(): JSX.Element {
+export function PromptTextColorSection(): React.JSX.Element {
   const { t } = useTranslation()
   const rules = usePromptTextColorRules()
   const [advanced, setAdvanced] = React.useState(false)

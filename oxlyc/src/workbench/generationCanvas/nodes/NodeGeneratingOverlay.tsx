@@ -7,7 +7,7 @@ import { useComfyuiPreviewStore } from '../store/comfyuiPreviewStore'
 import { requestComfyuiCancel } from '../runner/comfyuiTaskControl'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 
-export function NodeGeneratingOverlay({ node }: { node: GenerationCanvasNode }): JSX.Element {
+export function NodeGeneratingOverlay({ node }: { node: GenerationCanvasNode }): React.JSX.Element {
   const downloading = node.progress?.phase === 'downloading' ? node.progress : null
   const comfyLive =
     node.progress?.phase === 'comfyui-node' || node.progress?.phase === 'comfyui-queued'

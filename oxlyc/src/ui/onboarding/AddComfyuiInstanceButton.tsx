@@ -21,7 +21,7 @@ function slugFromName(name: string): string {
   return slug || `n${Date.now().toString(36)}`
 }
 
-export function AddComfyuiInstanceButton({ onAdded }: { onAdded: () => void }): JSX.Element {
+export function AddComfyuiInstanceButton({ onAdded }: { onAdded: () => void }): React.JSX.Element {
   const { t } = useTranslation()
   const [open, setOpen] = React.useState(false)
   const [name, setName] = React.useState('')

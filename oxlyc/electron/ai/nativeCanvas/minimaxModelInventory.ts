@@ -4,15 +4,23 @@ import os from 'node:os';
 import path from 'node:path';
 import { readJsonFile, writeJsonFileAtomic } from '../../jsonFile';
 import { getSettingsRoot } from '../../settings/settingsRoot';
+import { canvasContextWindow } from '../../shared/canvasContextWindow';
 import type { NativeCanvasModels, NativeCanvasModel } from '../../shared/nativeCanvas';
 import type { RpcLaunch } from '../codexAgent/rpcClient';
 import { buildNativeAccountEnv, nativeAccountNetworkKey } from '../nativeAccountNetwork';
 import { MiniMaxCanvasRpc, assertMiniMaxCapabilities, authenticateMiniMax, initializeMiniMax, miniMaxConfig,
-  miniMaxError, miniMaxObject, miniMaxOptions, resolveMiniMaxCanvasEntry, type MiniMaxJson } from './minimaxAcp';
+  miniMaxError, MiniMaxLoginRequired, miniMaxObject, miniMaxOptions, resolveMiniMaxCanvasEntry, type MiniMaxJson } from './minimaxAcp';
 import { reasoningLevels } from './reasoning';
 
 /** ACP model values encode provider/model/variant. They are opaque: do not normalize or filter by brand. */
 export const miniMaxModelOptions = (session: MiniMaxJson): Array<{ value: string; name: string }> => miniMaxOptions(miniMaxConfig(session, 'model'));
+
+/** MCode uses canonical decimal strings as ACP option IDs, and display labels such as "1M". */
+export function miniMaxContextWindow(session: MiniMaxJson) {
+  const config = miniMaxConfig(session, 'contextWindow');
+  const tokens = (value: unknown) => typeof value === 'string' && /^[1-9]\d*$/.test(value) ? Number(value) : undefined;
+  return canvasContextWindow(miniMaxOptions(config).map(option => tokens(option.value)), tokens(config?.currentValue));
+}
 
 // From 0.7.10 MCode keeps unused session/new IDs in memory, including model/effort changes.
 // Older releases persist the ID. Resume only the metadata session DOPI created for this profile.
@@ -75,6 +83,7 @@ export function createMiniMaxCanvasModelInventory(dependencies: { resolveEntry?:
         const defaultModel = miniMaxConfig(session, 'model')?.currentValue;
         const models: NativeCanvasModel[] = [];
         let incomplete = false;
+        let authenticationFailures = 0;
         for (const model of miniMaxModelOptions(session)) {
           // Model/effort are session-scoped in official ACP. Never set the process/global permissionMode here.
           // Read each echo afresh: a failed native configuration request may have partially changed its session.
@@ -82,24 +91,28 @@ export function createMiniMaxCanvasModelInventory(dependencies: { resolveEntry?:
           try {
             selected = await connection.request('session/set_config_option', { sessionId: ownedSession, configId: 'model', value: model.value });
             if (miniMaxConfig(selected, 'model')?.currentValue !== model.value) throw new Error('模型配置未确认');
-          } catch {
+          } catch (error) {
+            if (error instanceof MiniMaxLoginRequired) authenticationFailures++;
             incomplete = true;
-            models.push({ id: model.value, name: model.name, isDefault: model.value === defaultModel });
+            models.push({ id: model.value, name: model.name, isDefault: model.value === defaultModel,
+              unavailableReason: 'MiniMax Code 未确认此模型，请刷新模型列表后重试。' });
             continue;
           }
           const thought = miniMaxConfig(selected, 'thinkingEffort');
           const levels = reasoningLevels(miniMaxOptions(thought).map(option => option.value));
           models.push({ id: model.value, name: model.name, isDefault: model.value === defaultModel,
+            ...miniMaxContextWindow(selected),
             ...(levels ? { reasoningEfforts: levels, ...(typeof thought?.currentValue === 'string' && levels.includes(thought.currentValue)
               ? { defaultReasoningEffort: thought.currentValue } : {}) } : {}) });
         }
-        if (!models.length) throw new Error('MiniMax Code ACP 未提供可用模型');
+        if (!models.length) return { installed: true, loggedIn: true, models, message: 'MiniMax Code 已登录，但未返回可用模型。请检查账号地区和模型权限后重试。' };
+        if (authenticationFailures === models.length) throw new MiniMaxLoginRequired();
         if (typeof defaultModel === 'string' && models.at(-1)?.id !== defaultModel) {
           try { await connection.request('session/set_config_option', { sessionId: ownedSession, configId: 'model', value: defaultModel }); }
           catch { incomplete = true; }
         }
         return { installed: true, loggedIn: true, message: '', capabilityNote: '沿用 MiniMax CLI 已配置的扩展，画布选择的 Skill 仅用于本轮。'
-          + (incomplete ? '部分模型的推理选项未能读取，可刷新重试。' : ''), models };
+          + (incomplete ? '部分模型的配置未能确认，可刷新重试。' : ''), models };
       } catch (error) {
         return { installed: true, loggedIn: false, message: miniMaxError(error).message, models: [] };
       } finally {
@@ -117,7 +130,7 @@ export function createMiniMaxCanvasModelInventory(dependencies: { resolveEntry?:
     pending = { key, value: request };
     try {
       const value = await request;
-      if (value.loggedIn) cached = { key, until: Date.now() + 5 * 60_000, value }; else cached = undefined;
+      if (value.loggedIn && value.models.some(model => !model.unavailableReason)) cached = { key, until: Date.now() + 5 * 60_000, value }; else cached = undefined;
       return structuredClone(value);
     } finally { if (pending?.value === request) pending = undefined; }
   };

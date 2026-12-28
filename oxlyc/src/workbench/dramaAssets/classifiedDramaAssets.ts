@@ -181,7 +181,12 @@ export function placeCategoryCards(entry: Entry, cards: readonly DramaVideoAsset
     dramaCategoryLinks: [...links.values()] }
 }
 
-export async function syncClassifiedDramaAssets(projectId: string, directory: readonly DramaVideoAsset[], cancelled: () => boolean) {
+export async function syncClassifiedDramaAssets(
+  projectId: string,
+  directory: readonly DramaVideoAsset[],
+  cancelled: () => boolean,
+  previouslyPublished?: ReadonlySet<string>,
+) {
   const cards = directory.filter(card => card.fromBreakdown && !card.sourceAssetId)
   if (!cards.length) return
   const project = useProjectCanvasStore.getState()
@@ -227,6 +232,7 @@ export async function syncClassifiedDramaAssets(projectId: string, directory: re
   // publications absent from this window's cache, so exclude only confirmed deletions.
   const deleted = new Set(doc?.library.assets.filter(asset => asset.userDeleted).map(asset => asset.id))
   const prompts = new Map(doc?.library.assets.map(asset => [asset.id, asset.prompt]))
+  const sceneCreations: { canvasId: string; nodeIds: string[] }[] = []
   let changed = false
   const canvases = live.canvases.map(canvas => {
     const selected = byCanvas.get(canvas.id)?.filter(card => !deleted.has(card.id))
@@ -236,11 +242,25 @@ export async function syncClassifiedDramaAssets(projectId: string, directory: re
     const after = placeCategoryCards(current, selected, projectId, copies, prompts)
     if (current === after) return canvas
     changed = true
-    if (visible) useGenerationCanvasStore.setState({ nodes: after.snapshot.nodes })
+    // Placement also updates existing templates and repairs missing links. Only
+    // freshly appended nodes from this publication are new to the user.
+    const nodeIds: string[] = []
+    if (previouslyPublished) {
+      for (const node of after.snapshot.nodes.slice(current.snapshot.nodes.length)) {
+        const assetId = node.meta?.dramaAssetId
+        if (typeof assetId === 'string' && !previouslyPublished.has(assetId)) nodeIds.push(node.id)
+      }
+    }
+    if (visible) {
+      useGenerationCanvasStore.setState({
+        nodes: after.snapshot.nodes,
+        ...(nodeIds.length && { transientCreatedNodeIds: nodeIds }),
+      })
+    } else if (nodeIds.length) sceneCreations.push({ canvasId: canvas.id, nodeIds })
     return after
   })
   if (changed) {
-    useProjectCanvasStore.setState({ canvases })
+    useProjectCanvasStore.setState({ canvases, ...(sceneCreations.length && { transientSceneCreations: sceneCreations }) })
     editor.commitPersistedChange()
   }
 }

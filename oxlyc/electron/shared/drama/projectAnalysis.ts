@@ -28,6 +28,7 @@ export type ProjectAnalysisSummary = {
   promptFile?: import("./promptMarkdown").DramaPromptFile;
 };
 export type AnalysisDetail = ProjectAnalysisSummary & {
+  isWhole?: boolean;
   script: string;
   raw: Record<string, unknown> | null;
   source?: DramaSkillSource;

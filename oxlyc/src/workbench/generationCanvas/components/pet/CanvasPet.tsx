@@ -7,6 +7,8 @@ import { useCanvasPerformanceStore } from '../../../../media/canvasPerformanceSt
 import { useGenerationCanvasStore } from '../../store/generationCanvasStore'
 import { PetSprite } from './PetSprite'
 import { PetBowGuide } from './PetBowGuide'
+import { PetShoe, PetSoundSwitch } from './PetShoeArt'
+import { PetTaskShortcut } from './PetTaskShortcut'
 import { IncomingHint, OpenHands } from './PetCatchFlight'
 import { PetPastime } from './PetPastime'
 import { PetToyFloor, PetToyHands } from './PetToyFloor'
@@ -43,7 +45,7 @@ import type { Drawing, Choice } from './petPost'
 import { usePetExpression } from './usePetExpression'
 import type { PetMood } from './petChat'
 import { petCueLabel, petWorkLabel, petWorking, type PetWorkCue, type PetWorkPhase } from './petWork'
-import { setCanvasPetEnabled, useCanvasPetScale, usePuppyCaged } from './petPreference'
+import { setCanvasPetEnabled, useCanvasPetScale, usePetHandoffEffect, usePuppyCaged } from './petPreference'
 import { GardenPuppy } from './GardenPuppy'
 import { PuppySprite } from './PuppySprite'
 import { PuppyCage } from './PuppyCage'
@@ -85,13 +87,13 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
   const actor = React.useRef<HTMLButtonElement>(null)
   const garden = React.useRef<HTMLButtonElement>(null)
   const menu = React.useRef<HTMLDivElement>(null)
-  const controller = React.useRef<ReturnType<typeof startPetLife>>()
+  const controller = React.useRef<ReturnType<typeof startPetLife>>(undefined)
   const preferredScale = useCanvasPetScale()
   const [size, setSize] = React.useState(PET_SIZE)
   const puppyCaged = usePuppyCaged()
   const [puppyPresent, setPuppyPresent] = React.useState(false)
-  const puppy = React.useRef<PuppyEvents>()
-  const kittenScene = React.useRef<ReturnType<typeof startKittenLife>>()
+  const puppy = React.useRef<PuppyEvents>(undefined)
+  const kittenScene = React.useRef<ReturnType<typeof startKittenLife>>(undefined)
   const owner = React.useCallback(() => controller.current?.friend, [])
   const onTickle = React.useCallback(() => controller.current?.tickle(), [])
   const rig = React.useRef<PetRigInput>({})
@@ -106,6 +108,8 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
   const [wiring, previewWire] = React.useState<PetWire>()
   const held = pin?.wireSide ? undefined : pin?.nodeId ?? draftDocument
   const wire = wiring ?? (pin?.wireSide ? pin : undefined)
+  const handoffEffect = usePetHandoffEffect()
+  const showAntenna = !!wiring || !pin?.petMenu || handoffEffect === 'wire'
   const linked = useGenerationCanvasStore(state => !!wire && state.nodes.some(node => node.id === wire.nodeId))
   const resting = (!frame.work && frame.pose === 'idle') || (!!(held || linked) && frame.work === 'idle')
   const { expression: reaction, recordPetCatch, activeDrop, catchingCard, flight } =
@@ -122,17 +126,17 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
   // A running tool may finish after the user has explicitly detached its source.
   // A dropped document and a wire both prevent reuse from chat history.
   // A one-turn handoff can still show its working ribbon while the pin is present.
-  const ribbonNodeId = linked ? wire?.nodeId
+  const ribbonNodeId = linked ? (showAntenna ? wire?.nodeId : undefined)
     : working && (!turn?.fromWire || held === script.nodeId) ? script.nodeId : undefined
   const ribbonSide = linked ? wire?.wireSide : undefined
-  const lastRibbon = React.useRef<PetNodePin>()
+  const lastRibbon = React.useRef<PetNodePin>(undefined)
   React.useLayoutEffect(() => {
     if (ribbonNodeId) lastRibbon.current = { nodeId: ribbonNodeId, wireSide: ribbonSide }
   }, [ribbonNodeId, ribbonSide])
   // Preserve the last anchor while the shared effect reels in the ribbon.
   const source = ribbonNodeId ? { nodeId: ribbonNodeId, wireSide: ribbonSide } : lastRibbon.current
   const { aside, onTug, onStar } = useScriptAside(host, actor, memory, en,
-    working ? script.key : linked ? wire?.nodeId : undefined, working)
+    working ? script.key : ribbonNodeId, working)
   const star = React.useRef<HTMLButtonElement>(null)
   const showStar = working && !blocked && !script.pending
   React.useLayoutEffect(() => {
@@ -155,7 +159,7 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
   const canRead = !chatting && !onDuty && !offering && !held
   const summonHint = !puppyPresent ? copy.puppySpace : puppyCaged ? copy.unlockPuppy
     : !canRead || wire || art.preparing || script.pending ? copy.puppyBusy : undefined
-  const plasma = usePetPlasma(actor, frame, !!host && canRead && !blocked && !crowded &&
+  const plasma = usePetPlasma(actor, frame, !!host && canRead && !blocked && !crowded && !frame.shoe && !carrying &&
     !reaction && !wire && !script.pending && !art.preparing && !toy && !floor)
   const expression = wiring ? 'wink' : catchingCard ? reaction : working && !blocked ? undefined : plasma.sprite ?? reaction
   const mailTitle = en ? 'Garden mail and sketchbook' : '花圃来信和画册'
@@ -190,12 +194,18 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
     const target = actor.current
     onActor(target)
     const receive = (event: Event) => {
-      const { nodeId, phase, wireSide, from } = (event as CustomEvent<PetHandoffDetail>).detail
+      const { nodeId, phase, wireSide, from, petMenu } = (event as CustomEvent<PetHandoffDetail>).detail
       if (wireSide) previewWire(phase === 'enter' ? { nodeId, wireSide } : undefined)
       else offer(phase === 'enter')
       if (phase !== 'drop') return
       event.preventDefault()
+      life.closeMenu()
       life.handed()
+      if (petMenu) {
+        onOpen(target)
+        if (from) recordPetCatch(nodeId, from, nodeId)
+        return
+      }
       const receipt = onOpen(target, { nodeId, wireSide })
       if (!wireSide && receipt !== false) recordPetCatch(nodeId, from, receipt?.extraFor)
     }
@@ -271,7 +281,8 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
     {host && script.delivery.runId && <PetScriptTray key={script.delivery.runId} host={host} projectId={projectId}
       delivery={script.delivery} landed={script.landed} en={en} nodeId={script.nodeId} />}
     {host && createPortal(<div ref={layer} data-pet-layer="" data-offered={offering || undefined} data-wiring={wiring?.nodeId} data-playing={!!frame.menu}
-      data-lightweight={lightweight || undefined} data-holding={!!held || undefined} className="canvas-pet-layer">
+      data-lightweight={lightweight || undefined} data-holding={!!held || undefined} data-tossing={!!flight?.toss || undefined}
+      className="canvas-pet-layer">
       {toy && <PetToss {...toy} />}
       <button ref={garden} type="button" data-pet-garden="" title={copy.garden} aria-label={copy.garden}
         onClick={() => play('home')} style={{ backgroundImage: `url("${gardenImage}")` }}>
@@ -291,6 +302,7 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
       <button ref={actor} type="button" data-canvas-pet="" data-pet-pose={pose} data-pet-work={phase} data-pet-cue={cue}
         data-puppy-beat={frame.puppyBeat} data-pet-celebrating={frame.celebrating}
         data-romp-beat={frame.romp?.beat}
+        data-pet-duet={frame.duet || undefined}
         data-static-ready={plasma.sparkReady || undefined} data-kitten-ready={plasma.kittenReady || undefined}
         data-plasma-pose={plasma.pose}
         data-pet-script={working || undefined} data-pet-linked={linked && !wiring ? wire?.nodeId : undefined}
@@ -307,6 +319,7 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
         data-pet-grip={visit?.phase ? visit.id : undefined} data-pet-catching={catchingCard?.id}
         data-chatting={chatting || undefined} data-hide-edge={frame.edge} data-pet-running={frame.running || undefined}
         data-carrying={carrying ? 'true' : undefined}
+        data-pet-shoe={frame.shoe?.pose}
         data-left={(!plasma.pose && !expression && frame.left) || undefined}
         aria-label={copy.open + ' · ' + PET_NAME} aria-description={copy.hint} aria-expanded={!!frame.menu || chatting}
         onClick={event => {
@@ -326,12 +339,12 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
             (pose === 'idle' || pose === 'walk')} />}
           {visit ? <PetPeek frame={visit} /> : frame.peek && frame.edge && !expression && !carrying ?
             <PetHideAndSeek edge={frame.edge} phase={frame.peek} caught={pose === 'tease'} /> : <span className="pet-character">
-            {knock ? <span className="pet-knocking" aria-hidden="true">
+            {frame.shoe ? <PetShoe {...frame.shoe} /> : knock ? <span className="pet-knocking" aria-hidden="true">
               <i /><i /><PetBowGuide />
             </span> : <PetSprite pose={pose === 'sleep' ? 'bunnyNap' : pose} size={PET_SIZE}
               work={drawing} rig={lightweight ? undefined : rig.current} />}
             {plasma.ready && <PetPlasmaReaction pose={plasma.pose} />}
-            {offering && <OpenHands />}
+            {(offering || flight?.toss) && <OpenHands />}
             {frame.romp?.effect && <PetRompArt effect={frame.romp.effect} animal={frame.romp.animal} />}
             {drawing && !lightweight && !script.landing && <PetWorkAccent action={drawing.action} outfit={drawing.outfit} />}
             {playing && inHands && <PetToyHands item={inHands} />}
@@ -391,6 +404,7 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
         onBlur={e => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) controller.current?.closeMenu() }}>
         <div className="pet-actions__title">
           <strong>{PET_NAME}</strong>
+          <PetSoundSwitch en={en} />
           {canRead && <button type="button" className="pet-mail-shortcut" title={mailTitle} aria-label={mailTitle}
             onClick={() => controller.current?.openLetter(art.bookmark)}><Postmark /></button>}
           <button type="button" aria-label={copy.close}
@@ -414,6 +428,7 @@ export default function CanvasPet({ projectId, canvasId, turn, draftDocument, on
             {copy.summon}
           </button>
         </div>
+        <PetTaskShortcut en={en} close={closePaper} />
         <div className="pet-actions__tip">{summonHint ?? copy.howTo}</div>
         <div className="pet-actions__footer">
           <button type="button" disabled={garden.current?.hidden} data-pet-action="home" onClick={() => play('home')}>

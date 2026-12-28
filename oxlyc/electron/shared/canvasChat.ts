@@ -35,6 +35,8 @@ export type CanvasChatActivity = {
   scriptReceipt?: CanvasScriptReceipt
   dramaTaskId?: string
   dramaPublished?: true
+  /** The verified missing-image link only opens a fresh preview for this project. */
+  dramaMissingProjectId?: string
   promptPreview?: true
   promptReceipts?: PromptReceipt[]
   cardPromptSaved?: true
@@ -272,6 +274,8 @@ export function sanitizeCanvasChatActivities(value: unknown): CanvasChatActivity
       ...(pendingGeneration && { pendingGeneration }),
       ...(row.toolName === DRAMA_ANALYSIS_TOOL && row.status === 'done' && isDramaTaskId(row.dramaTaskId)
         && row.dramaPublished === true && { dramaPublished: true }),
+      ...(row.toolName === DRAMA_ANALYSIS_TOOL && row.status === 'done' && !row.kind && identity(row.dramaMissingProjectId)
+        && { dramaMissingProjectId: row.dramaMissingProjectId }),
       ...(row.toolName === ASSET_PROMPT_REWRITE_TOOL && row.status === 'done' && row.promptPreview === true && { promptPreview: true }),
       ...(promptReceipts && { promptReceipts }),
       ...(row.toolName === ASSET_PROMPT_REWRITE_TOOL && row.status === 'done' && row.cardPromptSaved === true && { cardPromptSaved: true }),

@@ -135,6 +135,43 @@ it('asks before choosing a tied target or expanding a layout into deletion or ge
   }
 })
 
+it('continues the drafting task across actual host writes, temporary edits and retries', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-draft-session-'))
+  vi.stubEnv('OXLYC_PROJECTS_DIR', path.join(tmp, 'projects'))
+  vi.stubEnv('OXLYC_SETTINGS_DIR', path.join(tmp, 'settings'))
+  vi.stubEnv('OXLYC_CAPABILITY_DIR', path.join(tmp, 'caps'))
+  let release: (() => void) | undefined
+  try {
+    const { createNamedProject } = await import('./core')
+    const project = createNamedProject('连续写稿')
+    ensureToken()
+    server = await startMcpHttpServer()
+    const scope = { projectId: project.id, canvasId: 'legacy', threadId: 'draft-session', agent: 'codex' }
+    const token = canvasScopeToken(scope)
+    const events: CanvasChatActivity[] = []
+    const message = '分批新建视频节点，微调前两场切点，最后把第三场也写完'
+    release = beginCanvasAssistantTurn({ ...scope, message }, event => events.push(event))
+    const call = async (name: string, args: Record<string, unknown>) => canvasReply(await canvasToolCall(token, name, args))
+    const add = (title: string) => call('oxlyc_add_nodes', { nodes: [{ kind: 'video', title, prompt: '远景' }] })
+    await reviewRequest(token, '分批新建视频节点', '全剧草稿', ['create'])
+    const a = (await add('第一场')).ids[0]
+    const b = (await add('第二场')).ids[0]
+    await reviewRequest(token, '微调前两场切点', '前两场', ['edit'], false, [a, b])
+    expect(await call('oxlyc_set_node_prompt', { nodeId: a, prompt: '近景' })).toMatchObject({ changed: true })
+    const c = (await add('第三场')).ids[0]
+    expect(await call('oxlyc_set_node_prompt', { nodeId: c, prompt: '特写' })).toMatchObject({ changed: true })
+    const { nodes } = await call('oxlyc_read_canvas', {})
+    expect(nodes.map((node: {id: string}) => node.id)).toEqual([a, b, c])
+    expect(events.filter(event => event.status === 'error' || event.question)).toEqual([])
+  } finally {
+    release?.()
+    await server?.close()
+    server = null
+    vi.unstubAllEnvs()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
 it('keeps a Hermes whole-canvas workflow in the reviewed project, including empty nodes and repeat requests', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-workflow-'))
   vi.stubEnv('OXLYC_PROJECTS_DIR', path.join(tmp, 'projects'))
@@ -325,7 +362,7 @@ it('resumes a confirmed A/B plan correction after repeated denials without marki
   }
 })
 
-it('asks which writer to use for an attached Word script and resumes its breakdown with the selected package on the next turn', async () => {
+it('asks when the chosen writer disappears and resumes an attached Word script with the new package on the next turn', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-drama-writer-'))
   vi.stubEnv('OXLYC_PROJECTS_DIR', path.join(tmp, 'projects'))
   vi.stubEnv('OXLYC_SETTINGS_DIR', path.join(tmp, 'settings'))
@@ -354,6 +391,11 @@ it('asks which writer to use for an attached Word script and resumes its breakdo
     for (const name of ['ink', 'film']) {
       fs.writeFileSync(path.join(writers, name + '.md'), '---\nname: ' + name + '\ndescription: Test writer\n---\nRules for ' + name)
     }
+    const { setProjectPromptSkill } = await import('../dramaAssets/writingSettings')
+    const oldWriter = path.join(writers, 'retired.md')
+    fs.writeFileSync(oldWriter, '# Retired writer\nold rules')
+    setProjectPromptSkill(root, project.id, listDirectoryWritingSkills().find(row => row.fileName === 'retired.md')!.id)
+    fs.unlinkSync(oldWriter)
     ensureToken()
     server = await startMcpHttpServer()
     const url = 'http://127.0.0.1:' + server.port + '/mcp/canvas'

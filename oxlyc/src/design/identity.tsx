@@ -54,7 +54,7 @@ const DOT_WORDMARK: Record<string, readonly string[]> = {
   c: ['111', '100', '100', '100', '111'],
 }
 
-function DotMatrixText({ text, className }: { text: string; className?: string }): JSX.Element {
+function DotMatrixText({ text, className }: { text: string; className?: string }): React.JSX.Element {
   const letters = [...text].map((letter) => DOT_WORDMARK[letter] ? letter : letter.toLowerCase()).filter((letter) => DOT_WORDMARK[letter])
   const viewBoxWidth = Math.max(1, letters.length * 15 + 1)
   return (
@@ -85,7 +85,7 @@ function DotMatrixText({ text, className }: { text: string; className?: string }
 
 
 /** Six rows give the lowercase p its descender below the other letters. */
-export function OxlycWordmark({ fontSize, className, ...rest }: OxlycWordmarkProps): JSX.Element {
+export function OxlycWordmark({ fontSize, className, ...rest }: OxlycWordmarkProps): React.JSX.Element {
   const { t } = useTranslation()
   const letters = ['D', 'o', 'p', 'i'] as const
   return (
@@ -116,7 +116,7 @@ export function OxlycWordmark({ fontSize, className, ...rest }: OxlycWordmarkPro
   )
 }
 
-export function OxlycBrand({ markSize = 26, wordSize = 17, className }: OxlycBrandProps): JSX.Element {
+export function OxlycBrand({ markSize = 26, wordSize = 17, className }: OxlycBrandProps): React.JSX.Element {
   const { t } = useTranslation()
 
   return (
@@ -130,7 +130,7 @@ export function OxlycBrand({ markSize = 26, wordSize = 17, className }: OxlycBra
   )
 }
 
-export function OxlycLogoMark({ size = 24, className }: OxlycLogoMarkProps): JSX.Element {
+export function OxlycLogoMark({ size = 24, className }: OxlycLogoMarkProps): React.JSX.Element {
   return (
     <img
       src="./oxlyc-logo.svg"
@@ -143,7 +143,7 @@ export function OxlycLogoMark({ size = 24, className }: OxlycLogoMarkProps): JSX
   )
 }
 
-export function OxlycLoadingMark({ size = 18, className, label, kind = 'loading' }: OxlycLoadingMarkProps): JSX.Element {
+export function OxlycLoadingMark({ size = 18, className, label, kind = 'loading' }: OxlycLoadingMarkProps): React.JSX.Element {
   const { t } = useTranslation()
   return (
     <span
@@ -167,7 +167,7 @@ export function OxlycAILabel({
   className,
   suffix = 'AI',
   suffixVariant = 'plain',
-}: OxlycAILabelProps): JSX.Element {
+}: OxlycAILabelProps): React.JSX.Element {
   const { t } = useTranslation()
   return (
     <div
@@ -189,7 +189,7 @@ export function OxlycAILabel({
   )
 }
 
-export function OxlycStepper({ value, onChange }: OxlycStepperProps): JSX.Element {
+export function OxlycStepper({ value, onChange }: OxlycStepperProps): React.JSX.Element {
   const { t } = useTranslation()
   const tabs: { mode: OxlycStepperProps['value']; label: string }[] = [
     { mode: 'creation', label: t('workspace.creationTab') },

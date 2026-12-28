@@ -1,8 +1,8 @@
 // RunningHub 图片模型（apimart 兼容集）：Seedream4.5 / NanoBanana / GPT Image2 / Qwen-Image2.0。
 // 端点 + body 参数逐字照官方注册表；改图源图字段统一 imageUrls（数组，image_ref 槽 inputKey=imageUrls）。
-// 轮询/状态映射复用 runninghub3d 单源。图片结果走现有 image runner 路径（wantedKind=image）。
+// 轮询/状态映射复用 runninghubShared 单源。图片结果走现有 image runner 路径（wantedKind=image）。
 import type { HttpOperation, ProfileKind } from "./types";
-import { RUNNINGHUB_VENDOR_SEED, RUNNINGHUB_QUERY_OP, RUNNINGHUB_STATUS_MAPPING, RUNNINGHUB_HDR } from "./runninghub3d";
+import { RUNNINGHUB_VENDOR_SEED, RUNNINGHUB_QUERY_OP, RUNNINGHUB_STATUS_MAPPING, RUNNINGHUB_HDR } from "./runninghubShared";
 
 const P = (s: string) => `{{request.params.${s}}}`;
 const PROMPT = "{{request.prompt}}";
@@ -10,6 +10,12 @@ const op = (path: string, body: Record<string, unknown>): HttpOperation => ({ me
 
 const SEEDREAM_T2I = op("/seedream-v4.5/text-to-image", { prompt: PROMPT, resolution: P("resolution") });
 const SEEDREAM_I2I = op("/seedream-v4.5/image-to-image", { prompt: PROMPT, resolution: P("resolution"), imageUrls: P("imageUrls") });
+
+export function isRunningHubSeedreamEndpoint(path: unknown): boolean {
+  if (typeof path !== "string") return false;
+  const route = path.startsWith("/") ? path : "/" + path;
+  return route === SEEDREAM_T2I.path || route === SEEDREAM_I2I.path;
+}
 
 const NANO_T2I = op("/rhart-image-v1/text-to-image", { prompt: PROMPT, aspectRatio: P("aspectRatio") });
 const NANO_EDIT = op("/rhart-image-v1/edit", { prompt: PROMPT, aspectRatio: P("aspectRatio"), imageUrls: P("imageUrls") });

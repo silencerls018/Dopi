@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { CodexRpc, safeCodexError, type RpcLaunch } from './rpcClient';
+import { assertCodexThreadSelection, CodexRpc, safeCodexError, type RpcLaunch } from './rpcClient';
 import type { ChatToolCall, ToolSelection } from '../qoderAgent/toolBridge';
 import { inactivityTimer } from '../inactivityTimer';
 
@@ -45,11 +45,13 @@ export async function readCodexModelCatalog(bin: string, timeoutMs = 30_000, lau
         const item = entry as Record<string, unknown>;
         if (typeof item.model !== 'string' || seen.has(item.model)) continue;
         seen.add(item.model);
+        const efforts = Array.isArray(item.supportedReasoningEfforts) ? item.supportedReasoningEfforts.flatMap(option =>
+          option && typeof option.reasoningEffort === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(option.reasoningEffort)
+            ? [{ reasoningEffort: option.reasoningEffort, description: typeof option.description === 'string' ? option.description : undefined }] : []) : [];
         models.push({ id: item.model, name: String(item.displayName || item.model),
           description: typeof item.description === 'string' ? item.description : undefined, isDefault: item.isDefault === true,
-          defaultReasoningEffort: typeof item.defaultReasoningEffort === 'string' ? item.defaultReasoningEffort : undefined,
-          supportedReasoningEfforts: Array.isArray(item.supportedReasoningEfforts) ? item.supportedReasoningEfforts.flatMap(e =>
-            e && typeof e.reasoningEffort === 'string' ? [{ reasoningEffort: e.reasoningEffort, description: typeof e.description === 'string' ? e.description : undefined }] : []) : [] });
+          defaultReasoningEffort: efforts.find(option => option.reasoningEffort === item.defaultReasoningEffort)?.reasoningEffort,
+          supportedReasoningEfforts: efforts });
       }
       if (result.nextCursor === cursor && cursor) throw new Error('模型列表分页没有推进。');
       cursor = result.nextCursor;
@@ -111,6 +113,7 @@ export async function runCodexText(bin: string, prompt: string, system: string, 
         await rpc.initialize();
         const started = await rpc.request('thread/start', {
           ...(model ? { model } : {}), modelProvider: 'openai', allowProviderModelFallback: false,
+          ...(reasoningEffort && { config: { model_reasoning_effort: reasoningEffort } }),
           cwd, sandbox: 'read-only', approvalPolicy: 'never', ephemeral: true, environments: [], selectedCapabilityRoots: [],
           baseInstructions: 'You are a text completion provider. Answer only from the supplied conversation. Do not access local files, run commands, browse, or use built-in tools. Only propose the supplied dynamic tools when needed; the host executes them.',
           developerInstructions: system + (selection.required ? '\nYou must call one of the supplied dynamic tools.' : ''),
@@ -121,6 +124,7 @@ export async function runCodexText(bin: string, prompt: string, system: string, 
         if (settled) return;
         const thread = started.thread as { id?: string } | undefined;
         if (!thread?.id) throw new Error('Codex 未创建文本会话，请更新客户端。');
+        assertCodexThreadSelection(started, model, reasoningEffort);
         await rpc.request('turn/start', { threadId: thread.id, input: [{ type: 'text', text: prompt }, ...images],
           ...(reasoningEffort ? { effort: reasoningEffort } : {}) });
       })().catch(error => { if (!settled) finish(safeCodexError(error)); });

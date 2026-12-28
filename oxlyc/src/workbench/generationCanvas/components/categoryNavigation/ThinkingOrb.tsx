@@ -3,7 +3,7 @@ import { OxlycColorSchemeContext } from '../../../../theme/colorScheme'
 import { ORB_STYLES, orbDots, sizeDotScale } from './thinkingOrbs.js'
 
 /** A small, local renderer for the point geometry supplied in thinking-orbs.html. */
-export function ThinkingOrb({ styleIndex, active, selected }: { styleIndex: number; active: boolean; selected: boolean }): JSX.Element {
+export function ThinkingOrb({ styleIndex, active, selected }: { styleIndex: number; active: boolean; selected: boolean }): React.JSX.Element {
   const canvas = React.useRef<HTMLCanvasElement>(null)
   const elapsed = React.useRef(0)
   const colorScheme = React.useContext(OxlycColorSchemeContext)?.colorScheme

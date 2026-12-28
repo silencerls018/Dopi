@@ -1,4 +1,5 @@
 // node tests/ux/canvas-pet.e2e.mjs — real canvas and assistant, isolated mock desktop.
+/* global document, getComputedStyle, window */
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { withProductionFixture } from './productionFixture.mjs'
@@ -53,7 +54,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet', asy
   assert.equal(await toggle.isChecked(), false)
   const name = settings.getByText('冉冉', { exact: true })
   assert.equal(await name.evaluate(el => el.closest('button, input, [contenteditable], [role="button"]') === null), true)
-  assert.equal(await settings.locator('p').innerText(), '双击聊天，或把节点拖给她。')
+  assert.equal(await settings.locator('p').innerText(), '双击冉冉聊天，或把节点拖给她。小猫和小白会一起出现。')
   await settings.locator('label[for]').first().click()
   assert.equal(await toggle.isChecked(), true)
   assert.equal(await preference(), 'true')

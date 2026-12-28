@@ -1,7 +1,8 @@
 // Real Electron, isolated projects/settings, no model calls. Build before running.
 import { _electron as electron } from 'playwright'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
@@ -89,9 +90,9 @@ try {
   }
   for (const [category, labels] of [
     ['audio', ['上传', '声音']],
-    ['cast', ['上传', '图片', '全景图', '画板']],
-    ['scene', ['上传', '图片', '全景图', '画板']],
-    ['prop', ['上传', '图片', '全景图', '画板']],
+    ['cast', ['上传', '图片', '画板']],
+    ['scene', ['上传', '图片', '画板']],
+    ['prop', ['上传', '图片', '画板']],
     ['shots', null], ['cat-6', null],
   ]) {
     await selectCategory(category)
@@ -99,12 +100,11 @@ try {
     const actual = await menu.getByRole('menuitem').allTextContents()
     if (labels) assert.deepEqual(actual, labels)
     else {
-      assert.equal(actual.length, 10)
-      assert.deepEqual(actual.slice(-2), ['创建 C-Think AI', 'ComfyUI 工作流'])
-      assert.ok(actual.includes('图片') && actual.includes('声音'))
-      assert.equal(await menu.locator('[data-node-kind="scene3d"]').count(), 0)
+      assert.deepEqual(actual, ['导入文档', '上传', '文本', '图片', '视频', '声音', '画板', '创建 C-Think AI', 'ComfyUI 工作流'])
     }
+    assert.equal(await menu.locator('[data-node-kind="scene3d"], [data-node-kind="model3d"], [data-node-kind="panorama"]').count(), 0)
     const accept = await uploadInput.getAttribute('accept')
+    assert.doesNotMatch(accept, /\.glb|\.gltf|model\//i)
     if (category === 'audio') { assert.ok(accept.includes('audio/*')); assert.ok(!accept.includes('image/*') && !accept.includes('video/*')) }
     else if (labels) { assert.ok(accept.includes('image/*')); assert.ok(!accept.includes('audio/*') && !accept.includes('video/*')) }
     else for (const kind of ['image', 'video', 'audio']) assert.ok(accept.includes(`${kind}/*`))
@@ -190,6 +190,10 @@ try {
       { id: 'legacy-scene', kind: 'scene3d', title: '旧场景保留验收', categoryId: 'shots', position: { x: 540, y: 140 }, size: { width: 320, height: 240 }, status: 'success',
         meta: { scene3dState: { version: 1, objects: [{ id: 'kept' }] }, stagingAutoCapture: { targetNodeId: 'paint-image' } },
         result: { id: 'old-preview', type: 'image', url, createdAt: 1 } },
+      { id: 'legacy-photo', kind: 'panorama', title: '旧图片', categoryId: 'shots', position: { x: 100, y: 460 },
+        size: { width: 320, height: 180 }, status: 'success', meta: { yaw: 32 }, result: { id: 'p1', type: 'image', url, createdAt: 2 } },
+      { id: 'legacy-file', kind: 'model3d', title: '旧文件', categoryId: 'shots', position: { x: 540, y: 460 },
+        size: { width: 320, height: 180 }, status: 'success', result: { id: 'm1', type: 'model3d', url: url.replace('source.png', 'prior.glb'), createdAt: 2 } },
     ], edges: [], groups: [], selectedNodeIds: [] }
     const project = await window.oxlycDesktop.projects.create({ id: 'brush-default-check', name: '画笔与旧场景验收', payload: {
       generationCanvas: snapshot, generationCanvases: [{ id: 'canvas-1', name: '1-1', snapshot, createdAt: 1, updatedAt: 1 }], activeGenerationCanvasId: 'canvas-1',
@@ -201,6 +205,8 @@ try {
   assert.ok(path.resolve(fixtureDir).startsWith(path.resolve(temp) + path.sep))
   mkdirSync(fixtureDir, { recursive: true })
   writeFileSync(path.join(fixtureDir, 'source.png'), Buffer.from(brushProject.png, 'base64'))
+  const oldBytes = Buffer.from('glTF\x02\0\0\0legacy-file-fixture', 'binary')
+  writeFileSync(path.join(fixtureDir, 'prior.glb'), oldBytes)
   await page.reload()
   await page.getByRole('button', { name: '画布', exact: true }).click()
   await page.locator('.canvas-loading-boundary[aria-busy="false"]').waitFor()
@@ -208,6 +214,36 @@ try {
   await legacy.locator('[data-scene3d-unavailable="true"]').waitFor()
   assert.equal(await legacy.locator('[data-scene3d-unavailable] img').count(), 1)
   await page.waitForFunction(() => document.querySelector('[data-scene3d-unavailable] img')?.naturalWidth > 0)
+  // Ordinary image previews may use a 2D bitmap canvas or a native image.
+  await page.waitForFunction(() => {
+    const photo = document.querySelector('[data-node-id="legacy-photo"]')
+    return Number(photo?.querySelector('canvas[data-node-preview-bitmap]')?.dataset.naturalWidth) > 0 ||
+      photo?.querySelector('img')?.naturalWidth > 0
+  })
+  const oldPhoto = page.locator('[data-node-id="legacy-photo"]')
+  assert.equal(await oldPhoto.locator('.generation-canvas-v2-node__composer-card, .psv-container, [data-panorama-capture-frame]').count(), 0)
+  const oldFile = page.locator('[data-node-id="legacy-file"]')
+  await oldFile.waitFor()
+  assert.equal(await oldFile.locator('.generation-canvas-v2-node__composer-card, canvas').count(), 0)
+  // Exercise the real download IPC and file write. Only the native destination picker is replaced.
+  const destination = path.join(output, 'recovered.glb')
+  await app.evaluate(({ dialog }, filePath) => {
+    const show = dialog.showSaveDialog
+    dialog.showSaveDialog = async (...args) => {
+      dialog.showSaveDialog = show
+      if (!args.at(-1).defaultPath.endsWith('.glb')) throw new Error('Missing legacy file extension')
+      return { canceled: false, filePath }
+    }
+  }, destination)
+  await oldFile.click()
+  await page.getByRole('button', { name: '下载', exact: true }).click()
+  const deadline = Date.now() + 5000
+  while (statSync(destination, { throwIfNoEntry: false })?.size !== oldBytes.length) {
+    if (Date.now() > deadline) throw new Error('Legacy file was not saved')
+    await delay(50)
+  }
+  assert.deepEqual(readFileSync(destination), oldBytes)
+  checks.push('legacy file downloaded intact')
   // Leave room above the image for its floating toolbar below the category navigation.
   await page.mouse.move(1250, 650); await page.mouse.down({ button: 'right' })
   await page.mouse.move(1250, 780, { steps: 8 }); await page.mouse.up({ button: 'right' })
@@ -236,13 +272,21 @@ try {
   const state = saved.find(node => node.id === 'paint-image').meta.whiteboardState
   assert.equal(state.strokes[0].tool, 'brush')
   assert.equal(state.canvasAssets.length, 1)
-  assert.equal(saved.length, 2, 'loading legacy capture flags must not create nodes')
+  assert.equal(saved.length, 4, 'loading a project must preserve all legacy nodes without creating new ones')
+  const photo = saved.find(node => node.id === 'legacy-photo')
+  assert.equal(photo.kind, 'panorama')
+  assert.equal(photo.meta.yaw, 32)
+  assert.equal(photo.result.url, 'oxlyc-local://asset/brush-default-check/assets/imported/source.png')
+  const file = saved.find(node => node.id === 'legacy-file')
+  assert.equal(file.kind, 'model3d')
+  assert.equal(file.result.type, 'model3d')
+  assert.equal(file.result.url, 'oxlyc-local://asset/brush-default-check/assets/imported/prior.glb')
   assert.deepEqual(saved.find(node => node.id === 'legacy-scene').meta.scene3dState, { version: 1, objects: [{ id: 'kept' }] })
   await page.locator('[data-node-id="paint-image"]').click()
   await page.locator('.node-image-toolbar').getByRole('button', { name: '画板', exact: true }).click()
   await modal.waitFor()
   assert.equal(await modal.getByRole('button', { name: '画笔', exact: true }).getAttribute('aria-pressed'), 'true')
-  checks.push('image editor defaults to brush, saves a real stroke, reopens correctly, and preserves legacy 3D nodes')
+  checks.push('image editor defaults to brush, saves a real stroke, reopens correctly, and preserves legacy scene, panorama and model nodes')
   assert.deepEqual(errors, [])
   writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, checks, errors }, null, 2))
   console.log(JSON.stringify({ passed: true, output, checks: checks.length }))

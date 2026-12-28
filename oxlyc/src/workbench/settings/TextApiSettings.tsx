@@ -9,7 +9,7 @@ import { useNativeTextCompatibility } from './nativeTextCompatibility'
 
 export function TextApiPicker({ data, value, onChange, disabled = false }: {
   data: TextApiSelection | null; value: TextApiRef | null; onChange: (ref: TextApiRef) => void; disabled?: boolean
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const compatibility = useNativeTextCompatibility()
   const options = (data?.choices || []).filter(item => compatibility.enabled || !isLegacyNativeTextVendor(item.vendorKey)).map(item => ({
@@ -25,7 +25,7 @@ export function TextApiPicker({ data, value, onChange, disabled = false }: {
     onChange={id => { const choice = data?.choices.find(item => textApiId(item) === id); if (choice?.available && (compatibility.enabled || !isLegacyNativeTextVendor(choice.vendorKey))) onChange({ vendorKey: choice.vendorKey, modelKey: choice.modelKey }) }} />
 }
 
-export function GeneralTextApiSettings({ compact = false }: { compact?: boolean } = {}): JSX.Element {
+export function GeneralTextApiSettings({ compact = false }: { compact?: boolean } = {}): React.JSX.Element {
   const { t } = useTranslation()
   const { data, error, refresh } = useTextApis()
   const compatibility = useNativeTextCompatibility()
@@ -74,7 +74,7 @@ export function GeneralTextApiSettings({ compact = false }: { compact?: boolean 
   </section>
 }
 
-export function GeneralTextApiSummary({ data }: { data: TextApiSelection | null }): JSX.Element {
+export function GeneralTextApiSummary({ data }: { data: TextApiSelection | null }): React.JSX.Element {
   const { t } = useTranslation()
   const compatibility = useNativeTextCompatibility()
   if (!compatibility.enabled && isLegacyNativeTextVendor((data?.selected || data?.effective)?.vendorKey)) return <p className="mt-2 text-caption text-oxlyc-ink-60">{t('settings.connections.canvasAgents.compatibilityDisabledTextApi')}</p>

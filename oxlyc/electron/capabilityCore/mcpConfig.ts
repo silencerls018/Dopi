@@ -287,6 +287,7 @@ function codexUninstall(target: string): void {
 
 export type McpClientInfo = {
   installed: boolean
+  configIssue?: 'unreadable' | 'unsupported'
   configPath: string
   policy: McpPolicy
   snippet: string
@@ -304,17 +305,25 @@ export type McpInfo = {
 function clientInfo(client: McpClientKey, server: McpServerEntry): McpClientInfo {
   const spec = CLIENTS[client]
   const target = spec.configPath()
-  let installed: boolean
+  let installed = false
+  let configIssue: McpClientInfo['configIssue']
   let env: unknown
-  if (spec.format === 'toml') {
-    const text = readText(target)
-    installed = codexBlockBody(text) !== null
-    try { env = codexEnv(text) } catch { /* Hand-edited forms are never auto-merged. */ }
-  } else {
-    const servers = readJsonConfig(target).mcpServers
-    const current = isRecord(servers) ? servers[SERVER_NAME] : undefined
-    installed = !!current
-    if (isRecord(current)) env = current.env
+  // A hand-edited or unreadable file must not look like a fresh full-access
+  // connection. Keep the independent templates available to other clients.
+  try {
+    if (spec.format === 'toml') {
+      const text = readText(target, true)
+      installed = codexBlockBody(text) !== null
+      try { env = codexEnv(text) } catch { configIssue = 'unsupported' }
+    } else {
+      const servers = readJsonConfig(target, true).mcpServers
+      const current = isRecord(servers) ? servers[SERVER_NAME] : undefined
+      installed = current !== undefined
+      if (isRecord(current)) env = current.env
+      if (installed && (!isRecord(current) || (env !== undefined && !isRecord(env)))) configIssue = 'unsupported'
+    }
+  } catch {
+    configIssue = 'unreadable'
   }
   const policy = readPolicy(env)
   const render = spec.format === 'toml' ? codexBlock : jsonSnippet
@@ -327,7 +336,7 @@ function clientInfo(client: McpClientKey, server: McpServerEntry): McpClientInfo
   const snippet = policy.canvasProfile
     ? (policy.readOnly ? snippets.readOnlyCanvas : snippets.canvas)
     : (policy.readOnly ? snippets.readOnly : snippets.standard)
-  return { installed, configPath: target, policy, snippet, snippets }
+  return { installed, configPath: target, policy, snippet: configIssue ? '' : snippet, snippets, configIssue }
 }
 
 /** 读接入状态 + 各客户端配置片段。rpcPort 由调用方（appIntegration）传入。 */
@@ -406,12 +415,22 @@ export function mcpProbeEntry(client?: string): McpServerEntry | 'stale' | null 
   return expected
 }
 
+function assertMcpPolicy(policy: unknown): asserts policy is McpPolicy {
+  if (!isRecord(policy) || Object.keys(policy).length !== 2 ||
+      !Object.hasOwn(policy, 'readOnly') || !Object.hasOwn(policy, 'canvasProfile') ||
+      typeof policy.readOnly !== 'boolean' || typeof policy.canvasProfile !== 'boolean')
+    throw new Error('MCP 接入选项必须包含布尔值 readOnly 和 canvasProfile。原文件未修改。')
+}
+
+/** Only policy flags cross IPC. The executable, arguments and environment come from Dopi. */
+export function mcpTemplateEntry(policy: unknown): McpServerEntry {
+  assertMcpPolicy(policy)
+  return policyEntry(policy)
+}
+
 /** 一键写入指定客户端：备份 → 合并 oxlyc 条目（保留其它）→ 原子写回。默认 Claude Code。 */
 export function installMcp(client?: string, policy?: McpPolicy): { ok: boolean; client: McpClientKey; configPath: string; backupPath: string | null } {
-  if (policy !== undefined && (!isRecord(policy) || Object.keys(policy).length !== 2 ||
-      !Object.hasOwn(policy, 'readOnly') || !Object.hasOwn(policy, 'canvasProfile') ||
-      typeof policy.readOnly !== 'boolean' || typeof policy.canvasProfile !== 'boolean'))
-    throw new Error('MCP 接入选项必须包含布尔值 readOnly 和 canvasProfile。原文件未修改。')
+  if (policy !== undefined) assertMcpPolicy(policy)
   const key = resolveClient(client)
   const spec = CLIENTS[key]
   const target = spec.configPath()

@@ -8,7 +8,7 @@ import type { CrewFileAnswer, CrewFileQuestion } from '../../desktop/crewFileCho
 export function CrewFileChoiceCard({ question, onAnswer }: {
   question: CrewFileQuestion
   onAnswer: (answer: CrewFileAnswer) => Promise<{ ok: boolean; error?: string }>
-}): JSX.Element {
+}): React.JSX.Element {
   const { i18n } = useTranslation()
   const zh = i18n.language.startsWith('zh')
   const [location, setLocation] = React.useState('')
@@ -50,7 +50,7 @@ export function CrewFileChoiceCard({ question, onAnswer }: {
   </fieldset>
 }
 
-export function CrewFileChoices({ projectId }: { projectId: string }): JSX.Element | null {
+export function CrewFileChoices({ projectId }: { projectId: string }): React.JSX.Element | null {
   const [snapshot, setSnapshot] = React.useState<{ projectId: string; questions: CrewFileQuestion[] } | null>(null)
   React.useEffect(() => {
     const api = getDesktopBridge()?.crewFileChoice

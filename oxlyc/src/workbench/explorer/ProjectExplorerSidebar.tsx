@@ -10,7 +10,7 @@ import {
   IconCheck,
 } from '@tabler/icons-react'
 import { cn } from '../../utils/cn'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../design'
+import { OxlycLoadingMark, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../design'
 import { type ProjectCategory } from '../project/projectCategories'
 import { useWorkbenchStore } from '../workbenchStore'
 import { lazyWithChunkBoundary } from '../../ui/chunkBoundary'
@@ -19,7 +19,8 @@ import { CanvasGenerationIndicator } from '../library/CanvasGenerationIndicator'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
 import { SceneCanvasLabel } from '../project/SceneCanvasLabel'
 import type { ProjectGenerationCanvasEntry } from '../project/projectRecordSchema'
-import { collapsedAfterRailSelection, shouldDeferSidebarAutoHide } from './projectExplorerSidebarState'
+import { collapsedAfterRailSelection, shouldDeferSidebarAutoHide, shouldMountAssetBrowser } from './projectExplorerSidebarState'
+import { mediaDropHandlers } from '../assets/mediaDropHandlers'
 import { useAssetLibraryDragPreview } from './useAssetLibraryDragPreview'
 import { DotMatrixIcon, type DotMatrixIconName } from '../../ui/app-shell/DotMatrixIcon'
 import { NAVIGATION_RAIL_LABEL_CLASS } from '../../ui/app-shell/navigationRailStyles'
@@ -30,6 +31,8 @@ const PromptLibraryContent = lazyWithChunkBoundary('i18n:sidebar.promptLibrary',
   })),
 )
 const AssetBrowserPanel = lazyWithChunkBoundary('i18n:sidebar.assetLibrary', () => import('../assets/AssetBrowserPanel'))
+// 尚未就绪的面板不能显示为可投放目标，也不能让文件触发浏览器的默认打开行为。
+const loadingDropHandlers = mediaDropHandlers(() => {}, { disabled: true })
 
 type Props = {
   projectsOnly?: boolean
@@ -114,7 +117,7 @@ function ProjectQuickTree({
   onOpenProjectCanvas?: (projectId: string, canvasId: string) => void
   onLibraryViewChange?: (active: boolean) => void
   t: TFunction
-}): JSX.Element {
+}): React.JSX.Element {
   return (
     <div className="studio-grid min-h-0 flex-1 overflow-y-auto px-2 py-2">
       <button type="button" className="flex h-9 w-full items-center gap-2 rounded-oxlyc-sm border-0 bg-transparent px-2 text-left text-body-sm font-semibold text-oxlyc-ink-60 hover:bg-oxlyc-ink-05" onClick={() => setProjectsExpanded((value) => !value)}>
@@ -169,7 +172,7 @@ export default function ProjectExplorerSidebar({
   onOpenProjectCanvas,
   onOpenProject,
   bottomNavigation,
-}: Props): JSX.Element {
+}: Props): React.JSX.Element {
   const { t } = useTranslation()
   const [selectedTab, setTab] = React.useState<ProjectSidebarTab>('asset-library')
   const assetDrag = useAssetLibraryDragPreview(projectsOnly || railOnly || libraryActive ? null : projectId)
@@ -188,6 +191,13 @@ export default function ProjectExplorerSidebar({
   const composingRef = React.useRef(false)
   const hoverCloseTimerRef = React.useRef<number | null>(null)
   const panelVisible = !railOnly && (!collapsed || hoverExpanded || assetDrag.active)
+  const [openedAssetProjectId, setOpenedAssetProjectId] = React.useState<string | null>(null)
+  const mountAssetBrowser = !projectsOnly && shouldMountAssetBrowser({
+    panelVisible, assetTabActive: tab === 'asset-library', projectId, openedProjectId: openedAssetProjectId,
+  })
+  React.useEffect(() => {
+    setOpenedAssetProjectId(mountAssetBrowser ? projectId : null)
+  }, [mountAssetBrowser, projectId])
 
   const cancelHoverClose = React.useCallback(() => {
     if (hoverCloseTimerRef.current !== null) window.clearTimeout(hoverCloseTimerRef.current)
@@ -524,13 +534,18 @@ export default function ProjectExplorerSidebar({
                 素材库是工作现场，不是一次性弹层：首次挂载后只隐藏，不卸载。
                 这样滚动 DOM、已解码缩略图和视频封面订阅都原地保留；重新打开不会重查、重建整表。
               */}
-              {!projectsOnly ? <div
+              {mountAssetBrowser ? <div
+                key={projectId}
                 hidden={tab !== 'asset-library'}
                 aria-hidden={tab !== 'asset-library'}
                 className={cn('flex min-h-0 flex-1 flex-col', tab !== 'asset-library' && '!hidden')}
                 data-asset-browser-keep-alive="true"
               >
-                <React.Suspense fallback={null}>
+                <React.Suspense fallback={
+                  <div {...loadingDropHandlers} className="grid flex-1 place-items-center">
+                    <OxlycLoadingMark size={28} label={t('assetLibrary.picker.loading')} />
+                  </div>
+                }>
                   <AssetBrowserPanel projectId={projectId} active={panelVisible && tab === 'asset-library'} />
                 </React.Suspense>
               </div> : null}
@@ -541,7 +556,7 @@ export default function ProjectExplorerSidebar({
       {panelVisible ? (
         <div
           role="separator"
-          aria-label={t('sidebar.resize')}
+          aria-label={t('libraries.sidebar.resize')}
           aria-orientation="vertical"
           className={cn(
             'group absolute top-0 bottom-0 z-10 w-2.5',

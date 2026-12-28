@@ -1,3 +1,4 @@
+import { assetText } from '../assetText'
 import { IconHanger, IconPlus, IconStack2 } from '@tabler/icons-react'
 import type { ReactNode } from 'react'
 import type { LibraryDocument } from '../librarySession'
@@ -21,7 +22,7 @@ function ChoiceGroup({ label, children, add, addName }: {
 }) {
   return <div role="group" aria-label={label} className="dd-choices">
     <span className="dd-choice-name">
-      {label !== '年龄阶段' && (label === '服装' || label === '造型'
+      {label !== assetText('年龄阶段') && (label === assetText('服装') || label === assetText('造型')
         ? <IconHanger size={16} aria-hidden /> : <IconStack2 size={16} aria-hidden />)}
       {label}
     </span>
@@ -51,11 +52,11 @@ export function DossierVariants({ doc, item, stateIndex, onChoose, onAdd }: Vari
   if (entry.category !== 'character') {
     const isScene = entry.category === 'scene'
     return <div className="dd-variants">
-      <ChoiceGroup label={isScene || asset.statePrompts?.length ? '版本' : '状态'}
-        add={() => onAdd(asset, 'state')} addName={isScene ? '添加场景版本' : '添加道具状态'}>
+      <ChoiceGroup label={isScene || asset.statePrompts?.length ? assetText('版本') : assetText('状态')}
+        add={() => onAdd(asset, 'state')} addName={isScene ? assetText('添加场景版本') : assetText('添加道具状态')}>
         {entry.versions.map(candidate => choice(candidate, candidate.label, version === candidate))}
       </ChoiceGroup>
-      {!!asset.statePrompts?.length && <ChoiceGroup label="状态">{promptStates(version)}</ChoiceGroup>}
+      {!!asset.statePrompts?.length && <ChoiceGroup label={assetText('状态')}>{promptStates(version)}</ChoiceGroup>}
     </div>
   }
 
@@ -64,18 +65,18 @@ export function DossierVariants({ doc, item, stateIndex, onChoose, onAdd }: Vari
   const extraState = !!states.length || !!outfit.asset.statePrompts?.length
   return <div className="dd-variants">
     {showAge && <div className="dd-ages">
-      <ChoiceGroup label="年龄阶段">
+      <ChoiceGroup label={assetText('年龄阶段')}>
         {[...stages].map(([stage, candidate]) =>
-          choice(stage === version.stage ? version : candidate, stage || '未分阶段', stage === version.stage))}
+          choice(stage === version.stage ? version : candidate, stage || assetText('未分阶段'), stage === version.stage))}
       </ChoiceGroup>
     </div>}
-    <ChoiceGroup label={hasWardrobe ? '服装' : '造型'} addName="添加服装" add={() => onAdd(base.asset, 'outfit')}>
+    <ChoiceGroup label={hasWardrobe ? assetText('服装') : assetText('造型')} addName={assetText('添加服装')} add={() => onAdd(base.asset, 'outfit')}>
       {outfits.map(candidate => choice(candidate, candidate.label, candidate === outfit))}
     </ChoiceGroup>
-    <ChoiceGroup label="状态" addName="添加状态" add={() => onAdd(outfit.asset, 'state')}>
+    <ChoiceGroup label={assetText('状态')} addName={assetText('添加状态')} add={() => onAdd(outfit.asset, 'state')}>
       {extraState && [outfit, ...states].map(target =>
         target.asset.statePrompts?.length ? promptStates(target)
-          : choice(target, target === outfit ? '原造型' : target.label, target === version))}
+          : choice(target, target === outfit ? assetText('原造型') : target.label, target === version))}
     </ChoiceGroup>
   </div>
 }

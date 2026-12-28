@@ -5,7 +5,7 @@ import { getDesktopBridge } from '../../desktop/bridge'
 import type { LibtvMcpStatus } from '../../desktop/libtvMcpBridgeTypes'
 import { FoldableModelCard } from './FoldableModelCard'
 
-export function LibtvMcpCard({ onStatusChange, defaultExpanded = true }: { onStatusChange?: (status: LibtvMcpStatus) => void; defaultExpanded?: boolean } = {}): JSX.Element | null {
+export function LibtvMcpCard({ onStatusChange, defaultExpanded = true }: { onStatusChange?: (status: LibtvMcpStatus) => void; defaultExpanded?: boolean } = {}): React.JSX.Element | null {
   const bridge = getDesktopBridge()?.libtvMcp
   const { t } = useTranslation()
   const [status, setStatus] = React.useState<LibtvMcpStatus | null>(null)

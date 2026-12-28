@@ -10,6 +10,7 @@ import { connectMagicReferenceCandidate, disconnectMagicReferenceUrl } from './m
 import { magicReferenceReplacement, replaceMagicReferenceOccurrences, type MagicReferenceIntent, type MagicReferenceOccurrence } from './magicReferenceLinks'
 import { referenceSourceLookup } from './magicReferenceSources'
 import { distinctReferenceFiles } from './referenceFileChoices'
+import { retiredImageSlot } from './videoImageRelink'
 
 type ConnectionFailure = Exclude<ReturnType<typeof connectMagicReferenceCandidate>, { nodeId: string }>['status']
 export type MagicReferenceFailure = { intent: MagicReferenceIntent; reason: ConnectionFailure; singleImageTitle?: string }
@@ -48,7 +49,8 @@ export function applyMagicReferences(nodeId: string, intents: MagicReferenceInte
     return { connected, already, failed: failures.length, failures }
   }
   const { activeCanvasId, canvases } = useProjectCanvasStore.getState()
-  const node = options.automatic ? target : referenceSourceLookup(activeCanvasId, store.nodes, canvases).clean(target)
+  const sources = referenceSourceLookup(activeCanvasId, store.nodes, canvases)
+  const node = options.automatic ? target : sources.clean(target)
   if (node !== target) store.updateNode(nodeId, { prompt: node.prompt, meta: node.meta }, { undo: false })
   const prompt = node.prompt || ''
   const sections = videoReferenceListRanges(prompt)
@@ -78,13 +80,15 @@ export function applyMagicReferences(nodeId: string, intents: MagicReferenceInte
       (candidate.canvasId==='project-assets' || candidate.node.meta?.dramaFollowCardId===cardId || intent.followCardId === cardId))
     const policy = cardId ? {referencePolicy:follow?'follow' as const:'pinned' as const} : {}
     const replaceFrame = intents.length === 1 && !options.automatic && !intent.url && !intent.structured && options.replaceFrameUrl
-    const result = connectMagicReferenceCandidate(nodeId, candidate, replaceFrame || intent.url, commit)
+    const retired = !replaceFrame && retiredImageSlot(node, intent, candidate, previous, sources, store.nodes, store.edges)
+    const result = connectMagicReferenceCandidate(nodeId, candidate, replaceFrame || retired || intent.url, commit)
     if (!('nodeId' in result)) {
       failures.push({ intent, reason: result.status, ...(result.status === 'full' && { singleImageTitle: result.singleImageTitle }) })
       continue
     }
     if (result.status === 'connected') connected++
     else already++
+    if (retired) replacedUrls.add(retired)
     if (replaceFrame) {
       replacedUrls.add(replaceFrame)
       videoBindings = videoBindings.filter(row => row?.imageUrl !== replaceFrame)
@@ -141,7 +145,8 @@ export function applyMagicReferences(nodeId: string, intents: MagicReferenceInte
     for (const [index, occurrence] of intent.occurrences.entries()) {
       const old = intent.structured ? previous.find(binding => binding.url === intent.url && binding.ordinal === index) : undefined
       edits.push({ occurrence, marker: magicReferenceReplacement(intent, candidate), mediaKind: candidate.assetKind, binding: {
-        url: candidate.url, name: old?.name || intent.name, addedName: old?.addedName ?? (!intent.structured && intent.retainName !== false),
+        url: candidate.url, name: old && !(candidate.approvedBaseCardId && old.url !== candidate.url) ? old.name : intent.name,
+        addedName: old?.addedName ?? (!intent.structured && intent.retainName !== false),
         canvasId, nodeId: result.nodeId, ordinal: 0, ...policy, ...(follow && { followCardId: cardId }),
       } })
     }

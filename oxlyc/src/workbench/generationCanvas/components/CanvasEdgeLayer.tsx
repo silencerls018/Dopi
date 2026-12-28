@@ -4,7 +4,8 @@ import { IconScissors } from '@tabler/icons-react'
 import type { GenerationCanvasEdge, GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { resolveNodeVisualSize } from '../nodes/nodeSizing'
 import type { ConnectionAnchorSide } from '../store/canvasStoreTypes'
-import { resolveCanvasEdgePreviewGeometry } from './canvasDragPreview'
+import { resolveCanvasEdgePreviewGeometry, shotDrawingPath } from './canvasDragPreview'
+import { drawingSource } from './shotDrawingGraph'
 import { CanvasEdgeRaster } from './CanvasEdgeRaster'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { isDecoratedStyle, linkAccent } from './connectionThemes'
@@ -63,7 +64,7 @@ function CanvasEdgeLayer({
   onSetActiveEdge,
   onDisconnectEdge,
   getCanvasPointFromClientPoint,
-}: CanvasEdgeLayerProps): JSX.Element {
+}: CanvasEdgeLayerProps): React.JSX.Element {
   const { t } = useTranslation()
   const connectionHighlightColor = useConnectionHighlightColor()
   const art = useConnectionStyle()
@@ -72,7 +73,7 @@ function CanvasEdgeLayer({
   // Compare the real graph, not the culled render list. This also catches
   // the first connection, before there is a raster mounted to paint it.
   const graph = useGenerationCanvasStore(state => state.isReady && isDecoratedStyle(art) ? state.edges : null)
-  const starts = React.useRef<Map<string, number>>()
+  const starts = React.useRef<Map<string, number>>(undefined)
   React.useLayoutEffect(() => {
     if (!graph) { starts.current = undefined; return }
     const previous = starts.current
@@ -81,6 +82,7 @@ function CanvasEdgeLayer({
   }, [graph])
   const activeEdgeId = activeEdge?.id ?? null
   const tagScale = 1 / (zoom || 1)
+  const arrowId = React.useId()
   const [rasterReady, setRasterReady] = React.useState(false)
   // P0-D 平移性能：边几何（bezier 路径 / 端点 / 中点）是节点坐标的纯函数，与 offset(平移)/zoom 无关。
   // 抽进 useMemo([edges, nodeById]) → 平移时不重算（即使外层因虚拟化 visibleNodeIds 变而重渲，
@@ -96,10 +98,10 @@ function CanvasEdgeLayer({
           // 起笔/落点会偏到节点框外（character-card 名义 300 实渲 200 → 连线飘在右侧 100px 外的根因）。
           const sourceSize = resolveNodeVisualSize(source)
           const targetSize = resolveNodeVisualSize(target)
-          const curve = resolveCanvasEdgePreviewGeometry(
-            { ...source.position, ...sourceSize },
-            { ...target.position, ...targetSize },
-          )
+          const from = { ...source.position, ...sourceSize }
+          const to = { ...target.position, ...targetSize }
+          const curve = resolveCanvasEdgePreviewGeometry(from, to)
+          const drawing = drawingSource(edge)
           const { path, startX, startY, endX, endY } = curve
           const mode = edge.mode || 'reference'
           const midX = (startX + endX) / 2
@@ -115,7 +117,8 @@ function CanvasEdgeLayer({
             endY,
             midX,
             midY,
-            path,
+            drawing,
+            path: drawing ? shotDrawingPath(from, to) : path,
             mode,
           }
         })
@@ -123,7 +126,7 @@ function CanvasEdgeLayer({
     [edges, nodeById],
   )
   const paintEdges = React.useMemo(() => edgeGeoms
-    .filter(({ edge }) => !visibleNodeIds || visibleNodeIds.has(edge.source) || visibleNodeIds.has(edge.target))
+    .filter(({ edge, drawing }) => !drawing && (!visibleNodeIds || visibleNodeIds.has(edge.source) || visibleNodeIds.has(edge.target)))
     .map(({ edge, curve }) => {
       const active = activeEdgeId === edge.id
       const incident = selectedNodeIds.has(edge.source) || selectedNodeIds.has(edge.target)
@@ -167,7 +170,12 @@ function CanvasEdgeLayer({
         }
         aria-label={t('generationCommon.canvas.edge.aria')}
       >
-        {edgeGeoms.map(({ edge, source, target, sourceSize, targetSize, endX, endY, midX, midY, path, mode }) => {
+        <defs>
+          <marker id={arrowId} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+            <path fill="var(--oxlyc-accent)" d="M0 0 L10 5 L0 10 L2.5 5 Z" />
+          </marker>
+        </defs>
+        {edgeGeoms.map(({ edge, source, target, sourceSize, targetSize, endX, endY, midX, midY, path, mode, drawing }) => {
           // 视口裁剪：两端都在可见集外的边不渲染（大图性能，B3）
           if (visibleNodeIds && !visibleNodeIds.has(edge.source) && !visibleNodeIds.has(edge.target)) return null
           const isActiveEdge = activeEdgeId === edge.id
@@ -177,8 +185,10 @@ function CanvasEdgeLayer({
             <g
               key={edge.id}
               className="generation-canvas-v2__edge group/edge"
-              data-mode={mode}
-              data-edge-id={edge.id}
+              data-mode={drawing ? undefined : mode}
+              data-edge-id={drawing ? undefined : edge.id}
+              data-drawing-arrow={drawing?.mode}
+              data-waiting={drawing?.pending || undefined}
               data-source-id={edge.source}
               data-target-id={edge.target}
               data-source-x={source.position.x}
@@ -192,34 +202,41 @@ function CanvasEdgeLayer({
               data-active={isActiveEdge ? 'true' : undefined}
               data-incident={isIncident ? 'true' : undefined}
             >
-              <path className={`generation-canvas-v2__edge-path ${rasterReady ? 'hidden group-data-[dragging=true]/canvas:group-data-[drag-preview=true]/edge:!inline' : ''}`} d={path} />
-              {renderInteractiveEdge ? (
-                <circle className={`generation-canvas-v2__edge-dot ${rasterReady ? 'hidden group-data-[dragging=true]/canvas:group-data-[drag-preview=true]/edge:!inline' : ''}`} cx={endX} cy={endY} r={3.2} />
-              ) : null}
-              {!readOnly && renderInteractiveEdge ? (
-                <path
-                  className="generation-canvas-v2__edge-hit"
-                  d={path}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={t('generationCommon.canvas.edge.select', {
-                    source: source.title,
-                    target: target.title,
-                  })}
-                  onPointerDown={(event) => {
-                    event.stopPropagation()
-                    onSetActiveEdge({
-                      id: edge.id,
-                      position: getCanvasPointFromClientPoint(event.clientX, event.clientY) ?? { x: midX, y: midY },
-                    })
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key !== 'Enter' && event.key !== ' ') return
-                    event.preventDefault()
-                    onSetActiveEdge({ id: edge.id })
-                  }}
-                />
-              ) : null}
+              {drawing ? <g fill="none" strokeLinecap="round" pointerEvents="none" aria-hidden="true">
+                <path d={path} stroke="var(--oxlyc-paper)" strokeWidth={5} opacity={.7} />
+                <path d={path} stroke="var(--oxlyc-accent)" strokeWidth={isIncident ? 3 : 2.25}
+                  strokeDasharray={drawing.pending ? '2 6' : drawing.mode === 'reuse' ? '9 6' : undefined}
+                  markerEnd={'url(#' + arrowId + ')'} />
+              </g> : <>
+                <path className={`generation-canvas-v2__edge-path ${rasterReady ? 'hidden group-data-[dragging=true]/canvas:group-data-[drag-preview=true]/edge:!inline' : ''}`} d={path} />
+                {renderInteractiveEdge ? (
+                  <circle className={`generation-canvas-v2__edge-dot ${rasterReady ? 'hidden group-data-[dragging=true]/canvas:group-data-[drag-preview=true]/edge:!inline' : ''}`} cx={endX} cy={endY} r={3.2} />
+                ) : null}
+                {!readOnly && renderInteractiveEdge ? (
+                  <path
+                    className="generation-canvas-v2__edge-hit"
+                    d={path}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={t('generationCommon.canvas.edge.select', {
+                      source: source.title,
+                      target: target.title,
+                    })}
+                    onPointerDown={(event) => {
+                      event.stopPropagation()
+                      onSetActiveEdge({
+                        id: edge.id,
+                        position: getCanvasPointFromClientPoint(event.clientX, event.clientY) ?? { x: midX, y: midY },
+                      })
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key !== 'Enter' && event.key !== ' ') return
+                      event.preventDefault()
+                      onSetActiveEdge({ id: edge.id })
+                    }}
+                  />
+                ) : null}
+              </>}
             </g>
           )
         })}

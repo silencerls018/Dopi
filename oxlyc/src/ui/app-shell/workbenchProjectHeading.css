@@ -42,6 +42,9 @@
   .workbench-drama-actions .drama-entry-task span { display: none; }
 }
 @media (max-width: 1000px) {
+  /* Reserve the save retry action, drag area and native window controls.
+     The mode button keeps its accessible name, tooltip, icon and pressed state. */
+  .workbench-windowbar .performance-mode-label { display: none; }
   .workbench-current-scene { max-width: 10vw; }
   .workbench-current-scene__summary,
   .workbench-drama-actions .drama-entry span { display: none; }

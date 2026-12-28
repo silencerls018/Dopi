@@ -1,10 +1,11 @@
+import { flowLabel } from './assetFlowLabels'
 import type { ProjectAnalysisSummary } from '../../../electron/shared/drama/projectAnalysis'
 
-const statusLabel = { collecting: '待继续', analysis: '分析草稿', ready: '待入库', published: '已入库' }
+const statusLabel = { collecting: '待继续', analysis: '分析草稿', ready: '待入库', published: '已入库' } as const
 export const taskStatus = (task: ProjectAnalysisSummary) =>
-  task.status === 'collecting' && task.finalReviewError ? '待修正' : statusLabel[task.status]
+  task.status === 'collecting' && task.finalReviewError ? flowLabel('待修正') : flowLabel(statusLabel[task.status])
 export const taskTitle = ({ scriptTitle, scope }: ProjectAnalysisSummary) =>
-  (scriptTitle && scriptTitle !== scope ? [scriptTitle, scope].filter(Boolean).join(' · ') : scope) || '项目分析'
+  (scriptTitle && scriptTitle !== scope ? [scriptTitle, scope].filter(Boolean).join(' · ') : scope) || flowLabel('项目分析')
 
 export function analysisContinuationPrompt(task: ProjectAnalysisSummary) {
   const title = task.scriptTitle || task.scope

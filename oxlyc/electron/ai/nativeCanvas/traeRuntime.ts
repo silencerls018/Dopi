@@ -18,6 +18,7 @@ import { traeCanvasModels } from './traeModelInventory';
 import { acpSkillAttachments, providerCanvasTools } from './providerCanvasTools';
 import { restrictNativeTools } from './canvasToolPolicy';
 import { acpPermission } from './acpPermission';
+import { acpSteering } from './acpSteering';
 
 type Dependencies = { resolveEntry?: typeof resolveTraeCanvasEntry; readMetadata?: typeof readTraeMetadata; launch?: RpcLaunch;
   createMcpClient?: typeof createCanvasMcpClient; beginTurn?: typeof beginCanvasAssistantTurn; timeoutMs?: number };
@@ -28,6 +29,7 @@ export async function runTraeCanvasTurn(input: NativeCanvasTurnInput, dependenci
   if (!input.message.trim()) throw new Error('请输入消息');
   const entry = dependencies.resolveEntry ? dependencies.resolveEntry() : await discoverTraeCanvasEntry();
   input.signal.throwIfAborted();
+  if (input.contextWindow !== undefined) throw new Error('TRAE CLI 未提供上下文窗口调节，本轮未发送');
   if (!entry) throw new Error(TRAE_INSTALL_MESSAGE);
   const identity = { ...input, agent: 'trae' as const };
   const releaseTurn = input.execution?.beginTurn() || (dependencies.beginTurn || beginCanvasAssistantTurn)(identity,
@@ -40,7 +42,8 @@ export async function runTraeCanvasTurn(input: NativeCanvasTurnInput, dependenci
   input.signal.addEventListener('abort', abort, { once: true });
   let rpc: TraeCanvasRpc | undefined, relay: Awaited<ReturnType<typeof createWorkBuddyMcpRelay>> | undefined;
   const reply = new AcpReplyText(needsFinalDramaReply(input));
-  let active = false, promptSubmitted = false, sessionId = '', waiting = 0, lastStatus = '';
+  const admission = acpSteering(input, controller.signal);
+  let active = false, sessionId = '', waiting = 0, lastStatus = '';
   let deadline: ReturnType<typeof replyWaitNotice> | undefined;
   const status = (label: string) => { if (label !== lastStatus && !controller.signal.aborted) { lastStatus = label; input.onEvent({ type: 'runtime-status', label }); } };
   const restartDeadline = () => {
@@ -79,7 +82,7 @@ export async function runTraeCanvasTurn(input: NativeCanvasTurnInput, dependenci
     const toolsHash = createHash('sha256').update(JSON.stringify([...tools].sort((a, b) => a.name.localeCompare(b.name)))).digest('hex');
     relay = await traeAbortable(createWorkBuddyMcpRelay(mcp, tools, controller.signal, (name, started) => {
       wait(started);
-      if (started) { reply.startTool(); status(`TRAE 正在使用画布工具：${name}`); }
+      if (started) { if (active) admission.started(); reply.startTool(); status(`TRAE 正在使用画布工具：${name}`); }
     }), controller.signal);
     controller.signal.throwIfAborted();
     rpc = new TraeCanvasRpc(entry.hostExe, store.workspace,
@@ -96,6 +99,7 @@ export async function runTraeCanvasTurn(input: NativeCanvasTurnInput, dependenci
       if (frame.method !== 'session/request_permission') {
         connection.respondError(id, 'Only permission requests are supported. Ask the user in the chat response.'); return;
       }
+      admission.started();
       const permission = acpPermission(params.options, restrictNativeTools(input));
       if (!permission.canRequest) { connection.respond(id, permission.response()); return; }
       const tool = traeObject(params.toolCall) ? params.toolCall : {};
@@ -118,10 +122,8 @@ export async function runTraeCanvasTurn(input: NativeCanvasTurnInput, dependenci
       const params = frame.params;
       if (frame.method !== 'session/update' || !active || !traeObject(params) || params.sessionId !== sessionId || !traeObject(params.update)) return;
       const update = params.update;
-      if (!promptSubmitted && ['user_message_chunk', 'agent_thought_chunk', 'agent_message_chunk', 'tool_call', 'tool_call_update'].includes(String(update.sessionUpdate))) {
-        promptSubmitted = true;
-        input.onPromptSubmitted?.();
-      }
+      if (['agent_thought_chunk', 'agent_message_chunk', 'tool_call', 'tool_call_update'].includes(String(update.sessionUpdate))
+        || (update.sessionUpdate === 'user_message_chunk' && traeObject(update.content) && update.content.text === input.message)) admission.started();
       if (update.sessionUpdate === 'agent_message_chunk' && traeObject(update.content) && update.content.type === 'text' && typeof update.content.text === 'string') {
         markSkills(); const delta = update.content.text; reply.append(delta, update.messageId);
         if (reply.receivedCharacters > 8 * 1024 * 1024) { controller.abort(new Error('TRAE 回复过大')); return; }
@@ -166,6 +168,10 @@ export async function runTraeCanvasTurn(input: NativeCanvasTurnInput, dependenci
       if (!session.modes.availableModes.some(value => traeObject(value) && value.id === 'default')) throw new Error('TRAE 未提供默认审批模式');
       await traeAbortable(connection.request('session/set_mode', { sessionId, modeId: 'default' }), controller.signal);
     }
+    if ((modelConfig && traeConfig(session, 'model')?.currentValue !== selectedModel.id)
+      || (effort !== undefined && traeConfig(session, 'effort')?.currentValue !== effort)) {
+      throw new Error('TRAE 最终返回的模型或推理强度与选择不一致，本轮未发送');
+    }
     const context = input.execution?.instructions ?? hostTools.previewInstructions ?? (restrictNativeTools(input)
       ? [hostTools.instructions, hostTools.selection,
         `Current selected Skills: ${skills.map(skill => skill.name).join(', ') || '(none)'}. Only this turn's selections apply.`] : [
@@ -183,9 +189,8 @@ export async function runTraeCanvasTurn(input: NativeCanvasTurnInput, dependenci
     controller.signal.throwIfAborted();
     store.write(sessionId, toolsHash);
     active = true; clearTimeout(setupTimer); restartDeadline(); status('TRAE 正在准备回复');
-    const promptResult = connection.request('session/prompt', { sessionId, prompt });
     if (traeObject(steering) && steering.supported === true) {
-      input.onSteerReady?.(async (_messageId, message) => {
+      admission.configure(async (_messageId, message) => {
         controller.signal.throwIfAborted();
         if (!active) throw new Error('TRAE 当前轮次已结束');
         const result = await traeAbortable(connection.request('_session/steering', {
@@ -195,17 +200,19 @@ export async function runTraeCanvasTurn(input: NativeCanvasTurnInput, dependenci
         if (result.outcome !== 'injected') throw new Error('TRAE 未确认将补充消息加入本轮');
       });
     }
-    const result = await traeAbortable(promptResult, controller.signal);
+    const result = await traeAbortable(connection.request('session/prompt', { sessionId, prompt }), controller.signal);
+    active = false;
+    await admission.finish();
     controller.signal.throwIfAborted();
     if (result.stopReason === 'cancelled') throw new Error('已停止');
     if (result.stopReason && result.stopReason !== 'end_turn') throw new Error(`TRAE 提前结束了本轮（${String(result.stopReason)}）`);
     const text = reply.text;
     if (!text.trim()) throw new Error('TRAE 未返回回复正文；原生会话已保留，请检查账号状态后重试');
-    markSkills(); active = false;
+    markSkills();
     const usage = traeUsage(result);
     return { text, ...(usage ? { usage } : {}) };
   } finally {
-    input.onSteerReady?.(null);
+    admission.close();
     clearTimeout(setupTimer); deadline?.clear(); controller.abort(); release(); relay?.close();
     input.signal.removeEventListener('abort', abort); controller.signal.removeEventListener('abort', stop);
     rpc?.close(); if (rpc) await rpc.stopped;

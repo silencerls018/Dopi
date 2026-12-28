@@ -292,6 +292,7 @@ describe('Doubao isolated canvas desktop loop', () => {
     })
     const result = runInterruptibleTurn(turn => runDoubaoCanvasTurn(turn, f.dependencies), { ...data, onSteerReady: ready })
     await vi.waitFor(() => expect(ready).toHaveBeenCalledWith(expect.any(Function), 'interrupt'))
+    expect(ready.mock.calls.filter(([handler]) => handler).every(([, mode]) => mode === 'interrupt')).toBe(true)
     const sent = ready.mock.calls[0][0]!('queued-1', followup).then(delivered)
     expect(stopped).toHaveBeenCalledOnce()
     expect(f.run).toHaveBeenCalledOnce()
@@ -366,6 +367,7 @@ describe('Doubao isolated canvas desktop loop', () => {
   it('rejects unsupported effort/multiple skills before any connection and bounds tool loops', async () => {
     const f = fixture([json('', [canvasRun('oxlyc_read_canvas')])])
     await expect(runDoubaoCanvasTurn({ ...input(), reasoningEffort: 'high' }, f.dependencies)).rejects.toThrow('思考强度')
+    await expect(runDoubaoCanvasTurn({ ...input(), contextWindow: 1_000_000 }, f.dependencies)).rejects.toThrow('上下文档位')
     await expect(runDoubaoCanvasTurn({ ...input(), skills: [{ id: 'a', name: 'a', path: 'a' }, { id: 'b', name: 'b', path: 'b' }] }, f.dependencies)).rejects.toThrow('一个 Skill')
     expect(f.run).not.toHaveBeenCalled()
     await expect(runDoubaoCanvasTurn(input(), { ...f.dependencies, maxRounds: 1 })).rejects.toThrow('往返上限')

@@ -32,7 +32,7 @@ export function useHermesCanvasModel(enabled: boolean, preferred?: TextApiDefaul
     try {
       const [api, selected] = JSON.parse(key)
       if (api && !getDesktopBridge()?.nativeCanvas?.directApi) throw new Error('请重启更新后的 Dopi 以使用 API 直连。')
-      const response = await read(selected || undefined)
+      const response = await read(selected || undefined, api)
       const data = api ? directCanvasSelection(response, selected) : response
       if (sequence.current === id) setState({ key, data, error: '', checkedAt: Date.now() })
     } catch (error) {

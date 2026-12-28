@@ -4,6 +4,22 @@ export type StartupService = {
   stop?: () => void
 }
 
+/** A background deadline must not outlive the operation or keep the app running. */
+export async function waitForStartupStep(operation: Promise<unknown>, timeoutMs: number, signal: AbortSignal) {
+  let release!: () => void
+  const deadline = new Promise<void>(resolve => { release = resolve })
+  const timer = setTimeout(release, timeoutMs)
+  timer.unref()
+  signal.addEventListener('abort', release, { once: true })
+  if (signal.aborted) release()
+  try {
+    await Promise.race([operation, deadline])
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', release)
+  }
+}
+
 /** The canvas never awaits this queue. AI callers share its readiness promise. */
 export function createDesktopServiceStartup(options: {
   stages: StartupService[][]
@@ -17,6 +33,7 @@ export function createDesktopServiceStartup(options: {
   let timer: ReturnType<typeof setTimeout> | undefined
   let stopped = false
   let released = false
+  let ready = false
 
   async function run(service: StartupService): Promise<void> {
     if (stopped) return
@@ -49,6 +66,7 @@ export function createDesktopServiceStartup(options: {
         }))
         if (stopped) throw new Error('Desktop services are shutting down')
       }
+      ready = true
       options.onReady()
     })()
     return pending
@@ -56,6 +74,7 @@ export function createDesktopServiceStartup(options: {
 
   return {
     ensureReady,
+    isReady: () => ready && !stopped,
     windowReady(delayMs = 750): void {
       if (released || stopped) return
       released = true

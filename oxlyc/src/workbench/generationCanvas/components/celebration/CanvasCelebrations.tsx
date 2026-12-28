@@ -9,7 +9,7 @@ import { CompletionBurst, WingedStar } from './CompletionArt'
 import './canvasCelebrations.css'
 
 type Props = {
-  stage: RefObject<HTMLElement>
+  stage: RefObject<HTMLElement | null>
   nodes: ReadonlyMap<string, GenerationCanvasNode>
   collapsed: ReadonlySet<string>
   viewport: CanvasViewportSource

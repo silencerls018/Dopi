@@ -34,6 +34,7 @@ export type PersistedThread = {
   messages: PersistedAiMessage[]
   canvasQueue?: CanvasQueuedMessage[]
   canvasWires?: CanvasAssistantWire[]
+  canvasUnread?: string[]
   doubaoAccountKey?: string
 }
 /** 一个面板(创作/画布)的会话列表 + 当前活动线程。 */

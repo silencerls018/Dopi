@@ -81,6 +81,8 @@ export type AgentsChatStreamEvent =
   | { event: 'tool-error'; data: { toolCallId: string; toolName: string; message: string } }
   | { event: 'step-finish'; data: { finishReason: string } }
   | { event: 'runtime-status'; data: { status: string; label: string } }
+  | { event: 'steer-ready'; data: { ready: boolean } }
+  | { event: 'steer-pending'; data: { messageIds: string[] } }
   | { event: 'canvas-activity'; data: { activity: import('../../electron/shared/canvasChat').CanvasChatActivity } }
   | { event: 'result'; data: { response: AgentsChatResponseDto } }
   | { event: 'error'; data: { message: string; code?: string } }
@@ -107,7 +109,7 @@ export type AgentChatV2Session = {
   sessionId: string
   confirmTool: (toolCallId: string, decision: AgentChatV2ToolDecision) => Promise<void>
   cancel: (waitForRelease?: boolean) => Promise<void>
-  steer: (input: string) => Promise<{ ok: boolean; error?: string }>
+  steer: (input: string, messageId?: string) => Promise<{ ok: boolean; error?: string }>
 }
 
 /**
@@ -238,6 +240,13 @@ export async function openDesktopAgentsChatStream(
           handlers.onEvent({ event: 'step-finish', data: { finishReason: String(evt.finishReason || 'unknown') } })
           return
         }
+        case 'steer-ready':
+          handlers.onEvent({ event: 'steer-ready', data: { ready: evt.ready === true && !!desktop.agents.steerChatV2 } })
+          return
+        case 'steer-pending':
+          if (Array.isArray(evt.messageIds)) handlers.onEvent({ event: 'steer-pending',
+            data: { messageIds: evt.messageIds.filter((id): id is string => typeof id === 'string') } })
+          return
         case 'runtime-status': {
           handlers.onEvent({
             event: 'runtime-status',
@@ -292,11 +301,11 @@ export async function openDesktopAgentsChatStream(
         await desktop.agents.confirmTool(sessionId, toolCallId, decision)
       },
       cancel: stop,
-      steer: async (input) => {
+      steer: async (input, messageId) => {
         const text = input.trim()
         if (!text) return { ok: false, error: 'steer input is required' }
         if (!desktop.agents.steerChatV2) return { ok: false, error: 'Hermes run steering is unavailable' }
-        return desktop.agents.steerChatV2(sessionId!, text)
+        return messageId ? desktop.agents.steerChatV2(sessionId!, text, messageId) : desktop.agents.steerChatV2(sessionId!, text)
       },
     })
   } catch (error: unknown) {

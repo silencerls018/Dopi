@@ -37,6 +37,13 @@ describe('floating assistant layout', () => {
     expect(dialogBounds(900, 700, size, 390, {}).height).toBe(176)
   })
 
+  it('only makes room for a selected skill when the draft has no space to spare', () => {
+    const saved = { width: 272, height: 150 }
+    expect(dialogBounds(900, 700, saved, 390, { skill: true }).height).toBe(184)
+    expect(dialogBounds(900, 700, saved, 390, { skill: true, history: true }).height).toBe(240)
+    expect(dialogBounds(900, 700, saved, 390, {}).height).toBe(150)
+  })
+
   it('temporarily makes space for an attachment without losing the chosen dimensions', () => {
     const saved = { width: 350, height: 245 }
     const content = { history: true, attachment: true }

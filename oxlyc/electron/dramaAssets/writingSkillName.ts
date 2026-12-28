@@ -14,16 +14,16 @@ function installedWritingChoices(): WritingChoice[] {
   ];
 }
 
-export function projectWritingOptions(root: string, projectId: string, askWhatToDeliver = false) {
+export function projectWritingOptions(root: string, projectId: string) {
   const setting = projectWritingSelection(root, projectId);
   const installed = installedWritingChoices();
   const choices = [...installed, tableRules];
   const preferred = choices.find(choice => choice.id === (setting.projectDefault || ""));
   const unavailable = setting.unavailable || !preferred;
-  const choiceRequired = unavailable || ((askWhatToDeliver || !setting.hasWritingSelection) && installed.length > 1)
-    ? { status: "writing_skill_required" as const, choices, projectDefault: unavailable ? null : preferred.id,
+  const choiceRequired = unavailable
+    ? { status: "writing_skill_required" as const, choices, projectDefault: null,
         hasWritingSelection: setting.hasWritingSelection,
-        guide: (unavailable ? "先前的写词 Skill 已不可用。" : "") +
+        guide: "先前的写词 Skill 已不可用。" +
           "请列出全剧资产库当前可用的写词选项，同名项注明来源或文件名。等用户选定后，用所选 id 作为 promptSkill 重试。" }
     : undefined;
   return { ...setting, choices, preferred: unavailable ? undefined : preferred, choiceRequired };

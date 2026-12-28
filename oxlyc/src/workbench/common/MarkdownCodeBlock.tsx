@@ -5,7 +5,7 @@ import { WorkbenchButton } from '../../design/workbenchActions'
 import { copyTextToClipboard } from '../../utils/copyTextToClipboard'
 
 /** The toolbar stays outside pre: selecting or copying code never includes its label. */
-export function MarkdownCodeBlock({ className = '', prompt = false, ...props }: ComponentPropsWithoutRef<'pre'> & { prompt?: boolean }): JSX.Element {
+export function MarkdownCodeBlock({ className = '', prompt = false, ...props }: ComponentPropsWithoutRef<'pre'> & { prompt?: boolean }): React.JSX.Element {
   const { t } = useTranslation()
   const copyLabel = t(prompt ? 'generationCommon.provenance.copyPrompt' : 'creationAi.textCopy.block')
   const pre = useRef<HTMLPreElement>(null)

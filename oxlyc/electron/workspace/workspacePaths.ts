@@ -35,18 +35,19 @@ function assertExistingAncestorsStayInsideWorkspace(workspaceRoot: string, targe
     return;
   }
 
-  const realRoot = fs.realpathSync(workspaceRoot);
+  // Resolving the whole root path is only needed for a symlink boundary check.
+  // Keep this per-call so a moved folder or a changed junction cannot leave stale paths.
+  let realRoot: string | undefined;
   const relative = path.relative(workspaceRoot, targetPath);
   const segments = relative ? relative.split(path.sep).filter(Boolean) : [];
   let cursor = workspaceRoot;
 
   for (const segment of segments) {
     cursor = path.join(cursor, segment);
-    if (!fs.existsSync(cursor)) {
-      break;
-    }
-    const stat = fs.lstatSync(cursor);
+    const stat = fs.lstatSync(cursor, { throwIfNoEntry: false });
+    if (!stat) break;
     if (stat.isSymbolicLink()) {
+      realRoot ??= fs.realpathSync(workspaceRoot);
       assertRelativeInsideRoot(realRoot, fs.realpathSync(cursor));
     }
   }

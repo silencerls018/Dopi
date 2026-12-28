@@ -21,7 +21,7 @@ function labelFor(accelerator: string, mac: boolean): string {
   return accelerator.split('+').map(key => keys[key] ?? key).join(mac ? '' : ' + ')
 }
 
-export function ScreenshotHotkeySection(): JSX.Element {
+export function ScreenshotHotkeySection(): React.JSX.Element {
   const desktop = getDesktopBridge()
   const api = desktop?.screenshot
   const [status, setStatus] = React.useState<ScreenshotHotkeyStatus | null>(null)
@@ -68,7 +68,7 @@ type ControlsProps = {
   run: (action: Action) => void
 }
 
-export function ScreenshotHotkeyControls({ mac, status, busy, failed, run }: ControlsProps): JSX.Element {
+export function ScreenshotHotkeyControls({ mac, status, busy, failed, run }: ControlsProps): React.JSX.Element {
   const { t } = useTranslation()
   const hint = React.useId()
   const needsPermission = mac && status?.enabled && status.screenAccess !== 'granted'

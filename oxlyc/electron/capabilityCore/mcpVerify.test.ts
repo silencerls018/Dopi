@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installMcp } from './mcpConfig'
-import { verifyMcp } from './mcpVerify'
+import { verifyMcp, verifyMcpTemplate } from './mcpVerify'
 import { SERVER_INFO } from './mcpVersions'
 
 let homeDir = ''
@@ -57,6 +57,42 @@ function fixture(mode = 'normal') {
 }
 
 describe('capabilityCore/mcpVerify', () => {
+  it('probes the built-in template before installation and ignores inherited policy flags', async () => {
+    fixture()
+    vi.stubEnv('DOPI_MCP_PROFILE', 'canvas')
+    vi.stubEnv('DOPI_MCP_READ_ONLY', '1')
+    expect(await verifyMcpTemplate({ readOnly: false, canvasProfile: false }))
+      .toMatchObject({ ok: true, toolCount: 1, stale: false })
+    expect(await verifyMcpTemplate({ readOnly: true, canvasProfile: true }))
+      .toMatchObject({ ok: true, toolCount: 2, stale: false })
+    expect(fs.readdirSync(homeDir)).toEqual([path.basename(trustedApp)])
+  })
+
+  it('uses the requested template policy even if an unrelated client has a different registration', async () => {
+    fixture('unsafe')
+    const target = path.join(homeDir, '.claude.json')
+    const original = JSON.stringify({ mcpServers: { oxlyc: { command: 'obsolete' } } })
+    fs.writeFileSync(target, original)
+    vi.stubEnv('DOPI_MCP_READ_ONLY', '1')
+    expect(await verifyMcpTemplate({ readOnly: false, canvasProfile: true })).toMatchObject({ ok: true, toolCount: 2 })
+    expect(await verifyMcpTemplate({ readOnly: true, canvasProfile: false }))
+      .toMatchObject({ ok: false, reason: 'handshake-failed', stale: false })
+    expect(fs.readFileSync(target, 'utf8')).toBe(original)
+    expect(fs.existsSync(target + '.oxlyc-backup')).toBe(false)
+  })
+
+  it('rejects missing flags, non-booleans and launcher overrides before spawning a template', async () => {
+    const policy = { readOnly: true, canvasProfile: true }
+    const marker = path.join(homeDir, 'started')
+    fs.writeFileSync(trustedApp, 'import fs from "node:fs";fs.writeFileSync(' + JSON.stringify(marker) + ', "started")')
+    for (const invalid of [null, undefined, [], 'codex', {}, { readOnly: false }, { canvasProfile: false },
+      { ...policy, readOnly: '1' }, { ...policy, canvasProfile: 1 },
+      { ...policy, command: 'node' }, { ...policy, args: [] }, { ...policy, env: {} }]) {
+      await expect(verifyMcpTemplate(invalid)).rejects.toThrow('布尔值')
+    }
+    expect(fs.existsSync(marker)).toBe(false)
+  })
+
   it('does not start a process when the client has no registration', async () => {
     expect(await verifyMcp()).toMatchObject({ ok: false, reason: 'not-installed' })
   })

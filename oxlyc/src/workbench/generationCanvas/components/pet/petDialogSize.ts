@@ -6,8 +6,11 @@ export type ResizeEdge = typeof resizeEdges[number]
 const storageKey = 'oxlyc.pet-dialog-size.v1'
 export const margin = 8
 export const minWidth = 272
-type Content = { history?: boolean; attachment?: boolean }
-const minHeight = ({ history, attachment }: Content) => (history ? 240 : 150) + (attachment ? 80 : 0)
+type Content = { history?: boolean; attachment?: boolean; skill?: boolean }
+// The selected skill is one compact row. An existing conversation can give
+// up that space, but a collapsed empty composer has no message area to shrink.
+const minHeight = ({ history, attachment, skill }: Content) =>
+  (history ? 240 : skill ? 184 : 150) + (attachment ? 80 : 0)
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, Math.round(value)))
 
 // Persist only axes the user changed. Clamping to a smaller canvas is temporary.

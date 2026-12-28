@@ -10,7 +10,7 @@ type AiReplyActionButtonProps = {
   content: string
 }
 
-export function AiReplyActionButton({ content }: AiReplyActionButtonProps): JSX.Element | null {
+export function AiReplyActionButton({ content }: AiReplyActionButtonProps): React.JSX.Element | null {
   const { t } = useTranslation()
   const documentTools = useWorkbenchStore((state) => state.creationDocumentTools)
   const [done, setDone] = React.useState(false)

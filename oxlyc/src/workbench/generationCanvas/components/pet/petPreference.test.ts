@@ -1,7 +1,28 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { readCanvasPetScale, setCanvasPetScale, readCanvasPetEnabled, setCanvasPetEnabled, readPuppyCaged, setPuppyCaged } from './petPreference'
+import { readCanvasPetScale, setCanvasPetScale, readCanvasPetEnabled, setCanvasPetEnabled,
+  readPuppyCaged, setPuppyCaged, readPetHandoffEffect, setPetHandoffEffect } from './petPreference'
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('defaults to an antenna for older installations and keeps a chosen effect across pet mode changes', () => {
+  const values = new Map<string, string>()
+  vi.stubGlobal('window', { localStorage: {
+    getItem: (name: string) => values.get(name) ?? null,
+    setItem: (name: string, value: string) => values.set(name, value),
+  } })
+  expect(readPetHandoffEffect()).toBe('wire')
+  values.set('oxlyc.canvas-pet.handoff.v1', 'corrupt')
+  expect(readPetHandoffEffect()).toBe('wire')
+  setPetHandoffEffect('throw')
+  setCanvasPetEnabled(false)
+  setCanvasPetEnabled(true)
+  expect(readPetHandoffEffect()).toBe('throw')
+  vi.stubGlobal('window', { localStorage: { setItem: () => { throw new Error('blocked') } } })
+  setPetHandoffEffect('throw')
+  expect(readPetHandoffEffect()).toBe('throw')
+  vi.stubGlobal('window', { localStorage: { setItem() {}, getItem: () => null } })
+  setPetHandoffEffect('wire')
+})
 
 it('keeps the cage locked independently of project and pet visibility', () => {
   const values = new Map<string, string>()

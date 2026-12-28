@@ -6,7 +6,7 @@ import type { NotificationSettings } from '../../../electron/settings/notificati
 import { SettingsGroup } from './SettingsGroup'
 import { saveTaskCenterNotificationSettings } from '../taskCenter/taskCenterSettings'
 
-export function NotificationSettingsSection(): JSX.Element {
+export function NotificationSettingsSection(): React.JSX.Element {
   const { t } = useTranslation()
   const api = getDesktopBridge()?.settings?.notifications
   const [settings, setSettings] = React.useState<NotificationSettings | null>(null)

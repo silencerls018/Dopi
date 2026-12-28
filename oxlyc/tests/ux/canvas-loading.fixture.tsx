@@ -25,7 +25,7 @@ window.oxlycDesktop = { workspace: {
 } } as typeof window.oxlycDesktop
 await i18n.changeLanguage('zh-CN')
 let revision = 0
-function load(kind = 'images', readingMs = 150) {
+function load(kind = 'images', readingMs: number | null = 150) {
   const id = `loading-test-${++revision}`
   const finish = beginCanvasProjectOpening(id, useProjectCanvasStore.getState().projectId)
   useWorkbenchStore.setState({ activeCategoryId: 'shots', categoryViewports: { shots: { zoom: .7, offset: { x: 20, y: 80 } } } })
@@ -42,11 +42,12 @@ function load(kind = 'images', readingMs = 150) {
       { id: 'main', name: '1-1', createdAt: 1, updatedAt: 1, snapshot: { nodes, edges: [], groups: [] } },
       { id: 'empty', name: '1-2', createdAt: 1, updatedAt: 1, snapshot: { nodes: [], edges: [], groups: [] } },
     ] })
-  }, Math.min(60, readingMs / 2))
-  window.setTimeout(finish, readingMs)
+  }, Math.min(60, (readingMs ?? 120) / 2))
+  if (readingMs !== null) window.setTimeout(finish, readingMs)
+  return finish
 }
-Object.assign(window, { loadingTest: { load, switchProjectCanvas, canvas, workbench: useWorkbenchStore, opening: useCanvasOpeningStore, observeCanvasReadiness, setCanvasPerformanceMode } })
-load('images', 1200)
+const finishInitialRead = load('images', new URLSearchParams(location.search).has('manual') ? null : 1200)
+Object.assign(window, { loadingTest: { load, finishInitialRead, switchProjectCanvas, canvas, workbench: useWorkbenchStore, opening: useCanvasOpeningStore, observeCanvasReadiness, setCanvasPerformanceMode } })
 createRoot(document.getElementById('root')!).render(<MantineProvider>
   <header data-fixture-toolbar style={{ position: 'fixed', inset: '0 0 auto 0', height: 48 }}>工具栏</header>
   <aside data-fixture-sidebar style={{ position: 'fixed', inset: '48px auto 0 0', width: 220 }}>项目导航</aside>

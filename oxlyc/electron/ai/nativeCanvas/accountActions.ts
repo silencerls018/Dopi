@@ -25,7 +25,7 @@ export function registerCanvasAccounts(setup: ReturnType<typeof createCanvasClie
     if (running) return running
     const signIn = async () => {
       const result = await (region === undefined ? connections.login(agent) : connections.login(agent, region))
-      if (result.ok && isCanvasSetupClient(agent)) invalidate(agent)
+      if (result.ok) invalidate(agent)
       return result
     }
     const result = (isCanvasSetupClient(agent) ? setup.login(agent, signIn) : signIn()).finally(() => logins.delete(agent))

@@ -11,7 +11,7 @@ import {
   type OxlycColorSchemeContextValue,
 } from './colorScheme'
 
-export function OxlycColorSchemeProvider({ children }: { children: React.ReactNode }): JSX.Element {
+export function OxlycColorSchemeProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
   const [colorScheme, setColorSchemeState] = React.useState<OxlycColorScheme>(() => resolveInitialColorScheme())
 
   const setColorScheme = React.useCallback((scheme: OxlycColorScheme) => {

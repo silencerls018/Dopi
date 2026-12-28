@@ -32,7 +32,7 @@ const TOOLBAR_LEFT_GROUPS: readonly (readonly string[])[] = [
   ['bullet-list', 'ordered-list', 'blockquote'],
 ]
 const TOOLBAR_RIGHT_GROUP: readonly string[] = ['undo', 'redo']
-function ToolbarButton({ action }: { action: RichTextAction }): JSX.Element {
+function ToolbarButton({ action }: { action: RichTextAction }): React.JSX.Element {
   return (
     <WorkbenchIconButton
       className={cn(
@@ -53,11 +53,11 @@ function ToolbarButton({ action }: { action: RichTextAction }): JSX.Element {
   )
 }
 
-function ToolbarDivider(): JSX.Element {
+function ToolbarDivider(): React.JSX.Element {
   return <div className="w-px h-[18px] bg-workbench-border mx-1" aria-hidden="true" />
 }
 
-function WorkbenchEditorToolbar({ editor, split }: { editor: Editor | null; split?: () => void }): JSX.Element {
+function WorkbenchEditorToolbar({ editor, split }: { editor: Editor | null; split?: () => void }): React.JSX.Element {
   const { t } = useTranslation()
   const actions = buildRichTextActions(editor)
   if (actions.length === 0) {
@@ -105,7 +105,7 @@ function WorkbenchEditorToolbar({ editor, split }: { editor: Editor | null; spli
 
 export default function WorkbenchEditor({ scene = null, startWriting = false, onSplit, onAsk }: {
   scene?: ScriptScene | null; startWriting?: boolean; onSplit?: (line: number) => void; onAsk?: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const workbenchDocument = useWorkbenchStore((state) => state.workbenchDocument)
   const setWorkbenchDocument = useWorkbenchStore((state) => state.setWorkbenchDocument)

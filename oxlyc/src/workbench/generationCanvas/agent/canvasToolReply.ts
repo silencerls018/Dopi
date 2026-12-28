@@ -1,9 +1,10 @@
+import { chatText } from '../../../../electron/shared/canvasChatCopy'
 // Some providers serialize a tool request into the reply text. Only real tool
 // events establish execution. Keep quoted Markdown and user-provided examples intact.
 export const incompleteCanvasReply = '这一步没有返回处理结果。'
 
 export function incompleteReplyText(text: string, independent: boolean) {
-  if (independent && !text.trim()) return '独立任务未执行工具指令，助手没返回正文。请重发。'
+  if (independent && !text.trim()) return chatText('独立任务未执行工具指令，助手没返回正文。请重发。', 'No tool ran and the assistant returned no text. Resend the message.')
   return [text, incompleteCanvasReply].filter(Boolean).join('\n\n')
 }
 

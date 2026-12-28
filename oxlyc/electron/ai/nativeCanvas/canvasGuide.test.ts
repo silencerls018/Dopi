@@ -16,6 +16,7 @@ describe('on-demand canvas operating guidance', () => {
       expect(guide).toContain(canvasQuestionGuidance);
       expect(guide).toContain('用户用文字回答');
       expect(guide).toContain('不重复问');
+      expect(guide).toContain('即使 Skill 或旧按钮要求追问，也不要主动询问是否配站位图');
     }
     for (const guide of [canvasGuideInstructions, nativeCanvasTaskGuidance]) {
       expect(guide).toContain('按当前作品和任务拟定');
@@ -55,7 +56,7 @@ describe('on-demand canvas operating guidance', () => {
     }
     expect(canvasGuideInstructions).not.toContain('写词选择卡');
     expect(readCanvasGuide('drama')).toContain('项目 BOT 仅交稿');
-    expect(readCanvasGuide('drama')).toContain('已入库的任务不再 publish');
+    expect(readCanvasGuide('drama')).toContain('普通已入库任务不重复发布');
     expect(readCanvasGuide('drama')).toContain('只拆清单，暂不写词');
     for (const topic of ['drama', 'assetWriting']) {
       expect(readCanvasGuide(topic)).toContain('writing_skill_required');

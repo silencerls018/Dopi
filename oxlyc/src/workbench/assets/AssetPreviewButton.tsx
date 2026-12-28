@@ -4,7 +4,7 @@ import { useAssetHoverPreview } from './useAssetHoverPreview'
 
 export function AssetPreviewButton({ media, onMouseEnter, onMouseLeave, onClick, ...button }: {
   media: PreviewMedia
-} & React.ButtonHTMLAttributes<HTMLButtonElement>): JSX.Element {
+} & React.ButtonHTMLAttributes<HTMLButtonElement>): React.JSX.Element {
   const preview = useAssetHoverPreview(media, 'choice')
   return <>
     <button type="button" {...button}

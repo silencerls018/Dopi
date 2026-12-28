@@ -12,7 +12,7 @@ export const AssetGridCell = React.memo(function AssetGridCell({
 }: {
   asset: AssetRef
   onSelect: (asset: AssetRef) => void
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   return (
     <Tooltip>

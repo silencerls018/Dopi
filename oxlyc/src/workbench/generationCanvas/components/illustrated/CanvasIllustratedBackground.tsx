@@ -1,6 +1,6 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
-import { vesperCloudBrightness } from '../canvasAppearancePreference'
+import { vesperCloudBrightness, vesperFlight } from '../canvasAppearancePreference'
 import type { CanvasViewport, CanvasViewportSource } from '../canvasViewportCommitter'
 import './illustrated.css'
 
@@ -22,17 +22,19 @@ type Props = CanvasViewport & {
   mode: keyof typeof backgrounds
   animated: boolean
   brightness?: number
+  flight?: boolean
   liveViewport?: CanvasViewportSource
 }
 
 type Status = 'static' | 'loading' | 'ready' | 'fallback'
 
-export function VesperCloudBackground({ animated, ...view }: Omit<Props, 'mode' | 'brightness'>) {
+export function VesperCloudBackground({ animated, ...view }: Omit<Props, 'mode' | 'brightness' | 'flight'>) {
   const brightness = vesperCloudBrightness.useValue()
-  return <CanvasIllustratedBackground {...view} mode="vesperCloud" animated={animated && brightness > 0} brightness={brightness} />
+  const flight = vesperFlight.useValue()
+  return <CanvasIllustratedBackground {...view} key={String(flight)} flight={flight} mode="vesperCloud" animated={animated && brightness > 0} brightness={brightness} />
 }
 
-export function CanvasIllustratedBackground({ mode, animated, brightness, zoom, offset, liveViewport }: Props) {
+export function CanvasIllustratedBackground({ mode, animated, brightness, flight, zoom, offset, liveViewport }: Props) {
   const { t } = useTranslation()
   const poster = React.useRef<HTMLImageElement>(null)
   const [status, setStatus] = React.useState<Status>(animated ? 'loading' : 'static')
@@ -76,7 +78,10 @@ export function CanvasIllustratedBackground({ mode, animated, brightness, zoom, 
       // layout so both always describe the same pixels, even on ultrawide screens.
       const source = new Image()
       source.src = image.currentSrc || image.src
-      void Promise.all([import('./renderer'), backgrounds[mode].load(signal), source.decode()])
+      const scene = mode === 'vesperCloud' && flight
+        ? import('./nebula/flight').then(module => module.loadScene(signal))
+        : backgrounds[mode].load(signal)
+      void Promise.all([import('./renderer'), scene, source.decode()])
         .then(([{ mountBackground }, { createScene }]) => {
           if (signal.aborted) return
           const refresh = mountBackground(stage, source, createScene, () => liveViewport?.read() ?? view.current, signal, fail,
@@ -97,10 +102,10 @@ export function CanvasIllustratedBackground({ mode, animated, brightness, zoom, 
       active?.abort()
       invalidate.current = null
     }
-  }, [animated, mode, liveViewport])
+  }, [animated, mode, liveViewport, flight])
 
   return <>
-    <div className="canvas-illustrated" data-illustrated-scene={mode} data-scene-status={status} aria-hidden="true"
+    <div className="canvas-illustrated" data-illustrated-scene={mode} data-flight={flight} data-scene-status={status} aria-hidden="true"
       style={brightness === undefined ? undefined : { opacity: brightness / 100 }}>
       <img src={backgrounds[mode].image} ref={poster} alt="" draggable={false} />
     </div>

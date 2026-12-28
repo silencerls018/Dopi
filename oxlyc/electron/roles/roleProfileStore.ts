@@ -75,7 +75,7 @@ export type ProjectRoleWorkspaceSettings = {
   catalogModelKey?: string;
   customApiBaseUrl: string;
   customApiKey: string;
-  /** The editor received a placeholder because the keyring was locked. */
+  /** The editor received a placeholder because the key was unavailable or omitted. */
   customApiKeyUnavailable?: boolean;
   customApiModel: string;
   customApiType: RoleApiType;
@@ -305,8 +305,8 @@ export function readRoleSoul(roleId: string): string {
   return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : "";
 }
 
-function readRolePersona(normalized: string) {
-  ensureBuiltinRoleSouls();
+function readRolePersona(normalized: string, provision = true) {
+  if (provision) ensureBuiltinRoleSouls();
   const soulFile = hermesRoleSoulFile(normalized);
   return {
     soul: fs.existsSync(soulFile) ? fs.readFileSync(soulFile, "utf8") : "",
@@ -315,30 +315,41 @@ function readRolePersona(normalized: string) {
 }
 
 type RoleApiSettings = Omit<ProjectRoleWorkspaceSettings, 'soul' | 'skills'>;
+type RoleSettingsPatch = Partial<Omit<ProjectRoleWorkspaceSettings, 'roleId'>>;
+const API_FIELDS = ['apiMode', 'catalogVendorKey', 'catalogModelKey', 'customApiBaseUrl', 'customApiModel', 'customApiType', 'customApiKey'] as const;
+
+export function hasRoleApiPatch(patch: Partial<RoleApiSettings>): boolean {
+  return API_FIELDS.some(key => patch[key] !== undefined);
+}
 
 function readRoleSettingsSource(file: string): string | null {
-  return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+  try { return fs.readFileSync(file, "utf8"); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw new Error('角色设置暂时无法读取', { cause: error });
+  }
 }
 
 function readRoleApiSnapshot(projectId: string, roleId: string, strict = false) {
   const normalized = normalizeId(roleId);
   let source: string | null = null;
-  let paths: {
-    wikiReadEnabled?: unknown; apiMode?: unknown;
-    catalogVendorKey?: unknown; catalogModelKey?: unknown;
-    customApiBaseUrl?: unknown; customApiModel?: unknown; customApiType?: unknown;
-    customApiKeyRecord?: ApiKeyRecord;
-  } = {};
+  let paths: Partial<Record<keyof RoleApiSettings | 'version', unknown>> & { customApiKeyRecord?: ApiKeyRecord } = {};
+  let settingsUnavailable = false;
   try {
     source = readRoleSettingsSource(roleSettingsPath(projectId, normalized));
     if (source !== null) {
       const parsed = JSON.parse(source);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('角色设置文件格式无效');
       paths = parsed as typeof paths;
+      if (paths.customApiKeyRecord != null && typeof paths.customApiKeyRecord.apiKey !== 'string') {
+        delete paths.customApiKeyRecord; // 保留显式的模型选择，不能因密钥异常改走通用模型。
+        throw new Error('角色密钥格式无效');
+      }
     }
-  } catch (error) {
-    if (strict) throw error;
-    paths = {};
+  } catch {
+    // JSON.parse 错误可能带有密钥原文。只向界面报告该岗位不可用。
+    if (strict) throw new Error('角色设置文件损坏或无法读取，已保留原文件。');
+    settingsUnavailable = true;
   }
   const settings: RoleApiSettings = {
     roleId: normalized,
@@ -349,17 +360,28 @@ function readRoleApiSnapshot(projectId: string, roleId: string, strict = false) 
     customApiBaseUrl: typeof paths.customApiBaseUrl === "string" ? paths.customApiBaseUrl : "",
     customApiKey: "",
     customApiModel: typeof paths.customApiModel === "string" ? paths.customApiModel : "",
-    customApiType: ['anthropic', 'openai-responses', 'codex-login'].includes(String(paths.customApiType)) ? paths.customApiType as RoleApiType : 'openai-compatible',
+    customApiType: typeof paths.customApiType === 'string' && ['anthropic', 'openai-responses', 'codex-login'].includes(paths.customApiType) ? paths.customApiType as RoleApiType : 'openai-compatible',
   };
-  return { settings, record: paths.customApiKeyRecord, source };
+  return { settings, record: paths.customApiKeyRecord, source, previous: paths, settingsUnavailable };
+}
+
+/** 维护列表只需识别旧配置是否存在，不向渲染进程发送凭据或文件内容。 */
+export function readRoleMaintenanceState(projectId: string, roleId: string, connectionsOnly = false) {
+  const { settings, record, settingsUnavailable } = readRoleApiSnapshot(projectId, roleId);
+  return {
+    ...(settingsUnavailable ? { settingsUnavailable } : {}),
+    apiMode: settings.apiMode,
+    hasCustomApi: settings.apiMode === 'custom' || Boolean(settings.customApiBaseUrl.trim() || settings.customApiModel.trim() || record?.apiKey.trim()),
+    ...(connectionsOnly ? {} : { wikiReadEnabled: settings.wikiReadEnabled, wikiHasContent: roleWikiHasContent(settings.roleId) }),
+  };
 }
 
 export function readRoleWikiEnabled(projectId: string, roleId: string): boolean {
   return readRoleApiSnapshot(projectId, roleId).settings.wikiReadEnabled;
 }
 
-export async function readRoleApiSettings(projectId: string, roleId: string, includeInactiveKey = false): Promise<RoleApiSettings> {
-  const { settings, record } = readRoleApiSnapshot(projectId, roleId);
+export async function readRoleApiSettings(projectId: string, roleId: string, includeInactiveKey = false, options: { strict?: boolean } = {}): Promise<RoleApiSettings> {
+  const { settings, record } = readRoleApiSnapshot(projectId, roleId, options.strict);
   if (includeInactiveKey || (settings.apiMode === 'custom' && settings.customApiType !== 'codex-login')) {
     settings.customApiKey = await decryptApiKeyRecordAsync(record);
     if (record?.apiKey && !settings.customApiKey) settings.customApiKeyUnavailable = true;
@@ -372,64 +394,70 @@ export async function readRoleWorkspaceSettings(projectId: string, roleId: strin
   return { ...settings, ...readRolePersona(settings.roleId) };
 }
 
-export async function saveRoleWorkspaceSettings(
-  projectId: string,
-  roleId: string,
-  patch: Partial<Omit<ProjectRoleWorkspaceSettings, "roleId">>,
-): Promise<ProjectRoleWorkspaceSettings> {
-  const { settings: current, record, source } = readRoleApiSnapshot(projectId, roleId, true);
+export function readRestoredRoleSettings(projectId: string, roleId: string): ProjectRoleWorkspaceSettings {
+  const { settings, record } = readRoleApiSnapshot(projectId, roleId);
+  return { ...settings, ...readRolePersona(settings.roleId, false), ...(record?.apiKey ? { customApiKeyUnavailable: true } : {}) };
+}
+
+export async function saveRoleWorkspaceSettings(projectId: string, roleId: string, patch: RoleSettingsPatch): Promise<ProjectRoleWorkspaceSettings> {
+  return (await saveRoleSettingsPatch(projectId, roleId, patch)).saved;
+}
+
+export async function saveRoleSettingsPatch(projectId: string, roleId: string, patch: RoleSettingsPatch) {
+  const { settings: current, record, source, previous } = readRoleApiSnapshot(projectId, roleId, true);
   const file = roleSettingsPath(projectId, current.roleId);
-  current.customApiKey = await decryptApiKeyRecordAsync(record);
+  const editsApi = hasRoleApiPatch(patch);
+  const editsPersona = patch.soul !== undefined || patch.skills !== undefined;
+  const enabled = (patch.apiMode ?? current.apiMode) === 'custom';
+  // 切换 Wiki 或改用通用模型时不打开密钥环。老版明文记录仍自动迁移。
+  const needsKey = editsPersona || patch.customApiKey !== undefined || (editsApi && enabled && (patch.customApiType ?? current.customApiType) !== 'codex-login');
+  if (needsKey || record?.enc !== 'safeStorage') current.customApiKey = await decryptApiKeyRecordAsync(record);
   const key = patch.customApiKeyUnavailable && !patch.customApiKey
     ? current.customApiKey : patch.customApiKey ?? current.customApiKey;
-  const enabled = (patch.apiMode ?? current.apiMode) === 'custom';
   // A locked keyring and an empty editor both yield "". Keep the original
   // ciphertext until a replacement is supplied or a readable key is cleared.
   let customApiKeyRecord: ApiKeyRecord | undefined;
   if (record?.apiKey && key === current.customApiKey &&
       (record.enc === 'safeStorage' || !await isSafeStorageAvailable())) {
-    customApiKeyRecord = { ...record, enabled };
+    customApiKeyRecord = editsApi ? { ...record, enabled } : record;
   } else if (key) {
     const now = new Date().toISOString();
     customApiKeyRecord = await makeApiKeyRecordFromPlain(key, `role:${current.roleId}`, enabled, record?.createdAt || now, now);
   }
   // Keyring access can yield to another settings editor or BOT model change.
   if (readRoleSettingsSource(file) !== source) throw new Error('角色配置已更新，请重新打开设置后再保存');
-  const next = { ...current, ...readRolePersona(current.roleId), ...patch, roleId: current.roleId, customApiKey: key };
-  if (customApiKeyRecord?.apiKey && !key) next.customApiKeyUnavailable = true;
+  const next = { ...current, ...readRolePersona(current.roleId, editsPersona), ...patch, roleId: current.roleId, customApiKey: needsKey ? key : '' };
+  if (customApiKeyRecord?.apiKey && !next.customApiKey) next.customApiKeyUnavailable = true;
   else delete next.customApiKeyUnavailable;
-  if (next.apiMode === 'catalog' && !resolveCatalogTextApi(readCatalog(), { vendorKey: next.catalogVendorKey || '', modelKey: next.catalogModelKey || '' })) {
+  if (editsApi && next.apiMode === 'catalog' && !resolveCatalogTextApi(readCatalog(), { vendorKey: next.catalogVendorKey || '', modelKey: next.catalogModelKey || '' })) {
     throw new Error('该角色选择的文本 API 不可用，请重新选择或检查模型接入配置');
   }
-  // SOUL 与 skill 唯一真身写入 Hermes Profile（oxlyc 只透传，不再落盘到项目目录）。
-  fs.mkdirSync(hermesRoleHome(current.roleId), { recursive: true });
-  fs.writeFileSync(hermesRoleSoulFile(current.roleId), stripManagedCrewRules(String(next.soul || "")), "utf8");
-  const skills = Array.isArray(next.skills) ? next.skills.slice(0, 40) : [];
-  writeRoleSkillsToProfile(hermesRoleHome(current.roleId), skills);
+  // Hermes 可能有并行编辑，只写入调用方明确修改的项目。
+  if (patch.soul !== undefined) {
+    fs.mkdirSync(hermesRoleHome(current.roleId), { recursive: true });
+    fs.writeFileSync(hermesRoleSoulFile(current.roleId), stripManagedCrewRules(String(next.soul || "")), "utf8");
+  }
+  if (Array.isArray(patch.skills)) writeRoleSkillsToProfile(hermesRoleHome(current.roleId), patch.skills.slice(0, 40));
   writeJsonFileAtomic(file, {
-    version: 3,
-    wikiReadEnabled: next.wikiReadEnabled === true,
-    apiMode: next.apiMode,
-    catalogVendorKey: next.catalogVendorKey,
-    catalogModelKey: next.catalogModelKey,
-    customApiBaseUrl: next.customApiBaseUrl,
-    customApiModel: next.customApiModel,
-    customApiType: next.customApiType,
+    ...previous,
+    version: Number(previous.version) > 3 ? previous.version : 3,
+    ...(patch.wikiReadEnabled !== undefined ? { wikiReadEnabled: next.wikiReadEnabled } : {}),
+    ...Object.fromEntries(API_FIELDS.filter(key => key !== 'customApiKey' && patch[key] !== undefined).map(key => [key, next[key]])),
     customApiKeyRecord,
   });
   // An explicit role API edit supersedes a previously saved BOT default;
   // persona/skill edits and automatic bootstrap do not change that authority.
-  const apiFields = ['apiMode', 'catalogVendorKey', 'catalogModelKey', 'customApiBaseUrl', 'customApiModel', 'customApiType', 'customApiKey'] as const;
-  if (apiFields.some(key => key in patch && next[key] !== current[key])) {
+  const apiChanged = API_FIELDS.some(key => key in patch && next[key] !== current[key]);
+  if (apiChanged) {
     fs.rmSync(path.join(hermesRoleHome(current.roleId), BOT_SELECTION_FILE), { force: true });
   }
-  return next;
+  return { saved: next, apiChanged };
 }
 
 export function migrateLegacyRoleTextApi(projectId: string, roleId: string, ref: TextApiRef): void {
+  const { previous, settingsUnavailable } = readRoleApiSnapshot(projectId, roleId);
+  if (settingsUnavailable) return; // 由维护页单独提示该岗位，继续迁移其他正常岗位。
   const file = roleSettingsPath(projectId, normalizeId(roleId));
-  let previous: Record<string, unknown> = {};
-  if (fs.existsSync(file)) previous = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
   if (Number(previous.version) >= 3 || previous.apiMode === 'custom' || previous.apiMode === 'catalog') return;
   // Settings-only migration: do not rewrite SOUL, skills, or credentials.
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -442,7 +470,7 @@ export function migrateLegacyRoleTextApi(projectId: string, roleId: string, ref:
 export function saveRoleCatalogSelection(projectId: string, roleId: string, ref: TextApiRef): void {
   if (!resolveCatalogTextApi(readCatalog(), ref)) throw new Error('该角色选择的文本 API 不可用');
   const file = roleSettingsPath(projectId, normalizeId(roleId));
-  const previous = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown> : {};
+  const { previous } = readRoleApiSnapshot(projectId, roleId, true);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   writeJsonFileAtomic(file, { ...previous, version: 3, apiMode: 'catalog', catalogVendorKey: ref.vendorKey, catalogModelKey: ref.modelKey });
 }

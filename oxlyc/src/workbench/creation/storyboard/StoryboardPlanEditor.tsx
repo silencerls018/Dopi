@@ -35,7 +35,7 @@ import StoryboardShotCard from './StoryboardShotCard'
  * 确认 → storyboardPlanToCreateNodesArgs 转 create_canvas_nodes → applyCanvasToolCall 落画布 → 清方案、切生成区。
  */
 
-export default function StoryboardPlanEditor(): JSX.Element | null {
+export default function StoryboardPlanEditor(): React.JSX.Element | null {
   const { t } = useTranslation()
   const plan = useWorkbenchStore((s) => s.storyboardPlan)
   const committed = useWorkbenchStore(s => s.storyboardPlanCommitted)

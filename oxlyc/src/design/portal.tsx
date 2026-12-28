@@ -5,7 +5,7 @@ type BodyPortalProps = {
   children: React.ReactNode
 }
 
-export function BodyPortal({ children }: BodyPortalProps): React.ReactPortal | JSX.Element {
+export function BodyPortal({ children }: BodyPortalProps): React.ReactPortal | React.JSX.Element {
   if (typeof document === 'undefined') {
     return <>{children}</>
   }

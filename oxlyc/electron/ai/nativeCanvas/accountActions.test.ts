@@ -63,6 +63,14 @@ beforeEach(() => {
   host.supports.mockResolvedValue(true)
 })
 describe('account controls in the main window', () => {
+  it.each(['doubao', 'traedesktop', 'qoder'] as const)('invalidates old catalogs after a successful %s login handoff only', async agent => {
+    const { login, invalidate } = fixture()
+    login.mockResolvedValueOnce({ ok: false })
+    await invoke('login', event, agent)
+    expect(invalidate).not.toHaveBeenCalled()
+    await invoke('login', event, agent)
+    expect(invalidate).toHaveBeenCalledExactlyOnceWith(agent)
+  })
   it('uses verified inventory metadata and discards any response that spans a switch', async () => {
     fixture(() => '山海')
     expect(await invoke('account-info', event, 'qoder')).toEqual({ label: '山海', canLogout: true })

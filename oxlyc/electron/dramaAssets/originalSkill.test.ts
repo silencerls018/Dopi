@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { unzipSync } from 'fflate'
 import { afterEach, expect, it, vi } from 'vitest'
+import { importDramaMasterTable } from '../shared/drama/model'
 import { bundledOriginalSkillPath, getOriginalSkillInfo, originalExamplePath, renderOriginalMasterTable, renderVerifiedMasterTable, withOriginalExampleMaterials } from './originalSkill'
 
 const zip = fs.readFileSync(path.join(process.cwd(), 'resources/drama-master-table/drama-master-table.zip'))
@@ -21,6 +22,94 @@ it('uses the pinned instructions and all four references from the user archive',
   expect(info.references).toHaveLength(4)
   for (const reference of info.references) expect(reference.text).toBe(read(reference.path))
   expect(info.promptSource).toContain('references/03-prompt-rules.md')
+})
+
+it('ships the same writing instructions as the editable copies, without the obsolete photo-only rules', async () => {
+  const info = await getOriginalSkillInfo()
+  expect(info.instructions).toContain('dopi_writing_revision: "2"')
+  for (const file of ['01-workflow.md', '02-data-schema.md', '03-prompt-rules.md']) {
+    const copy = fs.readFileSync(path.join('src/workbench/dramaAssets/rules', file), 'utf8')
+    expect(read('references/' + file)).toBe(copy.replaceAll('\r\n', '\n'))
+  }
+  const rules = read('references/03-prompt-rules.md')
+  expect(rules).not.toMatch(/背景为纯白色|固定正向前缀|不得出现手|8K分辨率/)
+  for (const word of ['40°', '右手臂', '人体模型', '纯灰色空间', 'Cinematic stop-motion movie still.', 'Color palette:']) {
+    expect(rules).toContain(word)
+  }
+  for (const aspect of ['9:16', '21:9', '16:9']) expect(rules).toContain('--ar ' + aspect + ' --v 9')
+})
+
+it('renders all three new templates and preserves image edits, age and scene-specific states', async () => {
+  const raw = JSON.parse(read(example + '.json'))
+  const prompts = read('references/03-prompt-rules.md').split('```text\n').slice(1).map(s => s.split('\n')[0])
+  expect(prompts).toHaveLength(3)
+  const groups = ['人物资产', '场景资产', '道具资产']
+  for (const [i, category] of groups.entries()) raw.assets[category][0][2] = prompts[i]
+  raw.asset_versions.人物资产['林岚（灰色雨衣）'].age_stage = '青年'
+  raw.asset_versions.人物资产['林岚（米白色针织衫）'].age_stage = '青年'
+  const { html, raw: verified } = await renderVerifiedMasterTable(raw, read(example + '.txt'))
+  const library = importDramaMasterTable(verified)
+  for (const prompt of prompts) {
+    expect(library.assets.some(asset => asset.prompt === prompt)).toBe(true)
+    expect(html).toContain(prompt.replaceAll('"', '&quot;'))
+  }
+  const outfit = library.assets.find(a => a.canonicalName === '林岚（米白色针织衫）')
+  expect(outfit).toMatchObject({ ageStage: '青年', dependencies: [{ sourceName: '林岚（灰色雨衣）', editKind: 'wardrobe' }] })
+  for (const category of groups.slice(1)) {
+    const name = raw.assets[category][0][0]
+    expect(library.assets.find(a => a.canonicalName === name)?.states).toEqual(raw.asset_versions[category][name].states)
+  }
+})
+
+it('keeps age, location and prop variants bound to their source images on a later scene', async () => {
+  const raw = JSON.parse(read(example + '.json'))
+  const heading = 'SC05 候车室 日 内'
+  const quote = '三十年后，林岚披着灰色雨衣回到白天的候车室。墙上的圆钟表蒙已经裂开。'
+  const cast = '林岚（中年）', hall = '候车室（日）', clock = '候车室圆钟（破损）'
+  const scenes = [hall], props = [clock]
+  const sc = '05', scname = '重返候车室'
+  raw.scene_index.push({ sc, scname })
+  raw.rows.push({ sc, scname, role_key: 'LIN', asset: cast, scenes, props, fit: '灰色雨衣', state: '无' })
+  raw.source_check[sc] = [{ quote, cast: { LIN: cast }, scenes, props }]
+  raw.asset_versions.人物资产['林岚（灰色雨衣）'].age_stage = '青年'
+  const variants = [
+    ['人物资产', cast, '林岚（灰色雨衣）', '保留图1的人物身份，使容貌自然衰老三十年。'],
+    ['场景资产', hall, '候车室（夜）', '将图1改成白天，保留长椅与窗户位置。'],
+    ['道具资产', clock, '候车室圆钟', '在图1圆钟表蒙上加入裂纹。'],
+  ]
+  for (const [category, name, source, change] of variants) {
+    raw.assets[category].push([name, '场次 05', change])
+    const version = { source_asset: source, edit_prompt: change }
+    if (category === '人物资产') {
+      raw.look_edits[name] = { ...version, changes: change }
+      raw.asset_versions[category][name] = { age_stage: '中年', role_key: 'LIN' }
+    } else raw.asset_versions[category][name] = version
+  }
+  const script = read(example + '.txt') + '\n' + heading + '\n人物：林岚\n' + quote
+  const verified = await renderVerifiedMasterTable(raw, script)
+  const library = importDramaMasterTable(verified.raw)
+  for (const [, name, source, change] of variants) {
+    const asset = library.assets.find(a => a.canonicalName === name)!
+    expect(asset.dependencies).toMatchObject([{ sourceName: source, editPrompt: change }])
+    if (name === cast) expect(asset.ageStage).toBe('中年')
+    expect(verified.html).toContain(change)
+  }
+})
+
+it('retains manual and external text but rejects unfinished templates and crossed legacy labels', async () => {
+  const raw = JSON.parse(read(example + '.json'))
+  const [scene] = raw.assets.场景资产
+  const [prop] = raw.assets.道具资产
+  const old = scene[2]
+  scene[2] = 'A waiting room at dawn.\nChinese lettering above the door.'
+  prop[2] = '指定道具的自定义写法'
+  raw.meta.asset_prompt_profiles = { 道具资产: { [prop[0]]: { mode: 'external', source: '用户模板', fingerprint: 'f'.repeat(64) } } }
+  const edited = await renderVerifiedMasterTable(raw)
+  expect(edited.raw).toMatchObject({ assets: raw.assets })
+  scene[2] = 'film still. "your subject here" --ar 21:9 --v 9'
+  await expect(renderVerifiedMasterTable(raw)).rejects.toThrow('主体占位词')
+  scene[2] = '错误名称' + old
+  await expect(renderVerifiedMasterTable(raw)).rejects.toThrow('旧稿名称或前缀类别不符')
 })
 
 it('exposes the complete linked working example only for its bound schema and preserves saved examples', async () => {

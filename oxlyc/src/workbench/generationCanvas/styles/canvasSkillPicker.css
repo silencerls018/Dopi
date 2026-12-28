@@ -21,8 +21,8 @@
 
 .canvas-assistant__skill-picker > button:enabled:hover { background: var(--workbench-hover); }
 .canvas-assistant__skill-picker > button[aria-expanded=true] {
-  color: var(--oxlyc-accent);
-  background: var(--oxlyc-accent-soft);
+  color: var(--workbench-ink);
+  background: var(--oxlyc-ink-10);
   border-color: var(--oxlyc-focus-soft);
 }
 
@@ -38,15 +38,23 @@
   align-items: center;
   gap: 5px;
   max-width: 100%;
-  padding: 2px 3px 2px 7px;
+  padding: 2px 3px 2px 8px;
   border-radius: var(--oxlyc-radius-sm);
-  background: var(--oxlyc-accent-soft);
+  background: var(--oxlyc-ink-05);
   color: var(--workbench-ink);
   font-size: 12px;
   line-height: 18px;
 }
 
-.canvas-assistant__skill-chips > span > span { min-width: 0; overflow-wrap: anywhere; }
+.canvas-assistant__skill-chips > span > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.canvas-assistant__skill-chips small {
+  flex: none;
+  font-size: 11px;
+  padding-inline-end: 6px;
+  margin-inline-end: 1px;
+  border-inline-end: 1px solid var(--oxlyc-focus-soft);
+  color: var(--oxlyc-studio-accent);
+}
 .canvas-assistant__skill-chips button {
   display: grid;
   flex-shrink: 0;
@@ -69,7 +77,10 @@
   max-height: min(392px, 62vh);
   overflow: hidden;
   border: 1px solid var(--oxlyc-surface-border);
-  border-radius: 12px;
+  --skill-accent: var(--oxlyc-studio-accent);
+  --skill-tint: color-mix(in srgb, var(--skill-accent) 12%, transparent);
+  container: skill-list / inline-size;
+  border-radius: var(--oxlyc-radius-lg);
   background: var(--oxlyc-studio-surface);
   color: var(--workbench-ink);
   box-shadow: var(--oxlyc-shadow-lg);
@@ -80,19 +91,63 @@
 
 .canvas-assistant__skill-search {
   display: flex;
-  flex: none;
   align-items: center;
-  gap: 9px;
-  padding: 7px 8px 7px 13px;
+  flex: none;
+  gap: 4px;
+  padding: 8px 8px 4px 12px;
   color: var(--workbench-muted);
-  border-bottom: 1px solid var(--workbench-border);
 }
-
-.canvas-assistant__skill-search:focus-within > svg { color: var(--oxlyc-accent); }
+.canvas-assistant__skill-search h3 {
+  margin: 0 auto 0 4px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 18px;
+  color: var(--oxlyc-ink-80);
+}
+.canvas-assistant__skill-search h3 span {
+  display: inline-block;
+  margin-inline-start: 8px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--workbench-muted);
+}
+.canvas-assistant__skill-search .canvas-assistant__skill-import {
+  padding-inline: 6px;
+  color: var(--skill-accent);
+}
+.canvas-assistant__skill-search .canvas-assistant__skill-import:is(:hover,[aria-expanded=true]) {
+  background: var(--skill-tint);
+  color: var(--skill-accent);
+}
+@container skill-list (max-width: 330px) {
+  .canvas-assistant__skill-search .canvas-assistant__skill-filter span { display: none; }
+  .canvas-assistant__skill-search:has(.canvas-assistant__skill-filter) h3 span { display: none; }
+}
+.canvas-assistant__skill-search label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  background: var(--oxlyc-studio-bg);
+  border: 1px solid var(--workbench-border);
+  border-radius: var(--oxlyc-radius);
+  cursor: text;
+}
+.canvas-assistant__skill-search label:focus-within {
+  border-color: color-mix(in srgb, var(--skill-accent) 55%, var(--workbench-border));
+  color: var(--skill-accent);
+}
 .canvas-assistant__skill-search input {
   flex: 1;
   min-width: 0;
-  padding: 3px 0;
+  padding: 0;
   border: 0;
   outline: 0;
   background: transparent;
@@ -104,38 +159,38 @@
 .canvas-assistant__skill-search input::-webkit-search-cancel-button { cursor: pointer; }
 
 .canvas-assistant__skill-search button,
-.canvas-assistant__skill-actions button {
-  display: grid;
+.canvas-assistant__skill-actions button,
+.canvas-assistant__skill-details button,
+.canvas-assistant__skill-menu .canvas-assistant__skill-filter,
+.canvas-assistant__skill-hint button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border: 0;
+  gap: 5px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
   border-radius: var(--oxlyc-radius-sm);
   background: transparent;
   color: var(--workbench-muted);
+  font: inherit;
   cursor: pointer;
-}
-
-.canvas-assistant__skill-search button {
-  width: auto;
-  height: 22px;
-  padding: 0 6px;
-  border: 1px solid var(--workbench-border);
-  font-size: 11px;
-  font-weight: 500;
 }
 .canvas-assistant__skill-search button:hover,
 .canvas-assistant__skill-chips button:hover { color: var(--workbench-ink); background: var(--workbench-hover); }
-
+.canvas-assistant__skill-send-note { padding: 2px 13px 4px; color: var(--skill-accent); font-weight: 550; }
+.canvas-assistant__skill-menu > [role="alert"] { padding: 4px 12px; max-height: 56px; overflow: auto; overflow-wrap: anywhere; }
 .canvas-assistant__skill-results {
   flex: 1 1 auto;
   min-height: 0;
+  outline: none;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scroll-padding-block: 29px 6px;
-  padding: 0 6px 6px;
+  scroll-padding-block: 31px 4px;
+  padding: 0 8px 8px;
 }
 
 .canvas-assistant__skill-results h3 {
@@ -145,7 +200,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 7px 4px;
+  padding: 0 8px;
+  min-height: 30px;
   margin: 0;
   background: var(--oxlyc-studio-surface);
   color: var(--workbench-muted);
@@ -159,15 +215,29 @@
   font-weight: 450;
 }
 
+.canvas-assistant__skill-menu .canvas-assistant__skill-filter {
+  margin-inline-start: auto;
+  padding-inline: 6px;
+  height: 24px;
+  font-size: 12px;
+}
+.canvas-assistant__skill-menu .canvas-assistant__skill-filter[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--oxlyc-focus); }
+.canvas-assistant__skill-menu .canvas-assistant__skill-filter svg,
+.canvas-assistant__skill-actions button[aria-pressed=true] svg { color: var(--oxlyc-favorite); }
+.canvas-assistant__skill-menu .canvas-assistant__skill-filter:is(:hover,[aria-pressed=true]) {
+  color: var(--workbench-ink);
+  background: var(--workbench-hover);
+}
 .canvas-assistant__skill-option {
-  position: relative;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 4px;
-  border-radius: 7px;
-  padding-inline: 7px;
+  gap: 0 4px;
+  border-radius: var(--oxlyc-radius);
+  padding-inline: 8px 4px;
 }
 
+.canvas-assistant__skill-option[data-expanded],
 .canvas-assistant__skill-option:hover,
 .canvas-assistant__skill-option:focus-within,
 .canvas-assistant__skill-menu:has(input[type=search]:focus):not(:has(.canvas-assistant__skill-option:hover)) [data-match] {
@@ -175,8 +245,8 @@
 }
 
 .canvas-assistant__skill-option[data-selected] {
-  background: var(--oxlyc-accent-soft);
-  color: var(--oxlyc-accent);
+  background: var(--skill-tint);
+  color: var(--skill-accent);
 }
 
 .canvas-assistant__skill-option:has(input:focus-visible) {
@@ -189,7 +259,7 @@
   flex: 1;
   min-width: 0;
   align-items: flex-start;
-  gap: 9px;
+  gap: 10px;
   padding-block: 8px;
   cursor: pointer;
 }
@@ -199,12 +269,12 @@
   flex: none;
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 30px;
+  height: 30px;
   margin-top: 2px;
-  color: var(--oxlyc-ink-60);
-  background: var(--oxlyc-ink-05);
-  border-radius: 7px;
+  color: color-mix(in srgb, var(--skill-accent) 78%, var(--workbench-ink));
+  background: var(--skill-tint);
+  border-radius: var(--oxlyc-radius);
 }
 
 .canvas-assistant__skill-mark[data-script] {
@@ -214,7 +284,7 @@
 
 .canvas-assistant__skill-option[data-selected] .canvas-assistant__skill-mark {
   color: var(--oxlyc-bg);
-  background: var(--oxlyc-accent);
+  background: var(--skill-accent);
 }
 
 .canvas-assistant__skill-mark input {
@@ -235,11 +305,12 @@
   color: var(--oxlyc-ink-60);
 }
 .canvas-assistant__skill-title {
+  display: block;
   min-width: 0;
   text-wrap: pretty;
   overflow-wrap: anywhere;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 19px;
 }
 
@@ -254,6 +325,17 @@
   line-height: 17px;
 }
 
+.canvas-assistant__skill-menu[data-small-library] .canvas-assistant__skill-results {
+  scroll-padding-block: 4px;
+}
+.canvas-assistant__skill-menu[data-small-library] .canvas-assistant__skill-description {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 18px;
+}
 .canvas-assistant__skill-script {
   padding-right: 6px;
   margin-right: 6px;
@@ -262,24 +344,30 @@
   font-size: 11px;
 }
 
-.canvas-assistant__skill-actions {
-  position: absolute;
-  inset: auto 4px 3px auto;
+.canvas-assistant__skill-actions { display: flex; align-self: start; gap: 2px; margin-top: 8px; }
+.canvas-assistant__skill-actions button { color: var(--oxlyc-ink-60); }
+.canvas-assistant__skill-actions button:is(:hover,:focus-visible,[aria-expanded=true]),
+.canvas-assistant__skill-details button:is(:hover,:focus-visible),
+.canvas-assistant__skill-hint button:is(:hover,:focus-visible) {
+  color: var(--skill-accent);
+  background: var(--skill-tint);
+}
+.canvas-assistant__skill-option[data-expanded] > label { padding-bottom: 0; }
+.canvas-assistant__skill-option[data-expanded] .canvas-assistant__skill-mark { margin-top: 0; height: 26px; }
+.canvas-assistant__skill-option[data-expanded] .canvas-assistant__skill-actions { margin-top: 4px; }
+.canvas-assistant__skill-details {
+  grid-column: 1 / -1;
   display: flex;
-  gap: 2px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 8px 0 39px;
+  padding-bottom: 8px;
+  user-select: text;
 }
-.canvas-assistant__skill-option:has(.canvas-assistant__skill-actions) .canvas-assistant__skill-description {
-  padding-inline-end: 56px;
-}
-@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
-  .canvas-assistant__skill-option:not(:hover,:focus-within) .canvas-assistant__skill-actions { opacity: 0; }
-  .canvas-assistant__skill-option:not(:hover,:focus-within) .canvas-assistant__skill-description { padding-inline-end: 0; }
-}
-.canvas-assistant__skill-actions button:is(:hover,:focus-visible) {
-  color: var(--oxlyc-accent);
-  background: var(--oxlyc-accent-soft);
-}
-.canvas-assistant__skill-actions .canvas-assistant__skill-delete:is(:hover,:focus-visible) {
+.canvas-assistant__skill-details p { width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--oxlyc-ink-80); }
+.canvas-assistant__skill-details button { padding-inline: 6px; }
+.canvas-assistant__skill-details .canvas-assistant__skill-delete:is(:hover,:focus-visible) {
   color: var(--oxlyc-danger);
   background: color-mix(in srgb, var(--oxlyc-danger) 10%, transparent);
 }
@@ -287,10 +375,9 @@
 .canvas-assistant__skill-empty {
   display: grid;
   align-content: center;
-  min-height: 100%;
   gap: 5px;
   justify-items: center;
-  padding: 22px 12px;
+  padding: 12px;
   text-align: center;
   color: var(--workbench-muted);
 }
@@ -298,14 +385,24 @@
 .canvas-assistant__skill-empty strong { color: var(--workbench-ink); font-size: 13px; }
 .canvas-assistant__skill-empty button { border: 0; padding: 4px 7px; background: transparent; color: var(--oxlyc-accent); font: inherit; cursor: pointer; }
 .canvas-assistant__skill-hint {
+  display: flex;
   flex: none;
-  padding: 7px 13px;
-  border-top: 1px solid var(--workbench-border);
-  background: var(--oxlyc-ink-05);
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 4px 12px;
+  border-top: 1px solid var(--oxlyc-line-soft);
   color: var(--workbench-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
-
+.canvas-assistant__skill-hint span { margin-inline: 4px auto; }
+.canvas-assistant__skill-hint button {
+  padding-inline: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--skill-accent);
+}
 .canvas-assistant__skill-editor {
   display: grid;
   gap: 10px;
@@ -377,7 +474,7 @@
 }
 
 @container assistant-panel (max-height: 370px) {
-  .canvas-assistant__skill-hint { display: none; }
+  .canvas-assistant__skill-hint { padding-block: 2px; min-height: 0; }
   .canvas-assistant__skill-search { padding-block: 4px; }
-  .canvas-assistant__skill-results h3 { position: static; padding-block: 4px; }
+  .canvas-assistant__skill-results h3 { position: static; min-height: 24px; }
 }

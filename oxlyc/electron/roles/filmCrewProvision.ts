@@ -585,7 +585,9 @@ function retireLegacySkillLoading(home: string): void {
   atomicWrite(marker, 'Skill loading uses Hermes native skills.auto_load.\n');
 }
 
-export function provisionFilmCrewProfiles(options: FilmCrewProvisionOptions = {}): number {
+/** Yield only between complete departments. Each migration and directory swap
+ * remains synchronous and uses the same path as an explicit settings refresh. */
+function* provisionDepartments(options: FilmCrewProvisionOptions): Generator<void, number> {
   const sourceDir = options.sourceDir || filmCrewProfilesSourceDir();
   const homeDir = options.homeDir;
   if (!fs.existsSync(sourceDir)) return 0;
@@ -602,6 +604,7 @@ export function provisionFilmCrewProfiles(options: FilmCrewProvisionOptions = {}
   if (hermesActiveProfile() === 'oxlyc' && fs.existsSync(path.join(mainHome, 'config.yaml'))) ensureProjectScopePlugin(mainHome);
   let count = 0;
   for (const deptName of FILM_CREW_DEPTS) {
+    yield;
     try {
       const deptDir = path.join(sourceDir, deptName);
       if (!fs.existsSync(deptDir)) continue;
@@ -695,4 +698,23 @@ export function provisionFilmCrewProfiles(options: FilmCrewProvisionOptions = {}
     // 密钥补齐失败不阻断供给。
   }
   return count;
+}
+
+export function provisionFilmCrewProfiles(options: FilmCrewProvisionOptions = {}): number {
+  const departments = provisionDepartments(options);
+  let step = departments.next();
+  while (!step.done) step = departments.next();
+  return step.value;
+}
+
+export async function provisionStartupCrewProfiles(signal: AbortSignal, options: FilmCrewProvisionOptions = {}): Promise<boolean> {
+  signal.throwIfAborted();
+  const departments = provisionDepartments(options);
+  let step = departments.next();
+  while (!step.done) {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    signal.throwIfAborted();
+    step = departments.next();
+  }
+  return step.value === FILM_CREW_DEPTS.length;
 }

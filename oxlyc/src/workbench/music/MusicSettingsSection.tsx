@@ -15,7 +15,7 @@ const helpClass = 'text-body-sm leading-relaxed text-oxlyc-ink-60'
 const linkClass = 'text-oxlyc-accent underline underline-offset-2'
 const sectionClass = 'grid min-w-0 gap-3 rounded-oxlyc border border-oxlyc-line p-4'
 
-export function MusicSettingsSection(): JSX.Element {
+export function MusicSettingsSection(): React.JSX.Element {
   const { t } = useTranslation()
   const [view, setView] = React.useState<MusicSettingsView | null>(null)
   const [keys, setKeys] = React.useState<KeyDraft>({})

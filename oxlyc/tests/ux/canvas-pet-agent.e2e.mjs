@@ -45,9 +45,12 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-agent
         authorized = agent === 'gemini'
         return { ok: authorized }
       }
-      api.models = async (agent, force) => agent === 'gemini' && !authorized
-        ? { installed: true, loggedIn: false, models: [], message: 'Antigravity 尚未登录。在终端运行一次 agy 完成登录后刷新。' }
-        : models(agent, force)
+      window.petTest.geminiChecks = 0
+      api.models = async (agent, force) => {
+        if (agent !== 'gemini' || authorized) return models(agent, force)
+        window.petTest.geminiChecks++
+        return { installed: true, loggedIn: false, models: [], message: 'Antigravity 尚未登录。在终端运行一次 agy 完成登录后刷新。' }
+      }
     })
     await page.locator('[data-canvas-pet]').dblclick()
     const capture = async name => {
@@ -63,14 +66,14 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-agent
     await input.fill('Hermes 草稿')
     assert.equal(await inputTop(), beforeTyping, 'Typing should not displace the input')
     await button('Skill').click()
-    const search = panel.getByRole('searchbox', { name: '搜索 Skill' })
-    await search.waitFor()
-    assert.ok(await search.evaluate(el => {
-      const rect = el.getBoundingClientRect(), box = el.closest('[data-pet-chat]').getBoundingClientRect()
-      return rect.top >= box.top && rect.bottom <= box.bottom
-    }), 'The skill picker must fit in the short chat')
+    const skills = page.getByRole('dialog', { name: '选择 Skill', exact: true })
+    await skills.getByText('还没有 Skill', { exact: true }).waitFor()
+    assert.equal(await skills.getByRole('searchbox').count(), 0)
+    const box = await skills.boundingBox()
+    assert.ok(box.y >= 0 && box.y + box.height <= page.viewportSize().height, JSON.stringify(box))
+    await input.click({ trial: true })
     await page.keyboard.press('Escape')
-    await search.waitFor({ state: 'hidden' })
+    await skills.waitFor({ state: 'hidden' })
     assert.equal(await input.inputValue(), 'Hermes 草稿')
     await trigger.click()
     await menu.waitFor()
@@ -102,9 +105,15 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-agent
     await summary.click()
     assert.match(await summary.evaluate(el => el.closest('details').innerText), /agy/)
     await summary.click()
-    await button('登录').click()
+    // Login refreshes the model list automatically and removes the setup actions.
+    const beforeCheck = await page.evaluate(() => window.petTest.geminiChecks)
     await button('验证连接').click()
+    await page.waitForFunction(count => window.petTest.geminiChecks > count, beforeCheck)
+    assert.ok(await button('发送').isDisabled())
+    assert.equal(await input.inputValue(), draft)
+    await button('登录').click()
     await model.waitFor()
+    await button('验证连接').waitFor({ state: 'hidden' })
     assert.equal(await model.inputValue(), 'local-test')
     assert.equal(await button('发送').isEnabled(), true)
     assert.equal(await input.inputValue(), draft)

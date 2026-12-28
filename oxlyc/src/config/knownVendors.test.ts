@@ -13,7 +13,7 @@ import { KIE_VENDOR_SEED } from '../../electron/catalog/kieSeedance'
 import { MODELSCOPE_VENDOR_SEED } from '../../electron/catalog/modelscopeVendor'
 import { VOLCENGINE_VENDOR_SEED, VOLCENGINE_SPEECH_VENDOR_SEED } from '../../electron/catalog/volcengineVendor'
 import { DREAMINA_VENDOR_SEED } from '../../electron/catalog/dreaminaVendor'
-import { RUNNINGHUB_VENDOR_SEED } from '../../electron/catalog/runninghub3d'
+import { RUNNINGHUB_VENDOR_SEED } from '../../electron/catalog/runninghubShared'
 import { REPLICATE_VENDOR_SEED } from '../../electron/catalog/replicate'
 import { ELEVENLABS_VENDOR } from '../../electron/catalog/elevenLabsSchema'
 

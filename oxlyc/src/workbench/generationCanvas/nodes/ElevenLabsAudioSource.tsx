@@ -22,7 +22,7 @@ type SourceProps = {
 // Keep the waveform's normal playback independent of the bounded audition.
 // timeupdate alone can miss the end of short selections by hundreds of ms.
 function useSelectionPlayback(
-  player: React.RefObject<HTMLAudioElement>,
+  player: React.RefObject<HTMLAudioElement | null>,
   url: string,
   start: number,
   end: number,

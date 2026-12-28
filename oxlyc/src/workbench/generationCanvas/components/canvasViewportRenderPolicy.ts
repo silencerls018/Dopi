@@ -1,4 +1,4 @@
-/** Compositor hints belong to bounded media cards, and only to pure pans. */
+/** Compositor hints belong to bounded cards, and only to pure pans. */
 export function createCanvasViewportRenderPolicy(getStage: () => HTMLElement | null) {
   let timer: ReturnType<typeof setTimeout> | undefined
   let scaling = false

@@ -1,6 +1,6 @@
 import type { RawLanguageModel } from '@tencent-ai/agent-sdk';
 import type { WorkBuddyEntry } from './installationDiscovery';
-import { buildWorkBuddyEnv, checkWorkBuddyLogin, type WorkBuddyLoginState } from './workerLaunch';
+import { buildWorkBuddyEnv, checkWorkBuddyLogin, workBuddyCliEfforts, type WorkBuddyLoginState } from './workerLaunch';
 import { buildNativeAccountEnv, nativeAccountNetworkKey } from '../nativeAccountNetwork';
 import { accountDisplayLabel } from '../accountDisplayLabel';
 import { readProxyPrefs } from '../../proxySettings';
@@ -74,12 +74,16 @@ export function getOfficialCodeBuddyModelInventorySnapshot(entry: WorkBuddyEntry
 }
 /** Public SDK metadata; no model prompt or media generation is submitted. */
 export async function readOfficialCodeBuddyModels(entry: WorkBuddyEntry, force = false): Promise<RawLanguageModel[]> {
+  return (await readInventory(entry, force)).models;
+}
+
+async function readInventory(entry: WorkBuddyEntry, force: boolean): Promise<OfficialCodeBuddyModelInventory> {
   const key = inventoryKey(entry);
-  if (!force && inventory?.key === key && inventory.expires > Date.now()) return (await inventory.operation).models;
+  if (!force && inventory?.key === key && inventory.expires > Date.now()) return inventory.operation;
   const operation = loadModels(entry);
   const pending = { key, expires: Date.now() + 30_000, operation };
   inventory = pending;
-  try { return (await operation).models; }
+  try { return await operation; }
   catch (error) { if (inventory === pending) inventory = undefined; throw error; }
 }
 
@@ -91,20 +95,20 @@ export async function checkOfficialCodeBuddyLogin(entry: WorkBuddyEntry | null, 
   if (revision !== accountRevision) return state;
   if (!entry || !state.loggedIn) { clearLoginLabel(); return state; }
   if (loginLabel && loginLabel.key !== inventoryKey(entry)) clearLoginLabel();
-  // --effort is a documented CLI option. ACP thought_level is a different control.
-  const reasoningEfforts = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
   try {
-    const raw = await readOfficialCodeBuddyModels(entry, true);
+    const { models: raw, defaultModelId } = await readInventory(entry, true);
     const options = (Array.isArray(raw) ? raw : []).flatMap(model => model && typeof model.id === 'string'
       && /^[\w./:-]{1,160}$/.test(model.id) && !model.disabled && model.id !== 'auto'
       ? [{ id: model.id, name: model.name || model.id,
+        reasoningEfforts: workBuddyCliEfforts(model.supportsReasoning === false ? undefined : model.reasoning?.supportedEfforts),
         ...(model.descriptionZh || model.description ? { description: model.descriptionZh || model.description } : {}) }] : []);
     if (!options.length) throw new Error('Empty official model catalog');
+    const reasoningEfforts = options.find(model => model.id === defaultModelId)?.reasoningEfforts ?? state.reasoningEfforts ?? [];
     const modelOptions = [{ id: 'auto', name: 'CLI 默认模型' }, ...new Map(options.map(model => [model.id, model])).values()];
     return { ...state, models: modelOptions.map(model => model.id), modelOptions, reasoningEfforts, modelWarning: undefined };
   } catch {
     // Catalog refresh failure does not invalidate an authenticated, usable session.
-    return { ...state, reasoningEfforts, modelWarning: '官方 SDK 模型目录暂未刷新，当前显示 CLI 会话提供的列表；登录仍有效，可继续调用或稍后刷新。' };
+    return { ...state, modelWarning: '官方 SDK 模型目录暂未刷新，当前显示 CLI 会话提供的列表；登录仍有效，可继续调用或稍后刷新。' };
   }
 }
 async function loadModels(entry: WorkBuddyEntry): Promise<OfficialCodeBuddyModelInventory> {

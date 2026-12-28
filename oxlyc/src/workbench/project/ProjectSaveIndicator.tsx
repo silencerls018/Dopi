@@ -7,7 +7,7 @@ import { isWorkbenchProjectPersistenceReady, persistActiveWorkbenchProjectNow } 
 import { savedTimeLabel, useProjectSaveStatus } from './projectSaveStatus'
 import './projectSaveIndicator.css'
 
-export function ProjectSaveIndicator({ projectId }: { projectId: string }): JSX.Element {
+export function ProjectSaveIndicator({ projectId }: { projectId: string }): React.JSX.Element {
   const { t, i18n } = useTranslation()
   const status = useProjectSaveStatus(useShallow(({ projectId, phase, lastSavedAt, error }) => ({ projectId, phase, lastSavedAt, error })))
   const [now, setNow] = useState(Date.now)

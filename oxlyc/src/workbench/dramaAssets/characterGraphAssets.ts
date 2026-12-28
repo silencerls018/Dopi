@@ -77,6 +77,15 @@ const progressOrder: Readonly<Record<CharacterGraphAsset['status'], number>> = {
   running: 0, provisional: 1, review: 2, recoverable: 3, failed: 4, ready: 5, turnaround: 5, idle: 5, reference: 5, identity: 6,
 }
 
+export function portraitStatus(asset?: CharacterGraphAsset) {
+  if (!asset) return '暂无造型资产'
+  if (!asset.inLibrary) return '造型待入库'
+  if (asset.hasFinal) return ['running', 'failed', 'recoverable'].includes(asset.status) ? '已定稿 · ' + asset.statusLabel : '已定稿'
+  if (asset.status === 'review') return '有候选图 · 待定稿'
+  if (asset.status === 'provisional') return '暂用图 · 待定稿'
+  return asset.statusLabel
+}
+
 function portraitRank(asset: CharacterGraphAsset) {
   if (asset.hasFinal) return ['running', 'failed', 'recoverable'].includes(asset.status) ? 1 : 0
   return asset.inLibrary ? 2 + progressOrder[asset.status] : 8

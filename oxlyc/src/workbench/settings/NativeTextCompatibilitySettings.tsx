@@ -6,7 +6,7 @@ import { refreshNativeTextCompatibility, setNativeTextCompatibility, useNativeTe
 
 const LegacyNativeAccountSettings = React.lazy(() => import('./LegacyNativeAccountSettings').then(module => ({ default: module.LegacyNativeAccountSettings })))
 
-export function NativeTextCompatibilitySettings({ onOpenRoles }: { onOpenRoles: () => void }): JSX.Element {
+export function NativeTextCompatibilitySettings({ onOpenRoles }: { onOpenRoles: () => void }): React.JSX.Element {
   const { t } = useTranslation()
   const state = useNativeTextCompatibility()
   const [open, setOpen] = React.useState(false)

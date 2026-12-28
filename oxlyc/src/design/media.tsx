@@ -36,7 +36,7 @@ export function OxlycImage({
   fallbackLabel,
   fallbackTitle,
   ...rest
-}: OxlycImageProps): JSX.Element {
+}: OxlycImageProps): React.JSX.Element {
   const { t } = useTranslation()
   const resolvedSrc = thumbnailSrc || src
   const [failed, setFailed] = React.useState(false)

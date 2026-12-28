@@ -379,7 +379,7 @@ function attach(canvas: HTMLCanvasElement, host: HTMLElement, actor: HTMLButtonE
 export function PetScriptEffects(props: Props) {
   const { host, actor, runKey } = props
   const ref = useRef<HTMLCanvasElement>(null)
-  const scene = useRef<ReturnType<typeof attach>>()
+  const scene = useRef<ReturnType<typeof attach>>(undefined)
   // A draft can become a turn, then an asset run. Reset its delivery queue
   // for each run but keep the reveal clock on the same live connection.
   const reveal = useRef<{ node?: string; started: number }>({ started: 0 })

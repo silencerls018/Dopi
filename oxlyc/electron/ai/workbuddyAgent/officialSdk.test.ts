@@ -134,7 +134,8 @@ describe('official CodeBuddy SDK boundary', () => {
     mock.createSession.mockReturnValue({ getAvailableModelsRaw: mock.models, close: mock.close });
     const first = await checkOfficialCodeBuddyLogin(entry);
     expect(first.models).toEqual(['auto', 'current-model']);
-    expect(first.reasoningEfforts).toContain('max');
+    expect(first.reasoningEfforts).toEqual([]);
+    expect(first.modelOptions?.[1].reasoningEfforts).toEqual([]);
     expect(first.modelOptions?.[1].description).toBe('账号模型');
     expect((await checkOfficialCodeBuddyLogin(entry)).models).toEqual(['auto', 'new-model']);
     expect(mock.models).toHaveBeenCalledTimes(2);
@@ -161,7 +162,9 @@ describe('official CodeBuddy SDK boundary', () => {
     mock.model.mockImplementation(() => { expect(catalogCompleted).toBe(true); return 'current-model'; });
     mock.createSession.mockReturnValue({ getAvailableModelsRaw: mock.models, getModel: mock.model, close: mock.close });
     expect(getOfficialCodeBuddyModelInventorySnapshot(isolated)).toBeUndefined();
-    await checkOfficialCodeBuddyLogin(isolated);
+    const status = await checkOfficialCodeBuddyLogin(isolated);
+    expect(status.reasoningEfforts).toEqual(['low', 'high']);
+    expect(status.modelOptions?.[1].reasoningEfforts).toEqual(['low', 'high']);
     expect(await getOfficialCodeBuddyModelInventorySnapshot(isolated)).toEqual({ models, defaultModelId: 'current-model' });
     expect(await readOfficialCodeBuddyModels(isolated)).toEqual(models);
     expect(mock.models).toHaveBeenCalledOnce(); expect(mock.model).toHaveBeenCalledOnce();

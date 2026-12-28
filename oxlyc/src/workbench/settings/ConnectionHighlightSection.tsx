@@ -6,7 +6,7 @@ import { CanvasEdgeRaster } from '../generationCanvas/components/CanvasEdgeRaste
 import { ConnectionStyleSample } from '../generationCanvas/components/ConnectionStyleSample'
 import { ConnectionThemeFrame } from '../generationCanvas/components/ConnectionThemeFrame'
 import { isDecoratedStyle, linkAccent } from '../generationCanvas/components/connectionThemes'
-import { useFlowPaused } from '../generationCanvas/components/useFlowPaused'
+import { useFlowPauseReason } from '../generationCanvas/components/useFlowPaused'
 import { AppearanceSpeed } from './AppearanceSpeed'
 import { FlowGlyph } from './FlowGlyph'
 import { AppearanceLandscape } from './AppearanceLandscape'
@@ -36,7 +36,7 @@ const previewEdges = [38, 119].map((startY, i) => ({
 
 function ConnectionPreview({ color, speed, art, paused, flow }: {
   color: ConnectionHighlightColor; speed: number; art: ConnectionStyle; paused: boolean; flow: FlowStyle
-}): JSX.Element {
+}): React.JSX.Element {
   const enabled = connectionHighlightEnabled(color)
   const highlight = linkAccent(art, connectionHighlightColorValue(color))
   const ring = isDecoratedStyle(art) ? <ConnectionThemeFrame art={art} preview still={paused} />
@@ -75,12 +75,14 @@ function ConnectionPreview({ color, speed, art, paused, flow }: {
   )
 }
 
-export function ConnectionHighlightSection(): JSX.Element {
+export function ConnectionHighlightSection(): React.JSX.Element {
   const { t } = useTranslation()
   const art = useConnectionStyle()
   const interaction = useFilmInteraction()
   const sparkId = useId()
-  const paused = useFlowPaused()
+  const pauseReason = useFlowPauseReason()
+  const paused = pauseReason !== null
+  const pauseHint = pauseReason && t(`settings.general.motionPause.${pauseReason}`)
   const selected = useConnectionHighlightColor()
   const speed = useConnectionHighlightSpeed()
   const [preview, setPreview] = useState<ConnectionHighlightColor | null>(null)
@@ -100,7 +102,7 @@ export function ConnectionHighlightSection(): JSX.Element {
     <section data-connection-highlight-settings className="appearance-links mt-5 border-t border-oxlyc-line pt-4" aria-label={t('settings.general.connectionHighlight')}>
       <h3 className="mb-2 text-body-sm font-medium text-oxlyc-ink">{t('settings.general.connectionHighlight')}</h3>
       <p className="mb-3 text-caption leading-relaxed text-oxlyc-ink-60">
-        {t(paused ? 'settings.general.flowPaused' : 'settings.general.connectionHighlightHint')}
+        {pauseHint && art !== 'plasmaFilm' ? pauseHint : t('settings.general.connectionHighlightHint')}
       </p>
       <div className="appearance-links__styles text-caption" role="group" aria-label={t('settings.general.connectionStyle')}>
         {CONNECTION_STYLES.map(id => (
@@ -119,12 +121,15 @@ export function ConnectionHighlightSection(): JSX.Element {
           paused={paused || staticSample} />
         {art === 'plasmaFilm' ? <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
-            <label htmlFor={sparkId} className="text-body-sm font-medium text-oxlyc-ink">{t('settings.general.filmInteraction')}</label>
-            <p id={`${sparkId}-hint`} className="mt-1 text-caption leading-relaxed text-oxlyc-ink-60">
-              {t(paused ? 'settings.general.flowPaused' : 'settings.general.filmInteractionHint')}
+            <label htmlFor={sparkId} className="cursor-pointer text-body-sm font-medium text-oxlyc-ink">{t('settings.general.filmInteraction')}</label>
+            <p id={`${sparkId}-hint`} className="mt-1 text-caption leading-relaxed text-oxlyc-ink-60" aria-live="polite">
+              {pauseHint ? <>
+                {t(interaction ? 'settings.general.filmInteractionPending' : 'settings.general.filmInteractionOff')}
+                <span className="block">{pauseHint}</span>
+              </> : t('settings.general.filmInteractionHint')}
             </p>
           </div>
-          <DesignSwitch id={sparkId} data-film-interaction checked={interaction} disabled={paused} aria-describedby={`${sparkId}-hint`}
+          <DesignSwitch id={sparkId} data-film-interaction checked={interaction} aria-describedby={`${sparkId}-hint`}
             onChange={event => setFilmInteraction(event.currentTarget.checked)} />
         </div> : <div className="appearance-links__options text-caption text-oxlyc-ink-60">
           <div className="appearance-links__setting appearance-links__motion">
@@ -158,8 +163,8 @@ export function ConnectionHighlightSection(): JSX.Element {
               <span>{t('settings.general.revealDelay')}</span>
               <div role="group" aria-label={t('settings.general.revealDelay')} className="appearance-links__segments">
                 {REVEAL_DELAYS.map(ms => <button key={ms} type="button" data-reveal-delay={ms}
-                  disabled={!active || paused} aria-pressed={delay === ms} onClick={() => setConnectionRevealDelay(ms)}>
-                  {ms === 0 ? t('settings.general.noDelay') : `${ms / 1000}s`}
+                  disabled={!active} aria-pressed={delay === ms} onClick={() => setConnectionRevealDelay(ms)}>
+                  {ms === 0 ? t('settings.general.noDelay') : t('settings.general.delaySeconds', { seconds: ms / 1000 })}
                 </button>)}
               </div>
             </div>

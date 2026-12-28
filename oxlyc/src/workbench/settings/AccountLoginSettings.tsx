@@ -31,7 +31,7 @@ import type { LibtvConnection } from './useLibtvConnection'
 const accounts = nativeCanvasAgentChoices
 type AccountSelection = NativeCanvasAgent | 'libtv' | 'tapnow' | 'oiioii' | 'updream' | MediaCliProvider | CreativeProvider
 
-export function AccountLoginSettings({ libtvConnection, initialAccount = 'workbuddy', active = true }: { libtvConnection?: LibtvConnection; initialAccount?: AccountSelection; active?: boolean }): JSX.Element {
+export function AccountLoginSettings({ libtvConnection, initialAccount = 'workbuddy', active = true }: { libtvConnection?: LibtvConnection; initialAccount?: AccountSelection; active?: boolean }): React.JSX.Element {
   const { t } = useTranslation()
   const [selected, setSelected] = React.useState<AccountSelection>(initialAccount)
   const [visited, setVisited] = React.useState<AccountSelection[]>([initialAccount])

@@ -1,3 +1,4 @@
+import { assetText } from './assetText'
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { IconArrowBackUp, IconArrowRight, IconArrowUp, IconSparkles, IconX } from '@tabler/icons-react'
 import { DramaExecutionPicker } from './DramaExecutionPicker'
@@ -30,7 +31,7 @@ export function PromptRevisionBar({ scopeKey, ...editor }: Editor & { scopeKey: 
 function RevisionModel({ context, disabled }: { context: Context; disabled: boolean }) {
   const { execution, projectId, preferences, setExecution } = context
   // Discover installed clients and query availability only when this picker opens.
-  return <StudioPickerRow label="改词模型" disabled={disabled} value={dramaExecutionLabel(execution)}>
+  return <StudioPickerRow label={assetText('改词模型')} disabled={disabled} value={dramaExecutionLabel(execution)}>
     {dismiss => <DramaExecutionPicker purpose="写词" inlineModels projectId={projectId} preferences={preferences}
       disabled={disabled} value={execution} onAvailabilityChange={() => {}} onResolveDefault={setExecution}
       onChange={value => {
@@ -50,7 +51,7 @@ function RevisionEditor({ field, text, onEdit, disabled = false, context }: Edit
   const [error, setError] = useState('')
   const [running, setRunning] = useState(false)
   const input = useRef<HTMLInputElement>(null)
-  const active = useRef<AbortController>()
+  const active = useRef<AbortController>(undefined)
   const last = history.at(-1)
   const pending = running || !!instruction.trim()
   const model = JSON.stringify(execution)
@@ -112,7 +113,7 @@ function RevisionEditor({ field, text, onEdit, disabled = false, context }: Edit
       const next = await reviseImagePrompt({ projectId, canvasId, preferences, execution, text,
         instruction, range, signal: run.signal })
       if (run.signal.aborted) return
-      if (text === next) { setError('提示词没有变化。'); return }
+      if (text === next) { setError(assetText('提示词没有变化。')); return }
       setHistory(previous => [...previous.slice(-9), { before: text, after: next, diff: revisionDifference(text, next, range) }])
       onEdit(next)
       setInstruction('')
@@ -126,7 +127,7 @@ function RevisionEditor({ field, text, onEdit, disabled = false, context }: Edit
     }
   }
 
-  return <div className="prompt-revision" role="group" aria-label="画布助手改词" aria-busy={running}
+  return <div className="prompt-revision" role="group" aria-label={assetText('画布助手改词')} aria-busy={running}
     onKeyDown={event => {
       // The history editor uses a form. Searching the model picker must not submit it.
       if (event.key === 'Enter' && !event.nativeEvent.isComposing && (event.target as Element).matches('input[type=search]')) {
@@ -134,18 +135,18 @@ function RevisionEditor({ field, text, onEdit, disabled = false, context }: Edit
       }
     }}>
     {last && last.after === text && <div className="prompt-revision-change" role="status">
-      <del title={last.diff.removed}>{last.diff.removed || '新增'}</del>
+      <del title={last.diff.removed}>{last.diff.removed || assetText('新增')}</del>
       <IconArrowRight size={14} aria-hidden="true" />
-      <ins title={last.diff.inserted}>{last.diff.inserted || '已删除'}</ins>
-      <button type="button" disabled={running || disabled} aria-label="撤销改词" onClick={() => {
+      <ins title={last.diff.inserted}>{last.diff.inserted || assetText('已删除')}</ins>
+      <button type="button" disabled={running || disabled} aria-label={assetText('撤销改词')} onClick={() => {
         setHistory(previous => previous.slice(0, -1))
         onEdit(last.before)
-      }}><IconArrowBackUp size={15} aria-hidden="true" />撤销</button>
+      }}><IconArrowBackUp size={15} aria-hidden="true" />{assetText('撤销')}</button>
     </div>}
     <div className="prompt-revision-compose">
       <div className="prompt-revision-line">
-        <input ref={input} aria-label="改词要求" type="text" value={instruction} autoComplete="off"
-          placeholder={selection ? '想怎么改选中的文字？' : '告诉助手怎么改，可先选中文字'}
+        <input ref={input} aria-label={assetText('改词要求')} type="text" value={instruction} autoComplete="off"
+          placeholder={selection ? assetText('想怎么改选中的文字？') : assetText('告诉助手怎么改，可先选中文字')}
           disabled={disabled} readOnly={running} onChange={event => { setInstruction(event.target.value); setError('') }}
           onKeyDown={event => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return
@@ -160,22 +161,22 @@ function RevisionEditor({ field, text, onEdit, disabled = false, context }: Edit
             event.stopPropagation()
             if (!event.repeat) void request()
           }} />
-        {instruction && !running && <button type="button" disabled={disabled} onClick={clear} aria-label="清空改词要求">
+        {instruction && !running && <button type="button" disabled={disabled} onClick={clear} aria-label={assetText('清空改词要求')}>
           <IconX size={15} aria-hidden="true" />
         </button>}
       </div>
       <div className="prompt-revision-tools">
-        {selection ? <button type="button" className="prompt-revision-selection" aria-label="取消选区"
+        {selection ? <button type="button" className="prompt-revision-selection" aria-label={assetText('取消选区')}
           title={selection.label} disabled={disabled || running} onClick={() => {
             field.current?.setSelectionRange(selection.end, selection.end)
             setSelection(undefined)
             input.current?.focus()
-          }}>仅改选区<IconX size={13} aria-hidden="true" /></button>
-          : <span><IconSparkles size={16} aria-hidden="true" />画布助手</span>}
+          }}>{assetText('仅改选区')}<IconX size={13} aria-hidden="true" /></button>
+          : <span><IconSparkles size={16} aria-hidden="true" />{assetText('画布助手')}</span>}
         <RevisionModel context={context} disabled={disabled || running} />
-        {running ? <button type="button" className="prompt-revision-submit" onClick={cancel}>取消改词</button>
+        {running ? <button type="button" className="prompt-revision-submit" onClick={cancel}>{assetText('取消改词')}</button>
           : <button type="button" className="prompt-revision-submit" onClick={() => void request()}
-            disabled={disabled || !pending || !text.trim()}>改词<IconArrowUp size={15} aria-hidden="true" /></button>}
+            disabled={disabled || !pending || !text.trim()}>{assetText('改词')}<IconArrowUp size={15} aria-hidden="true" /></button>}
       </div>
     </div>
     {error && <p role="alert">{error}</p>}

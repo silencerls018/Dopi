@@ -69,7 +69,7 @@ try {
   await page.waitForTimeout(200)
   const node = page.locator(`.generation-canvas-v2-node[data-node-id="${id}"]`)
   await node.waitFor()
-  await page.waitForFunction(id => document.querySelector(`.generation-canvas-v2-node[data-node-id="${id}"]`)?.getAttribute('data-appear') !== 'true', id)
+  assert.equal(await node.evaluate(el => getComputedStyle(el).scale), 'none', 'Arrival must not scale the drag target')
   const before = await page.evaluate(id => window.minimapTest.canvas.getState().nodes.find(n => n.id === id).position, id)
   assert.ok(Math.abs(before.x) < 100000 && Math.abs(before.y) < 100000, 'new node position must remain usable')
   const nodeBox = await node.boundingBox()

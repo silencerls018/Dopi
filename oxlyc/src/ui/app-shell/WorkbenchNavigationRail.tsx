@@ -33,7 +33,7 @@ function RailButton({
   icon: DotMatrixIconName
   active?: boolean
   onClick: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -65,7 +65,7 @@ export function WorkbenchNavigationItems({
   onBotModeChange,
   projectLibraryActive = false,
   onOpenSettings,
-}: WorkbenchNavigationProps): JSX.Element {
+}: WorkbenchNavigationProps): React.JSX.Element {
   const { t } = useTranslation()
 
   const changeWorkspace = React.useCallback(
@@ -112,7 +112,7 @@ export function WorkbenchNavigationItems({
   )
 }
 
-export function WorkbenchNavigationRail(props: WorkbenchNavigationProps): JSX.Element {
+export function WorkbenchNavigationRail(props: WorkbenchNavigationProps): React.JSX.Element {
   const { t } = useTranslation()
   return (
     <TooltipProvider delayDuration={180} skipDelayDuration={80}>

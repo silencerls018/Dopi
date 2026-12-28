@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
+import { require as loadTs } from 'tsx/cjs/api'
 import { withProductionFixture } from './productionFixture.mjs'
+
+const { readCanvas } = loadTs('../../electron/capabilityCore/canvasGraph.ts', import.meta.url)
+const { canvasReadView } = loadTs('../../electron/capabilityCore/canvasReadView.ts', import.meta.url)
 
 await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'canvas-native-attachments', async (page, { base, output }) => {
   await page.goto(base + '?attachments=1')
@@ -49,17 +53,25 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
   await page.mouse.down()
   await page.mouse.move(destination.x + 20, destination.y + 15, { steps: 8 })
   await page.mouse.up()
-  await composer.getByText('新剧本.md', { exact: true }).waitFor()
+  const subject = page.locator('.pet-dialog__subject')
+  await subject.getByText('新剧本', { exact: true }).waitFor()
+  assert.equal(await composer.locator('[data-attachment-status]').count(), 0)
   await page.screenshot({ path: path.join(output, 'native-attachments-composer.png'), fullPage: true })
   assert.equal(await input.inputValue(), '已有草稿保留')
   assert.equal(await page.evaluate(() => nativeCanvasAudit.emptyDrops), 0)
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await page.waitForFunction(() => nativeCanvasAudit.requests.length === 2)
   const nodeRequest = await page.evaluate(() => nativeCanvasAudit.requests[1])
-  assert.equal(nodeRequest.attachments[0].source.nodeId, 'script-node')
-  assert.ok(nodeRequest.selectedNodeIds.includes('script-node'))
-  assert.ok(await page.evaluate(() => nativeCanvasAudit.uploaded.some(file => file.text === '乙：这句不能丢。')))
+  assert.ok(!nodeRequest.attachments?.length)
+  assert.deepEqual(nodeRequest.selectedNodeIds, ['script-node'])
+  assert.equal(nodeRequest.canvasFocus.source, 'wire')
+  assert.equal(await page.evaluate(() => nativeCanvasAudit.uploaded.length), 2)
+  const snapshot = await page.evaluate(() => nativeCanvasFixture.canvasState())
+  const [nodeId] = nodeRequest.selectedNodeIds
+  const detail = canvasReadView(readCanvas({ ...snapshot, edges: [] }, nodeId), { nodeId }, { nativeOverview: true })
+  assert.equal(detail.prompt, '乙：这句不能丢。')
   await finish('节点引用已收到。')
+  await subject.waitFor({ state: 'detached' })
 
   // Start rejection keeps the uploaded file available for retry; no text is required.
   await addFiles({ name: '待重试.txt', mimeType: 'text/plain', buffer: Buffer.from('不要丢附件') })
@@ -131,7 +143,12 @@ await withProductionFixture('tests/ux/canvas-native-assistant.fixture.tsx', 'can
 
   await page.evaluate(() => nativeCanvasFixture.installSkill())
   await page.getByRole('button', { name: 'Skill', exact: true }).click()
+  await page.getByRole('button', { name: 'Skill 详情 我的写作 Skill' }).click()
   await page.getByRole('button', { name: '删除 Skill 我的写作 Skill', exact: true }).click()
+  await page.getByRole('dialog', { name: '选择 Skill' }).getByRole('button', { name: '取消', exact: true }).click()
+  assert.deepEqual(await page.evaluate(() => nativeCanvasAudit.deletedSkills), [])
+  await page.getByRole('button', { name: '删除 Skill 我的写作 Skill', exact: true }).click()
+  await page.getByRole('button', { name: '确认删除', exact: true }).click()
   await page.waitForFunction(() => nativeCanvasAudit.deletedSkills.includes('import-file'))
   assert.equal(await page.getByRole('radio', { name: /我的写作 Skill/ }).count(), 0)
   assert.equal(await page.getByRole('button', { name: /删除 Skill 文字整理/ }).count(), 0)

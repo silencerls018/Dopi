@@ -525,7 +525,7 @@ function prepareCatalogTaskRequest(
   for (const key of [
     'magicReferencePendingChoices', 'canvasTitleOverride', 'videoDurationFromTitle', 'pendingAspectRatio', 'pendingGenerationChoice',
     'linkedImageAspectRatio', 'magicReferenceBindings', 'videoAssetBindings', 'directorReferenceBindings',
-    'verifyVideoCardMentions', 'shotBlockingDiagramRefs', 'shotBlockingCueLine', 'shotBlockingEndpoints',
+    'verifyVideoCardMentions', 'shotBlockingDiagramRefs', 'shotBlockingCueLine', 'shotBlockingContinuity', 'shotBlockingEndpoints',
     'shotBlockingRemovedReferenceUrls', 'shotBlockingWhiteBase', 'shotBlocking4kDelivery',
     'sceneBlockingPlanPrompt', 'automaticMagicReferences',
   ]) delete requestMeta[key]
@@ -577,7 +577,7 @@ function prepareCatalogTaskRequest(
     try {
       Object.assign(request, protectShotReferences(finalPrompt, request.extras!, {
         diagramUrls: diagrams, explicitDiagramUrls:explicitDiagrams, imageOrder, frames, minimumImages,
-        ...(explicitDiagrams.length > 0 && {checkFrameParameters:true}),
+        ...(explicitDiagrams.length > 0 && { checkFrameParameters:true, imageLabel:imageMentionLabel }),
       }))
     } catch (error) {
       throw new ShotReferenceError(error instanceof Error ? error.message : '请检查镜头参考图。')

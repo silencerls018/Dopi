@@ -1,0 +1,219 @@
+.expanded-prompt {
+  container: prompt-editor / inline-size;
+  cursor: default;
+}
+
+/* Wave badges belong to canvas nodes behind the editor. Keep only confirmation in front. */
+.generation-canvas-v2__stage:has([data-expanded-node-prompt]) ~ [data-batch-plan-overlay] > span {
+  display: none;
+}
+
+.expanded-prompt__header-tools,
+.expanded-prompt__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  user-select: none;
+}
+
+.expanded-prompt__header-tools button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--oxlyc-radius-sm);
+  background: transparent;
+  color: var(--oxlyc-ink-60);
+  cursor: pointer;
+}
+.expanded-prompt__header-tools button:hover {
+  background: var(--oxlyc-ink-05);
+  color: var(--oxlyc-ink);
+}
+
+.expanded-prompt__body {
+  /* Size the reference tiles against the space left after both toolbars. */
+  container-type: size;
+  min-width: 0;
+}
+
+.expanded-prompt__footer {
+  flex: none;
+  border-top: 1px solid var(--oxlyc-line-soft);
+  /* Reserve the full 1.25rem grip hit area even when the footer is compact. */
+  padding: 12px 1.25rem;
+  user-select: none;
+}
+
+.expanded-prompt__notices:not(:empty) {
+  max-height: min(72px, 12vh);
+  overflow-y: auto;
+  margin-bottom: 6px;
+}
+.expanded-prompt__notices > :is(.node-inline-composer__doubao-notices, [data-creative-workflow-hint]) {
+  padding-inline: 0;
+}
+
+[data-expanded-composer-controls] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+}
+
+/* The parameter component moves into the editor. Keep its original footprint on pinned nodes. */
+.node-inline-composer__parameters:empty { min-height: 38px; }
+.expanded-prompt .node-inline-composer__parameters {
+  margin: 0;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.expanded-prompt .node-inline-composer__parameters .generation-canvas-v2-node__params--parameters {
+  min-width: 0;
+  gap: 4px;
+}
+.expanded-prompt .node-inline-composer__parameters :is(button, span.node-inline-composer__mode) {
+  height: 36px;
+  padding-inline: 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  gap: 7px;
+}
+.expanded-prompt .node-inline-composer__parameters .node-inline-composer__model {
+  color: var(--oxlyc-ink);
+  background: color-mix(in srgb, var(--oxlyc-ink) 6%, var(--oxlyc-paper));
+  font-weight: 600;
+  max-width: min(330px, 34cqw);
+  min-width: 65px;
+  flex: 1 1 auto;
+  gap: 8px;
+}
+.expanded-prompt .node-inline-composer__parameters .node-inline-composer__mode {
+  min-width: 0;
+  max-width: 20cqw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.expanded-prompt .node-inline-composer__parameters .node-inline-composer__summary {
+  min-width: 54px;
+  max-width: 360px;
+  background: transparent;
+}
+.expanded-prompt .node-inline-composer__parameters .node-inline-composer__advanced {
+  width: 36px;
+  padding: 0;
+}
+.expanded-prompt .node-inline-composer__parameters .node-inline-composer__summary > svg,
+.expanded-prompt .node-inline-summary__ratio { color: var(--oxlyc-ink-60); }
+.expanded-prompt .node-inline-composer__parameters button:enabled:hover:not([aria-expanded=true]) {
+  background: var(--oxlyc-ink-10);
+  color: var(--oxlyc-ink);
+}
+
+.expanded-prompt .node-inline-composer__parameters button[aria-expanded=true] {
+  color: var(--oxlyc-accent);
+  background: var(--oxlyc-accent-soft);
+}
+
+.expanded-prompt__actions { gap: 12px; }
+.expanded-prompt__actions :is([data-inline-generate], [data-smart-reference-trigger]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin: 0;
+  padding: 0 16px;
+  width: auto;
+  height: 40px;
+  border: 0;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 150ms, background-color 150ms, box-shadow 150ms;
+}
+.expanded-prompt__actions [data-smart-reference-trigger] {
+  color: var(--oxlyc-ink-80);
+  background: transparent;
+  font-weight: 500;
+}
+.expanded-prompt__actions [data-smart-reference-trigger] > svg { width: 20px; height: 20px; }
+.expanded-prompt__actions [data-smart-reference-trigger]:is(:enabled:hover, [aria-expanded=true], [aria-pressed=true]) {
+  color: var(--oxlyc-accent);
+  background: var(--oxlyc-accent-soft);
+}
+.expanded-prompt__actions [data-inline-generate] {
+  min-width: 114px;
+  padding-inline: 20px 24px;
+}
+.expanded-prompt__actions [data-inline-generate]:enabled {
+  color: var(--oxlyc-paper);
+  background: linear-gradient(155deg, rgb(255 255 255 / 14%), transparent 60%),
+    var(--oxlyc-accent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 25%), 0 3px 12px var(--oxlyc-focus-soft);
+}
+.expanded-prompt__actions [data-inline-generate]:hover:enabled {
+  background-color: color-mix(in srgb, var(--oxlyc-accent) 90%, var(--oxlyc-ink));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 30%), 0 4px 16px var(--oxlyc-focus-soft);
+}
+.expanded-prompt__actions .generate-action-icon[data-hovered=true] { color: inherit; }
+.expanded-prompt__actions button:enabled:active { box-shadow: inset 0 2px 3px rgb(0 0 0 / 12%); }
+.expanded-prompt__actions button:disabled { cursor: not-allowed; }
+.expanded-prompt__actions [data-inline-generate]:disabled {
+  color: var(--oxlyc-ink-40);
+  background: var(--oxlyc-ink-05);
+}
+.expanded-prompt__actions button[aria-busy=true]:disabled { cursor: progress; color: var(--oxlyc-accent); }
+.expanded-prompt button:focus-visible { outline: 2px solid var(--oxlyc-accent); outline-offset: 1px; }
+
+@container prompt-editor (max-width: 720px) {
+  [data-expanded-composer-controls], .expanded-prompt__actions { gap: 8px; }
+  .expanded-prompt__footer { padding-block: 9px; }
+  .expanded-prompt .node-inline-composer__parameters { width: 100%; }
+  .expanded-prompt .node-inline-composer__parameters :is(button, span.node-inline-composer__mode) {
+    height: 32px;
+    padding-inline: 7px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .expanded-prompt__actions :is([data-inline-generate], [data-smart-reference-trigger]) {
+    height: 36px;
+    min-width: 84px;
+    padding-inline: 11px;
+    gap: 6px;
+    font-size: 13px;
+  }
+}
+@container prompt-editor (max-width: 560px) {
+  [data-expanded-composer-controls] { grid-template-columns: minmax(0, 1fr); }
+  .expanded-prompt__actions { justify-content: flex-end; }
+  .expanded-prompt .node-inline-composer__parameters .node-inline-composer__model { max-width: 45cqw; }
+}
+@container prompt-editor (max-width: 430px) {
+  .expanded-prompt__escape { display: none; }
+  .expanded-prompt__footer { padding-block: 8px; }
+  .expanded-prompt__actions > * { flex: 1; }
+  .expanded-prompt__actions [data-smart-reference-trigger] { width: 100%; background-color: var(--oxlyc-ink-05); }
+  .expanded-prompt__actions [data-smart-reference-trigger][aria-pressed=true] { background-color: var(--oxlyc-accent-soft); }
+  .expanded-prompt .node-inline-composer__parameters :is(button, span.node-inline-composer__mode) { padding-inline: 5px; }
+  .expanded-prompt__actions [data-inline-generate] { flex: 1; }
+  .expanded-prompt .node-inline-composer__parameters .node-inline-composer__mode { max-width: 21cqw; }
+  .expanded-prompt .node-inline-composer__parameters .node-inline-composer__model { min-width: 42px; }
+  .expanded-prompt .node-inline-composer__parameters .node-inline-composer__advanced { width: 24px; }
+}
+@container prompt-editor (max-width: 360px) {
+  .expanded-prompt .node-inline-composer__parameters .node-inline-composer__mode { max-width: 25cqw; }
+  .expanded-prompt .node-inline-summary__ratio { display: none; }
+  .expanded-prompt .node-inline-composer__summary [data-inline-audio] { display: none; }
+}
+@container prompt-editor (max-width: 280px) {
+  .expanded-prompt__action-label { display: none; }
+  .expanded-prompt .node-inline-composer__parameters .node-inline-composer__mode { max-width: 17cqw; }
+}

@@ -23,8 +23,8 @@ function installation(root: string, appVersion = '3.4.18', productName = 'trae-c
 const options = (root: string) => ({ platform: 'win32' as const, env: {}, home: root });
 
 describe('TRAE CN personal desktop discovery', () => {
-  it('finds current-user standard installation and reads appVersion rather than the VS Code version', () => {
-    const root = temporary(), entry = installation(path.join(root, 'Programs', 'Trae CN'));
+  it.each(['3.4.18', '3.4.44'])('finds supported appVersion %s rather than the VS Code version', version => {
+    const root = temporary(), entry = installation(path.join(root, 'Programs', 'Trae CN'), version);
     expect(resolveTraeDesktopEntry({ ...options(root), env: { LOCALAPPDATA: root } })).toEqual(entry);
   });
   it('finds a custom-drive-equivalent installation from process/registry metadata without scanning drives', async () => {

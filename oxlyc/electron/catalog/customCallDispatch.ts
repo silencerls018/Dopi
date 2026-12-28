@@ -25,7 +25,7 @@ export type CustomCallDispatchInput = {
   script: string;
   request: TaskRequest;
   kind: TaskRequest["kind"];
-  /** image / video / model3d（text 不走脚本；调用方已过滤）。 */
+  /** image / video（text 不走脚本；调用方已过滤）。 */
   wantedKind: BillingModelKind;
   projectId: string;
   nodeId: string;
@@ -35,7 +35,7 @@ export type CustomCallDispatchInput = {
   localizeTaskAsset: (
     projectId: string,
     assetUrl: string,
-    type: "image" | "video" | "audio" | "model3d",
+    type: "image" | "video" | "audio",
     nodeId?: string,
     vendor?: Pick<Vendor, "key" | "baseUrlHint">,
     sceneName?: string,
@@ -45,6 +45,7 @@ export type CustomCallDispatchInput = {
 
 export async function runCustomCallTask(input: CustomCallDispatchInput): Promise<TaskResult> {
   const { vendor, model, apiKey, script, request, kind, wantedKind, projectId, nodeId, grantId, taskId } = input;
+  if (wantedKind === "model3d" || model.kind === "model3d") throw new Error("不支持此模型类型。");
   // S8 指纹缓存同语义：脚本内容进 recipe（改脚本=新配方），mappingId 槽复用为脚本指纹。
   const scriptHash = crypto.createHash("sha1").update(script).digest("hex").slice(0, 16);
   const recipe = buildNormalizedRecipe({ vendor, model, mappingId: `custom-call:${scriptHash}`, request });
@@ -90,8 +91,7 @@ export async function runCustomCallTask(input: CustomCallDispatchInput): Promise
     }
     throw error;
   }
-  const type: "image" | "video" | "model3d" =
-    wantedKind === "video" ? "video" : wantedKind === "model3d" ? "model3d" : "image";
+  const type = wantedKind === "video" ? "video" : "image";
   const assets = await Promise.all(
     executed.assets.map((url) =>
       projectId && !shouldDeferTaskAssetLocalization(request)

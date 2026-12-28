@@ -76,7 +76,7 @@ function readWorkflowDraftFromMapping(mappings: ComfyuiLocalCardProps['mappings'
   return { text: JSON.stringify(prompt, null, 2) }
 }
 
-export function ComfyuiLocalCard({ vendorKey, instanceName, enabled, baseUrl, models, mappings, onChanged }: ComfyuiLocalCardProps): JSX.Element | null {
+export function ComfyuiLocalCard({ vendorKey, instanceName, enabled, baseUrl, models, mappings, onChanged }: ComfyuiLocalCardProps): React.JSX.Element | null {
   const { t } = useTranslation()
   // 多实例：所有写操作都打到**这一台**（缺省第一台，存量调用零改动）。
   const key = vendorKey || COMFYUI_VENDOR_KEY

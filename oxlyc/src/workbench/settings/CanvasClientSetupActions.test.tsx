@@ -13,13 +13,28 @@ vi.mock('react-i18next', async () => {
 
 afterEach(() => vi.unstubAllGlobals())
 
-function renderActions(client: NativeCanvasAgent, state: Partial<CanvasClientSetup> = {}, installed = true, checking = false, emptyCatalog = false) {
+function renderActions(client: NativeCanvasAgent, state: Partial<CanvasClientSetup> = {}, installed = true, checking = false, emptyCatalog = false, signedIn = false) {
   const setup: CanvasClientSetup = {
     clients: {}, errors: {}, connectingDoubao: false, available: true, checking: false,
     refresh: vi.fn(), run: vi.fn(), login: vi.fn(), ...state,
   }
-  return renderToStaticMarkup(<CanvasClientSetupActions client={client} setup={setup} installed={installed} checking={checking} signedIn={false} emptyCatalog={emptyCatalog} onRefresh={vi.fn()} />)
+  return renderToStaticMarkup(<CanvasClientSetupActions client={client} setup={setup} installed={installed} checking={checking} signedIn={signedIn} emptyCatalog={emptyCatalog} onRefresh={vi.fn()} />)
 }
+
+it('stops prompting for login once an independent check confirms the Qoder account', () => {
+  const state = { errors: { qoder: { action: 'login' as const, message: '登录失败' } } }
+  expect(renderActions('qoder', state)).toContain('重新登录')
+  const verified = renderActions('qoder', state, true, false, false, true)
+  expect(verified).not.toMatch(/登录|role="alert"/)
+  expect(renderActions('qoder', { clients: { qoder: { loginError: '登录超时' } } }, true, false, false, true)).toContain('重新登录')
+  expect(renderActions('qoder', { clients: { qoder: { error: '版本查询失败' } } }, true, false, false, true)).toContain('版本查询失败')
+})
+
+it('keeps login and verification disabled while reading Qoder authorization', () => {
+  const markup = renderActions('qoder', {}, true, true)
+  expect(markup).toMatch(/data-setup-action="login" disabled="">正在检测/)
+  expect(markup).toContain('data-setup-action="verify" disabled=""')
+})
 
 it('offers a user-initiated ZCode workspace only for a confirmed empty model list on Windows', () => {
   const openZCodeWorkspace = vi.fn()

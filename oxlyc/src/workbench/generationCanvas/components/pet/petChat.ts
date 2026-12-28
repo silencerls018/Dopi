@@ -4,6 +4,10 @@ import type { CanvasAssistantWire } from '../../../../../electron/shared/canvasA
 import { getActiveThread, listThreads } from '../../../ai/conversationThreads'
 import { consumeCanvasReference, setCanvasConversationWire } from '../../../ai/conversationPersistence'
 import { useGenerationCanvasStore } from '../../store/generationCanvasStore'
+import { selectedCanvasAssistantRole } from '../../agent/canvasAssistantPreferences'
+import { readPetHandoffEffect } from './petPreference'
+import { presentPetHandoff } from './petHandoff'
+import type { PetNodePin } from './petNodeReference'
 
 export type PetMood = 'listening' | 'writing' | 'thinking' | 'happy' | 'puzzled'
 export type PetConversation = {
@@ -13,6 +17,28 @@ export type PetConversation = {
 }
 
 export type IncomingWire = { roleId: string; threadId?: string; wire: Omit<CanvasAssistantWire, 'canvasId'> }
+
+// The pet may still be loading, or mounting again after an expanded sidebar.
+// Present once, only when this conversation has projected the exact new pin.
+export function usePetMenuHandoff(projectId: string, canvasId: string, enabled: boolean,
+  actor: HTMLButtonElement | null, pin?: PetNodePin) {
+  const request = useGenerationCanvasStore(state => state.generationAiPetRequest)
+  React.useLayoutEffect(() => {
+    if (!request || useGenerationCanvasStore.getState().generationAiPetRequest !== request) return
+    const clear = () => useGenerationCanvasStore.setState({ generationAiPetRequest: undefined })
+    if (!enabled || request.projectId !== projectId || request.canvasId !== canvasId ||
+        request.roleId !== selectedCanvasAssistantRole(projectId, canvasId)) return clear()
+    const thread = getActiveThread(projectId, 'generation', Date.now(), request.roleId)
+    if (thread.id !== request.threadId || !thread.canvasWires?.some(item => item.canvasId === canvasId &&
+        item.referenceId === request.referenceId)) return clear()
+    if (!actor?.isConnected || !pin?.petMenu || pin.referenceId !== request.referenceId) return
+    clear()
+    if (!presentPetHandoff(actor, pin, readPetHandoffEffect() === 'throw')) {
+      // No room to display the character. Keep the same draft accessible.
+      useGenerationCanvasStore.getState().setGenerationAiCollapsed(false)
+    }
+  }, [actor, pin, request, enabled, projectId, canvasId])
+}
 
 // The panel subscribes to conversation changes, even while the bubble is closed.
 export function usePetReference({ projectId, canvasId, roleId, threadId, scope, ready, incoming, onWireAccepted }: {
@@ -86,7 +112,7 @@ export function petChatCopy(language?: string) {
 // Only an explicit click on the pet should focus the composer. If the user
 // starts another action during conversation hydration, let that action win.
 export function usePetComposerFocus(request: React.MutableRefObject<boolean> | undefined,
-  form: React.RefObject<HTMLFormElement>, open: boolean, disabled: boolean) {
+  form: React.RefObject<HTMLFormElement | null>, open: boolean, disabled: boolean) {
   React.useLayoutEffect(() => {
     if (!request?.current) return
     const cancel = () => { request.current = false }

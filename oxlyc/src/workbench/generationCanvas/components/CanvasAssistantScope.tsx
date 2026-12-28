@@ -1,4 +1,5 @@
 import React from 'react'
+import { IconLayoutBoard } from '@tabler/icons-react'
 import type { WorkbenchAiMessage } from '../../ai/workbenchAiTypes'
 import { useProjectCanvasStore } from '../../project/projectCanvasStore'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
@@ -46,7 +47,7 @@ export function CanvasAssistantScope({ projectId, canvasId, directVendorKey, mes
   const selected = useGenerationCanvasStore(s => !!s.selectedNodeIds.length)
   const draft = React.useSyncExternalStore(subscribe, getDraft).trim()
   const next = React.useMemo(() => draft && !turn ? conversationScope({
-    text: draft, canvasId, previousCanvasId, history: conversationContext(messages, draft, directVendorKey), hasSelection: linked || selected, fresh,
+    text: draft, canvasId, previousCanvasId, history: conversationContext(messages, draft, directVendorKey), hasSelection: linked || selected, linked, fresh,
   }) : undefined, [draft, turn, canvasId, previousCanvasId, messages, linked, selected, fresh, directVendorKey])
   const user = lastRequest(messages)
   const last = user?.canvasRequest
@@ -74,12 +75,15 @@ export function CanvasAssistantScope({ projectId, canvasId, directVendorKey, mes
   const label = showLast ? (en ? 'Last · ' + purpose : '上轮 · ' + purpose?.replace(/^操作/u, '')) : purpose
   const prev = previous || (en ? 'None' : '无')
   const summary = en ? 'Current canvas ' + current + ', previous canvas ' + prev : '当前画布「' + current + '」，之前的画布「' + prev + '」'
-  const detail = !en && first && mode === 'idle' ? (empty ? '空白画布。' : '') + '可贴原稿，或指定要操作的画布。' : ''
+  const detail = first && mode === 'idle' ? en
+    ? (empty ? 'Empty canvas. ' : '') + 'Paste your draft or specify a canvas to work on.'
+    : (empty ? '空白画布。' : '') + '可贴原稿，或指定要操作的画布。' : ''
   return <div className="canvas-assistant__scope" data-scope={readOnly ? 'readOnly' : mode} role="status" aria-atomic="true">
     {serviceChanged && <div>{en ? 'Previous provider not matched. Earlier messages stay here.' : '无法确认与上轮使用同一服务，本次不会附带旧对话。'}</div>}
     <div className="canvas-scope__line" title={[summary, label, unknown || detail].filter(Boolean).join(' · ')}>
-      <span>{en ? 'Current' : '当前'} <bdi>{current}</bdi></span>
-      <span>{en ? 'Previous' : '之前'} <bdi>{prev}</bdi></span>
+      <span><IconLayoutBoard size={15} stroke={1.65} aria-hidden="true" />
+        {previous ? (en ? 'Current' : '当前') : (en ? 'Canvas' : '当前画布')} <bdi>{current}</bdi></span>
+      <span className={previous ? undefined : 'canvas-assistant__sr-only'}>{en ? 'Previous' : '之前'} <bdi>{prev}</bdi></span>
       {label && <strong>{label}</strong>}
     </div>
   </div>

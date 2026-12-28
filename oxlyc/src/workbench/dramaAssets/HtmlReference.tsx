@@ -1,3 +1,4 @@
+import { assetText } from './assetText'
 import React from 'react'
 import reader from './rules/masterTableReader.js.txt?raw'
 
@@ -57,7 +58,7 @@ export function HtmlReference({ source, close }: { source: { name: string; html:
     <section className="drama-original">
       <header>
         <strong>{source.name}</strong>
-        <button onClick={close}>返回资产库</button>
+        <button onClick={close}>{assetText('返回资产库')}</button>
       </header>
       <iframe title={source.name} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={src} />
     </section>

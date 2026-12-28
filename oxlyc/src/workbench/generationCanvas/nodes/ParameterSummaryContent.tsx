@@ -2,7 +2,7 @@ import { IconChevronDown, IconVolume, IconVolumeOff } from '@tabler/icons-react'
 import { normalizeAspectRatioToWH } from './aspectRatio'
 
 type Props = { parts: string[]; audio?: boolean; open?: boolean }
-export default function ParameterSummaryContent({ parts, audio, open }: Props): JSX.Element {
+export default function ParameterSummaryContent({ parts, audio, open }: Props): React.JSX.Element {
   const wh = normalizeAspectRatioToWH(parts[0])?.split(':').map(Number)
   const ratio = wh ? wh[0] / wh[1] : 0
   return <>

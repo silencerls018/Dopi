@@ -11,7 +11,7 @@ const thoughts = [
   ['梦里的门，通向谁的清晨？', 'Whose dawn is behind that door?'],
 ]
 
-export function useScriptAside(host: HTMLElement | null, actor: RefObject<HTMLElement>, memory: PetMemory, en: boolean, job?: string, ambient = true) {
+export function useScriptAside(host: HTMLElement | null, actor: RefObject<HTMLElement | null>, memory: PetMemory, en: boolean, job?: string, ambient = true) {
   const [aside, set] = useState<{ job: string; words: string; offset: PetPoint; tug: boolean; width: number }>()
   const last = useRef(0)
   const next = useRef(1)

@@ -17,7 +17,7 @@ type Props = {
   readOnly?: boolean
 } & ImageMeasurements
 
-function SceneCardNodeImpl({ node, readOnly, onNaturalSize, onPreviewAspectRatio }: Props): JSX.Element {
+function SceneCardNodeImpl({ node, readOnly, onNaturalSize, onPreviewAspectRatio }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const meta = readSceneMeta(node)
   const hasImage = Boolean(node.result?.url)

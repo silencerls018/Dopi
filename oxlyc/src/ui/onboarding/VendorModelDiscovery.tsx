@@ -4,6 +4,7 @@ import { DesignButton, DesignModal } from '../../design'
 import { getDesktopBridge } from '../../desktop/bridge'
 import type { DesktopProviderAdapterRun } from '../../desktop/bridge'
 import { ModelPickerScreen, type PickerModel } from './ModelPickerScreen'
+import { isRetiredModelKind } from './modelChipGrouping'
 import { AdapterVerificationScreen } from './AdapterVerificationScreen'
 import { isAdapterRunTerminal } from './adapterVerificationViewModel'
 import { needsDiscoveredModelVerification } from './discoveredModelSelection'
@@ -16,7 +17,7 @@ export function VendorModelDiscovery({ vendorKey, vendorName, onChanged, disable
   vendorName: string
   onChanged: () => void
   disabled?: boolean
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const [opened, setOpened] = React.useState(false)
   const [fetching, setFetching] = React.useState(false)
@@ -46,13 +47,13 @@ export function VendorModelDiscovery({ vendorKey, vendorName, onChanged, disable
       const existing = await (bridge.modelCatalog.listModelsAsync?.() ?? bridge.modelCatalog.listModels()) as Array<{ vendorKey: string; modelKey: string; kind: string }>
       if (token !== request.current) return
       const existingKinds = new Map(existing.filter(model => model.vendorKey === vendorKey).map(model => [model.modelKey, model.kind]))
-      const rows = ids.map(id => {
+      const rows = ids.filter(id => !isRetiredModelKind(categories.get(id))).map(id => {
         const category = categories.get(id) === 'chat' ? 'text' : categories.get(id)
-        return { id, kind: existingKinds.get(id) || (['text', 'image', 'video', 'audio', 'model3d'].includes(category || '') ? category! : kinds[id] || 'text') }
+        return { id, kind: existingKinds.get(id) || (['text', 'image', 'video', 'audio'].includes(category || '') ? category! : kinds[id] || 'text') }
       })
       setCandidates(previous => cursor ? [...new Map([...previous, ...rows].map(row => [row.id, row])).values()] : rows)
       setNextCursor(result.nextCursor)
-      if (!ids.length) setMessage(t('modelSetup.noModelsListedHint'))
+      if (!rows.length) setMessage(t('modelSetup.noModelsListedHint'))
     } catch (error) {
       if (token === request.current) setMessage(error instanceof Error ? error.message : String(error))
     } finally {
@@ -94,7 +95,7 @@ export function VendorModelDiscovery({ vendorKey, vendorName, onChanged, disable
       const result = await bridge.onboarding.adapterStart({
         vendorKey, vendorName, baseUrl: '', apiKey: '',
         verifyGeneration,
-        models: fresh.map(model => ({ modelKey: model.id, kind: model.kind as 'text' | 'image' | 'video' | 'audio' | 'model3d' })),
+        models: fresh.map(model => ({ modelKey: model.id, kind: model.kind as 'text' | 'image' | 'video' | 'audio' })),
       })
       if (!result.ok || !result.run) throw new Error(result.error || t('modelSetup.noModelsFetchedHint'))
       setRun(result.run)

@@ -79,7 +79,7 @@ export type ArchetypeIntent = "text" | "single" | "firstlast" | "character" | "e
  * 视频档案所有模式同一个值（供应商按 model enum 自分流）；图像档案的文生图/改图 taskKind 不同，
  * 由各模式的 `ArchetypeMode.transportTaskKind` 覆盖档案级值。
  */
-export type ArchetypeTransportTaskKind = "text_to_video" | "image_to_video" | "text_to_image" | "image_edit" | "text_to_audio" | "transcribe" | "text_to_3d" | "image_to_3d";
+export type ArchetypeTransportTaskKind = "text_to_video" | "image_to_video" | "text_to_image" | "image_edit" | "text_to_audio" | "transcribe";
 
 export type ArchetypeMode = {
   id: string;
@@ -163,7 +163,7 @@ export type ModelArchetype = {
   id: string; // 'seedance-2'
   family: string; // 'seedance'
   label: string; // 'Seedance 2.0'
-  kind: "video" | "image" | "audio" | "model3d";
+  kind: "video" | "image" | "audio";
   modes: ArchetypeMode[];
   defaultModeId: string;
   /** 文本模式也开放此模式的参考槽，素材增删时自动切换。其余视频档案保留手动模式选择。 */

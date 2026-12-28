@@ -116,6 +116,11 @@ describe('capabilityCore/mcpConfig', () => {
   it.each(['{', '[]', '{"mcpServers":[]}', '{"mcpServers":{"oxlyc":{"env":"manual"}}}'])(
     'leaves unmergeable JSON untouched (%s)', raw => {
       fs.writeFileSync(claudeJson(), raw)
+      const { clients } = readMcpInfo(null)
+      expect(clients.claude.configIssue).toBeTruthy()
+      expect(clients.claude.snippet).toBe('')
+      expect(clients.codex.configIssue).toBeUndefined()
+      expect(clients.claude.snippets.standard).toContain('OXLYC_MCP_STDIO')
       expect(() => installMcp()).toThrow('原文件未修改')
       expect(fs.readFileSync(claudeJson(), 'utf8')).toBe(raw)
     })
@@ -159,6 +164,7 @@ describe('capabilityCore/mcpConfig', () => {
     const target = installMcp('codex').configPath
     const previous = '[mcp_servers.oxlyc]\ncommand = "old"\n' + manual
     fs.writeFileSync(target, previous)
+    expect(readMcpInfo(null).clients.codex).toMatchObject({ configIssue: 'unsupported', snippet: '' })
     expect(() => installMcp('codex')).toThrow('无法安全合并')
     expect(fs.readFileSync(target, 'utf8')).toBe(previous)
     expect(fs.existsSync(target + '.oxlyc-backup')).toBe(false)

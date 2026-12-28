@@ -209,11 +209,12 @@ it('fills positions missing from the description without replacing its actor or 
 it.each(['\n', '\r\n'])('edits only its own line at the end of the correct asset section, including round trips', eol => {
   const prompt = ['【影片风格】', '写实', '【素材引用】', '@林岚 饰演队长；', '', '[剧本原文]', '她说：“本镜站位（自动同步）：保留我的台词”。', ''].join(eol)
   const added = applyBlockingReference(prompt, '开始站位：门口；结束站位：桌边')
-  const note = '如引用站位图，该图只用于说明人物站位。图中的人物线色、姓名、手绘线条和箭头均为辅助标记，不属于真实场景，最终视频中不得出现。'
+  const note = '如引用站位图，仅参考人物的相对位置、朝向和走位。严禁在视频的任何一帧中展示本图或其局部，包括首帧、尾帧和转场。图中的人物线色、姓名、手绘线条和箭头均为辅助标记，不属于真实场景，最终视频中不得出现。'
   expect(added).toContain('@林岚 饰演队长；' + eol + '本镜站位（自动同步）：开始站位：门口；结束站位：桌边。' + note + eol + eol + '[剧本原文]')
   expect(applyBlockingReference(added, '开始站位：门口；结束站位：桌边')).toBe(added)
   const pasted = prompt.replace('饰演队长；', '饰演队长；' + eol + '开始站位：门口；结束站位：桌边。' + note)
   expect(applyBlockingReference(pasted, '开始站位：门口；结束站位：桌边')).toBe(added)
+  expect(applyBlockingReference(pasted.replace(note,'如引用站位图，该图只用于说明人物站位。图中的人物线色、姓名、手绘线条和箭头均为辅助标记，不属于真实场景，最终视频中不得出现。'), '开始站位：门口；结束站位：桌边')).toBe(added)
   expect(applyBlockingReference(applyBlockingReference(added, '更新后'), '')).toBe(prompt)
   const bare = ['正文', '下一句', ''].join(eol)
   expect(applyBlockingReference(applyBlockingReference(bare, '站位甲'), '')).toBe(bare)

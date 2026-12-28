@@ -29,7 +29,7 @@ describe('one editable image prompt', () => {
       expect(html).toContain('>印刷车票</textarea>')
       expect(html).not.toMatch(/负向|Negative prompt/u)
     }
-    expect(render('水印', true)).toContain('readonly=""')
+    expect(render('水印', true)).toMatch(/\breadonly=""/i)
     expect(render('水印', true)).toContain('>印刷车票\n\nNegative prompt: 水印</textarea>')
   })
   it('does not repeat equivalent text in the submission preview', () => {
@@ -72,7 +72,7 @@ describe('generation confirmation language', () => {
     expect(screen).toContain('本次发送 · ' + label)
     expect(screen).not.toContain('本次发送的成品提示词')
     expect(screen.match(/<textarea/g)).toHaveLength(1)
-    expect(screen).not.toContain('readonly=""')
+    expect(screen).not.toMatch(/\breadonly=""/i)
     expect(screen).not.toContain(language === 'en' ? zh : en)
     expect(screen).toContain('>' + text + '</textarea>')
   })

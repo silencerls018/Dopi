@@ -1,35 +1,12 @@
 import { activeDramaGenerationAssets, canRetryDramaAsset, recoverDramaGeneration, runDramaGenerationBatch, type BatchOptions, type DramaGenerationSummary } from './generation'
-import type { DramaImageWriting } from './generationWriting'
+import { removeDramaBatchItems, type DramaImageBatch } from './generationBatchCheckpoint'
 import type { LibraryDocument, LibrarySession } from './librarySession'
 import { bindDramaImage } from './persistence'
 import { pendingImageWritings, removePendingImageWriting } from './generationPreviewStore'
+import { generationSelectionOnly, withinPreviewSelection } from './generationPreviewTarget'
+import { missingImageStatus } from '../../../electron/shared/drama/missingImages'
 
-type ConfirmedOptions = Pick<BatchOptions, 'modelKey' | 'vendor' | 'imageSettings' | 'imagePromptLanguage' |
-  'regenerateIds' | 'leadId' | 'pauseForLead' | 'referenceOverrides' | 'outfitReferences' | 'turnaround'>
-
-export type DramaImageBatch = {
-  id: string
-  total: number
-  remaining: string[]
-  settings: ConfirmedOptions
-  reviewReferences?: string[]
-  writing: Record<string, DramaImageWriting>
-}
-
-/** The owning session commits this change in the same revision as the finished asset. */
-export function removeDramaBatchItems(doc: LibraryDocument, id: string, removed: ReadonlySet<string>): LibraryDocument {
-  const batch = doc.generationBatches?.[id]
-  if (!batch) return doc
-  const remaining = batch.remaining.filter(assetId => !removed.has(assetId))
-  if (remaining.length === batch.remaining.length) return doc
-  const batches = { ...doc.generationBatches }
-  if (remaining.length) {
-    const writing = { ...batch.writing }
-    for (const assetId of removed) delete writing[assetId]
-    batches[id] = { ...batch, remaining, writing }
-  } else delete batches[id]
-  return { ...doc, generationBatches: batches }
-}
+export { removeDramaBatchItems, type DramaImageBatch } from './generationBatchCheckpoint'
 
 export function savedDramaBatchAssetIds(doc: LibraryDocument | null, retryOnly = false): Set<string> {
   const occupied = new Set<string>()
@@ -37,7 +14,7 @@ export function savedDramaBatchAssetIds(doc: LibraryDocument | null, retryOnly =
   for (const batch of Object.values(doc.generationBatches ?? {})) {
     for (const id of batch.remaining) {
       const record = doc.generation[id]
-      if (retryOnly && record?.batchId === batch.id && canRetryDramaAsset(record) && !record.retrySameRun) continue
+      if (retryOnly && record?.batchId === batch.id && canRetryDramaAsset(record)) continue
       occupied.add(id)
     }
   }
@@ -52,14 +29,21 @@ export function runPersistentDramaBatch(session: LibrarySession, options: BatchO
       if (!ids.length) return
       const { modelKey, vendor, imageSettings, imagePromptLanguage, regenerateIds, leadId, pauseForLead, referenceOverrides, outfitReferences, turnaround } = options
       const checkpoint: DramaImageBatch = { id, total: ids.length, remaining: ids, writing: Object.fromEntries(writing),
-        settings: { modelKey, vendor, imageSettings, imagePromptLanguage, regenerateIds, leadId, pauseForLead, referenceOverrides, outfitReferences, turnaround },
+        settings: { modelKey, vendor, imageSettings, imagePromptLanguage, regenerateIds, leadId, pauseForLead, referenceOverrides, outfitReferences, turnaround,
+          missingOnly: options.missingOnly, selectionOnly: options.selectionOnly, aspectByAsset: options.aspectByAsset },
         reviewReferences: options.reviewReferenceIds && [...options.reviewReferenceIds] }
       await session.update(doc => {
         if (!doc) throw new Error('资产库已关闭。')
         const selected = new Set(ids)
         const occupied = savedDramaBatchAssetIds(doc, options.retryOnly)
+        if (options.missingOnly && ids.some(assetId => missingImageStatus(doc.generation[assetId], session.projectId) !== 'missing')) {
+          throw new Error('部分资产已经有图片或任务，请重新核对缺图清单。')
+        }
         if (ids.some(assetId => occupied.has(assetId))) {
           throw new Error('所选资产已有已保存的生图批次，请继续原批次或结束该批次后重新生成。')
+        }
+        if (options.retryOnly && ids.some(assetId => !canRetryDramaAsset(doc.generation[assetId]))) {
+          throw new Error('失败项的任务状态已更新，请重新核对后再试。')
         }
         let next = doc
         for (const saved of Object.values(doc.generationBatches ?? {})) {
@@ -70,7 +54,15 @@ export function runPersistentDramaBatch(session: LibrarySession, options: BatchO
         }
         if (writingPreviewId) {
           const submitted = pendingImageWritings(next).find(item => item.id === writingPreviewId)
-          if (!submitted?.ready || submitted.ready.stale) throw new Error('写词预览已更新，请重新核对。')
+          if (!submitted?.ready || submitted.ready.stale || generationSelectionOnly(submitted.context) !== !!options.selectionOnly) {
+            throw new Error('写词预览已更新，请重新核对。')
+          }
+          if (options.selectionOnly) {
+            const approved = new Set(submitted.ready.prompts.map(([assetId]) => assetId))
+            if (approved.size !== selected.size || !withinPreviewSelection(submitted.context, approved) || ids.some(assetId => !approved.has(assetId))) {
+              throw new Error('资产范围已变化，请重新预览提示词。')
+            }
+          }
           next = removePendingImageWriting(next, writingPreviewId)
         }
         return { ...next, generationBatches: { ...next.generationBatches, [id]: checkpoint } }
@@ -107,7 +99,8 @@ export async function resumeDramaImageBatch(session: LibrarySession, id: string)
     const regenerate = new Set(saved.settings.turnaround ? [saved.settings.turnaround.assetId] : saved.settings.regenerateIds)
     const resolved = new Set(saved.remaining.filter(assetId => {
       const record = session.records()[assetId]
-      return !regenerate.has(assetId) && record?.batchId !== id && !!record?.selected?.url
+      return !regenerate.has(assetId) && record?.batchId !== id &&
+        (saved.settings.missingOnly ? missingImageStatus(record, session.projectId) !== 'missing' : !!record?.selected?.url)
     }))
     if (resolved.size) await session.update(doc => removeDramaBatchItems(doc!, id, resolved))
     const pending = current()

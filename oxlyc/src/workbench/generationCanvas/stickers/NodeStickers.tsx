@@ -7,7 +7,7 @@ import { StickerArt } from './StickerArt'
 import { consumeStickerPlacement } from './stickerPlacementMotion'
 import './stickers.css'
 
-function Sticker({ nodeId, sticker, readOnly }: { nodeId: string; sticker: NodeSticker; readOnly: boolean }): JSX.Element {
+function Sticker({ nodeId, sticker, readOnly }: { nodeId: string; sticker: NodeSticker; readOnly: boolean }): React.JSX.Element {
   const { t } = useTranslation()
   const rootRef = React.useRef<HTMLDivElement>(null)
   const [fresh, setFresh] = React.useState(false)
@@ -91,7 +91,7 @@ function Sticker({ nodeId, sticker, readOnly }: { nodeId: string; sticker: NodeS
   </div>
 }
 
-export const NodeStickers = React.memo(function NodeStickers({ node, readOnly = false }: { node: GenerationCanvasNode; readOnly?: boolean }): JSX.Element | null {
+export const NodeStickers = React.memo(function NodeStickers({ node, readOnly = false }: { node: GenerationCanvasNode; readOnly?: boolean }): React.JSX.Element | null {
   const stickers = readNodeStickers(node)
   if (!stickers.length) return null
   return <div className="canvas-node-stickers">

@@ -5,7 +5,7 @@ import { currentSceneName } from './helpers/canvasScenes.mjs'
 export async function verifyCrossCanvasPrompts(app) {
   const page = await app.firstWindow()
   const projectId = 'assistant-cross-canvas'
-  await page.waitForLoadState('domcontentloaded')
+  await page.waitForFunction(() => !!document.getElementById('root') && !!window.oxlycDesktop?.projects)
   await page.evaluate(async projectId => {
     for (const key of ['oxlyc:splash:v1', 'oxlyc:journey-tour:v1', 'oxlyc:canvas-gesture-hint:v1']) localStorage.setItem(key, 'seen')
     localStorage.setItem('oxlyc:canvas-assistant:v1:' + JSON.stringify([projectId, 'canvas-01a']),

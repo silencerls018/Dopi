@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { shotBlockingCueConflict } from './shotBlockingDraft'
+import { shotDiagramWritingGuidance } from './shotDiagramInstruction'
 
 export const SCENE_CANVAS_TOOL = 'oxlyc_scene_canvas'
 
@@ -64,10 +65,10 @@ export const sceneCanvasTool = {
       reuseBlockingFromVideoNodeId: { type: 'string', description: '空间关系未变，直接复用同场前镜的已交付站位图，不提交生成。用视频 ID。scene 填 list 返回的画布 ID。' },
       replaceBlockingResult: { type: 'boolean', description: '复用时若本镜已有不同成图，须明确允许替换。原结果保留在历史中。' },
       blockingCueOnly: { type: 'boolean', description: '已有逐镜图时仅同步视频站位文字，保留图节点的原稿与结果。' },
-      shotBlockingCue: { type: 'object', description: '把本镜实际出场者的姓名、线色和场地位置同步到视频 [素材引用]。每人一项，各用不同线色；空镜传 actors: []。走位时补 endPosition。',
+      shotBlockingCue: { type: 'object', description: '本镜实际出场者每人一项，线色各异。空镜传 actors: []。已有[场景与动作连续性]时，以原四行的出场时点、动作和道具状态为准。出场时的站位与朝向并入「空间与朝向」，移动后的落点 endPosition 并入「结束状态」。无连续性段时把位置与朝向写在本镜站位说明中。' + shotDiagramWritingGuidance + '站位图小节保留线色与姓名对照和辅助标记禁止入画说明。只有文字时，省略图片标题和 @ 图片引用。',
         properties: { actors: { type: 'array', minItems: 0, maxItems: 24, items: { type: 'object',
           properties: { name: { type: 'string' }, color: { type: 'string' }, position: { type: 'string' }, facing: { type: 'string' }, endPosition: { type: 'string' } },
-          required: ['name','color','position'], additionalProperties: false } }, appliesTo: {type:'string',description:'只在哪个动作或时段沿用，何时切出。'} },
+          required: ['name','color','position'], additionalProperties: false } }, appliesTo: {type:'string',description:'仅在部分时段适用时写明起止时点，省略动作复述。'} },
         required: ['actors'], additionalProperties: false },
       blocking: { type: 'object', properties: { sceneId: { type: 'string' }, slot: { type: 'string', enum: ['A', 'B'] } }, required: ['sceneId', 'slot'], additionalProperties: false },
       params: { type: 'object', additionalProperties: true }, references: { type: 'array', items: { type: 'string' } },

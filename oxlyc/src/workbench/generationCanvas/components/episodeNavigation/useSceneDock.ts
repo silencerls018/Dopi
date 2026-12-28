@@ -37,7 +37,7 @@ export function useNewCanvases(canvases: ProjectGenerationCanvasEntry[], activeI
   return notice
 }
 
-export function useSceneDock(root: RefObject<HTMLDivElement>, anchor: string | undefined, availableWidth: number) {
+export function useSceneDock(root: RefObject<HTMLDivElement | null>, anchor: string | undefined, availableWidth: number) {
   const [touch, setTouch] = useState(() => window.matchMedia('(pointer: coarse)').matches)
   const [width, setWidth] = useState(300)
   useEffect(() => {

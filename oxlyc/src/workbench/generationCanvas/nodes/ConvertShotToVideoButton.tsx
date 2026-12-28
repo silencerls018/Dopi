@@ -24,7 +24,7 @@ export function ShotPreviewOverlays({
   shotIndex: number | null
   hasResult: boolean
   isGenerating: boolean
-}): JSX.Element | null {
+}): React.JSX.Element | null {
   if (shotIndex == null) return null
   const showConvert = !readOnly && node.kind === 'image' && node.result?.type === 'image' && hasResult && !isGenerating
   return (
@@ -33,7 +33,7 @@ export function ShotPreviewOverlays({
 }
 
 /** 悬浮「转视频」按钮：hover/选中浮现，不常驻挡画面。 */
-function ConvertShotToVideoButton({ node, selected }: { node: GenerationCanvasNode; selected: boolean }): JSX.Element {
+function ConvertShotToVideoButton({ node, selected }: { node: GenerationCanvasNode; selected: boolean }): React.JSX.Element {
   const { t } = useTranslation()
   return (
     <button

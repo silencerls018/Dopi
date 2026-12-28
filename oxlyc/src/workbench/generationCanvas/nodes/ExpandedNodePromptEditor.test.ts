@@ -8,8 +8,10 @@ import {
 } from './expandedPromptLayout'
 
 describe('expandedPromptSize', () => {
-  it('starts at a comfortable editor size for short prompts', () => {
-    expect(expandedPromptSize('', 1200, 900)).toEqual({ width: 480, height: 260 })
+  it('starts wide enough for both action labels but respects compact sizes and small canvases', () => {
+    expect(expandedPromptSize('', 1200, 900)).toEqual({ width: 720, height: 320 })
+    expect(expandedPromptSize('短提示词', 440, 300)).toEqual({ width: 374, height: 255 })
+    expect(resizeExpandedPrompt({ width: 480, height: 260 }, 0, 0, 1200, 900)).toEqual({ width: 480, height: 260 })
   })
 
   it('grows with prompt content without exceeding 85% of the canvas', () => {

@@ -7,7 +7,7 @@
  *
  * baseUrl / 接口类型取各家官方 OpenAI-compatible 文档（host 均经 DNS+端点实测，
  * 与 providerPresets.ts 保持一致）；anthropic 用托管默认即可留空地址（沿用系统约定）。
- * 字段类型与 RoleManagementSection 的 RoleFiles.customApi* 对齐。
+ * 仅用于维护已有的项目角色连接，选择预设不会发起请求。
  */
 
 export type RoleApiPreset = {

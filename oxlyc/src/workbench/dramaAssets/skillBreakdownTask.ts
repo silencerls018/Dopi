@@ -1,3 +1,4 @@
+import { flowLabel } from './assetFlowLabels'
 import { useSyncExternalStore } from 'react'
 import { getDesktopBridge } from '../../desktop/bridge'
 import type { DramaSkillSource } from '../../../electron/shared/dramaSkill'
@@ -92,7 +93,7 @@ export class SkillBreakdownTask {
 
   start = async (input: SkillBreakdownInput) => {
     if (this.controller) return
-    if (input.session.projectId !== this.projectId) throw new Error('拆解任务所属项目与资产库不一致。')
+    if (input.session.projectId !== this.projectId) throw new Error(flowLabel('拆解任务所属项目与资产库不一致。'))
     const { saved, engine } = input
     const settings = {
       skillId: saved?.skillId ?? input.skillId,
@@ -128,7 +129,7 @@ export class SkillBreakdownTask {
     let completed: Partial<SkillBreakdownState>
     try {
       const bridge = getDesktopBridge()?.dramaAssets
-      if (!bridge?.beginDraft) throw new Error('请重新启动包含全场次总表 Skill 的桌面端。')
+      if (!bridge?.beginDraft) throw new Error(flowLabel('请重新启动包含全场次总表 Skill 的桌面端。'))
       const token = await bridge.beginDraft(this.projectId, input.revision)
       try {
         const { runSkillBreakdown } = await import('./skillBreakdownRunner')

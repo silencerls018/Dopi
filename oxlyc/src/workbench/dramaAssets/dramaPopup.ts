@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react'
+import { uiText } from '../../../electron/i18n/uiText'
 
 export const DramaDocument = createContext<Document | undefined>(undefined)
 export const useDramaDocument = () => useContext(DramaDocument) ?? document
@@ -6,7 +7,6 @@ export const useDramaDocument = () => useContext(DramaDocument) ?? document
 /** The popup hosts the DOM. React and the live project stores stay in the canvas renderer. */
 export function prepareDramaPopup(popup: Window) {
   const target = popup.document
-  target.title = '全剧资产库'
   const base = target.createElement('base')
   base.href = document.baseURI
   target.head.append(base)
@@ -19,6 +19,8 @@ export function prepareDramaPopup(popup: Window) {
     }
   }
   const syncTheme = () => {
+    const title = uiText('projectAssetLibrary')
+    if (target.title !== title) target.title = title
     for (const name of ['class', 'style', 'lang', 'dir', 'data-theme', 'data-mantine-color-scheme']) {
       const value = document.documentElement.getAttribute(name)
       if (value === null) target.documentElement.removeAttribute(name)

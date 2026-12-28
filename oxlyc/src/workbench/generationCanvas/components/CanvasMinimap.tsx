@@ -7,7 +7,7 @@ import { cn } from '../../../utils/cn'
 import type { GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { getNodeSize } from './generationCanvasGeometry'
 import { CanvasMinimapRaster } from './CanvasMinimapRaster'
-import { createMinimapGeometrySelector } from './canvasMinimapGeometry'
+import { createMinimapGeometrySelector, type MinimapRect } from './canvasMinimapGeometry'
 
 export const MINIMAP_MIN_NODES = 6
 const MAP_W = 180
@@ -20,6 +20,7 @@ type MapDrag = { pointerId: number; geometry: MapGeometry; rect: DOMRect }
 type CanvasMinimapProps = {
   nodes: GenerationCanvasNode[]
   selectedIds: Set<string>
+  newNodeIds?: ReadonlySet<string>
   zoom: number
   offset: { x: number; y: number }
   stageSize: { width: number; height: number }
@@ -27,17 +28,53 @@ type CanvasMinimapProps = {
   onJumpToCanvasPoint: (point: { x: number; y: number }) => void
 }
 
+// Only the outlines change as the user sees each new node. Keep them separate
+// from the cached bitmap and share one SVG path across the entire batch.
+const NewNodeMarkers = React.memo(function NewNodeMarkers({
+  rectangles, minX, minY, scale, padX, padY,
+}: MapGeometry & { rectangles: MinimapRect[] }) {
+  const tiny: { x: number; y: number }[] = []
+  const path = rectangles.map(rect => {
+    const x = Math.round((rect.x - minX) * scale + padX) - 2
+    const y = Math.round((rect.y - minY) * scale + padY) - 2
+    const w = Math.max(3, Math.round(rect.width * scale))
+    const h = Math.max(3, Math.round(rect.height * scale))
+    // At thumbnail scale a dense batch would paint the whole map solid.
+    // Share a ring per small area, anchored at an actual node for navigation.
+    if (w <= 6 && h <= 6) {
+      // Even with frozen drag geometry, at most 18 × 12 anchors fit here.
+      if (x < 0 || y < 0 || x >= MAP_W || y >= MAP_H) return ''
+      if (tiny.some(p => Math.abs(p.x - x) < 10 && Math.abs(p.y - y) < 10)) return ''
+      tiny.push({ x, y })
+    }
+    return `M${x + 2} ${y}h${w}q2 0 2 2v${h}q0 2 -2 2h-${w}q-2 0 -2 -2v-${h}q0 -2 2 -2Z`
+  }).join('')
+  return (
+    <svg aria-hidden="true" data-minimap-new-count={rectangles.length}
+      width={MAP_W} height={MAP_H} fill="none" strokeLinejoin="round"
+      style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
+      <path d={path} stroke="var(--oxlyc-paper)" strokeWidth={3.5} />
+      <path d={path} stroke="var(--oxlyc-accent)" strokeWidth={1.75} />
+    </svg>
+  )
+})
+
 export const CanvasMinimap = React.memo(function CanvasMinimap({
   nodes,
   selectedIds,
+  newNodeIds,
   zoom,
   offset,
   stageSize,
   onJumpToCanvasPoint,
-}: CanvasMinimapProps): JSX.Element | null {
+}: CanvasMinimapProps): React.JSX.Element | null {
   const { t } = useTranslation()
   const selectGeometry = React.useMemo(createMinimapGeometrySelector, [])
   const rectangles = React.useMemo(() => selectGeometry(nodes), [nodes, selectGeometry])
+  const newRectangles = React.useMemo(
+    () => newNodeIds?.size ? rectangles.filter(rect => newNodeIds.has(rect.id)) : [],
+    [rectangles, newNodeIds],
+  )
   const [rasterSupported, setRasterSupported] = React.useState(true)
   const disableRaster = React.useCallback(() => setRasterSupported(false), [])
   const draggingRef = React.useRef<MapDrag | null>(null)
@@ -186,6 +223,7 @@ export const CanvasMinimap = React.memo(function CanvasMinimap({
             />
           )
         })}
+        {newRectangles.length > 0 && <NewNodeMarkers rectangles={newRectangles} {...geometry} />}
         <div
           className="absolute border border-oxlyc-accent rounded-oxlyc-sm bg-oxlyc-accent-soft/30 pointer-events-none"
           style={{ left: viewTL.left, top: viewTL.top, width: Math.max(4, viewW), height: Math.max(4, viewH) }}

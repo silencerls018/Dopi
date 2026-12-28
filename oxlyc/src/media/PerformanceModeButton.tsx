@@ -5,7 +5,7 @@ import { getDesktopBridge } from '../desktop/bridge'
 import { installCanvasPreviewScheduler, setCanvasPerformanceMode, useCanvasPerformanceStore } from './canvasPerformanceStore'
 import './canvasPerformanceEffects.css'
 
-export function PerformanceModeButton(): JSX.Element | null {
+export function PerformanceModeButton(): React.JSX.Element | null {
   const { t } = useTranslation()
   const enabled = useCanvasPerformanceStore((state) => state.enabled)
   const completed = useCanvasPerformanceStore((state) => state.completed)
@@ -29,7 +29,8 @@ export function PerformanceModeButton(): JSX.Element | null {
     className="inline-flex h-8 shrink-0 items-center gap-1 rounded-oxlyc-sm border border-transparent px-2 text-body-sm hover:bg-oxlyc-ink-05"
     style={{ color: enabled ? 'var(--oxlyc-accent)' : 'var(--oxlyc-ink-60)' }}
     onClick={() => { setError(''); setBusy(true); void setCanvasPerformanceMode(!enabled).catch(() => setError(t('settings.performance.failed'))).finally(() => setBusy(false)) }}>
-    <IconBolt size={17} />{t(enabled ? 'settings.performance.active' : 'settings.performance.enter')}
+    <IconBolt size={17} />
+    <span className="performance-mode-label">{t(enabled ? 'settings.performance.active' : 'settings.performance.enter')}</span>
     {enabled && checking > 0 ? <span>{t('settings.performance.readCache')}</span>
       : enabled && total > completed + cached + failed ? <span>{t('settings.performance.generating', { done: completed + cached + failed, total })}</span>
         : null}

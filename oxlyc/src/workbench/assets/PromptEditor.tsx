@@ -64,7 +64,7 @@ type TextMenuState = {
   selectedText: string
 }
 
-export default function PromptEditor({ value, onChange, placeholder, className, style, onBlur, onReady, mentionCandidates, mentionSearch, onMentionSelect, editable, onBrowseAssets, onSaveSelectedText, suggestionEnabled = true, onExpand }: PromptEditorProps): JSX.Element {
+export default function PromptEditor({ value, onChange, placeholder, className, style, onBlur, onReady, mentionCandidates, mentionSearch, onMentionSelect, editable, onBrowseAssets, onSaveSelectedText, suggestionEnabled = true, onExpand }: PromptEditorProps): React.JSX.Element {
   const { t } = useTranslation()
   const disconnected = React.useContext(DisconnectedMentions)
   const [textMenu, setTextMenu] = React.useState<TextMenuState | null>(null)

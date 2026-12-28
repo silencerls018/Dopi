@@ -1,3 +1,4 @@
+import { assetText } from './assetText'
 import React from 'react'
 import { createPortal } from 'react-dom'
 import { IconFolderOpen } from '@tabler/icons-react'
@@ -66,13 +67,13 @@ export function useDramaImageFileMenu(doc: Document, library: LibraryDocument | 
   const sourceName = file && isDramaImageKey(file.relativePath) ? dramaImageFileName(library, file, menu) : undefined
   const bridge = getDesktopBridge()
   const workspace = bridge?.workspace
-  const reason = !file ? uiText('thisFileHasNotBeenSavedLocally') : !workspace?.revealFile ? '请在桌面端浏览源文件' : ''
+  const reason = !file ? uiText('thisFileHasNotBeenSavedLocally') : !workspace?.revealFile ? assetText('请在桌面端浏览源文件') : ''
   const reveal = async () => {
     if (!file || !workspace?.revealFile) return
     try {
       let relativePath = file.relativePath
       if (sourceName) {
-        if (!bridge?.dramaAssets?.prepareNamedImage) throw new Error('资产图片命名不可用')
+        if (!bridge?.dramaAssets?.prepareNamedImage) throw new Error(assetText('资产图片命名不可用'))
         relativePath = await bridge.dramaAssets.prepareNamedImage(file.projectId, relativePath, sourceName)
       }
       if ((await workspace.revealFile({ ...file, relativePath })).ok) { setMenu(active => active === menu ? null : active); return }
@@ -83,7 +84,7 @@ export function useDramaImageFileMenu(doc: Document, library: LibraryDocument | 
     className="drama-image-file-menu" onPointerDown={event => event.stopPropagation()}
     onClick={event => event.stopPropagation()} onContextMenu={event => event.preventDefault()}>
     <button type="button" role="menuitem" title={sourceName || file?.relativePath} disabled={!!reason} onClick={() => void reveal()}>
-      <IconFolderOpen size={16} aria-hidden="true" />浏览源文件
+      <IconFolderOpen size={16} aria-hidden="true" />{assetText('浏览源文件')}
     </button>
     {reason && <small>{reason}</small>}
     {failure === menu && <small role="alert">{uiText('couldNotOpenTheFileLocationCheckThat')}</small>}

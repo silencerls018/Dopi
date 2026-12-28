@@ -5,7 +5,8 @@ import { showInfoToast } from '../../../utils/showInfoToast'
 import { showUndoToast } from '../../../utils/showUndoToast'
 import { findModelOptionByIdentifier } from '../adapters/modelOptionsAdapter'
 import { getGenerationNodeExecutionKind } from '../model/generationNodeKinds'
-import { buildNodeModelChangePatch } from '../nodes/buildNodeModelChangePatch'
+import { buildNodeModelChange } from '../nodes/buildNodeModelChangePatch'
+import { videoAdjustmentMessage } from '../nodes/videoAdjustmentMessage'
 import { rememberNodeGenerationChoice } from '../nodes/nodeGenerationMemory'
 import { buildDependencyWaves } from '../runner/dependencyWaves'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
@@ -71,27 +72,20 @@ export function useCanvasProductionActions(params: {
       showInfoToast(i18n.t('generationCommon.production.lockedModelChange'))
       return
     }
-    const updates = targets.map((node) => ({
-      nodeId: node.id,
-      patch: buildNodeModelChangePatch({
-        node,
-        nodes: state.nodes,
-        edges: state.edges,
-        modelOptions: input.modelOptions,
-        value: input.value,
-        vendor: input.vendor,
-      }),
+    const changes = targets.map(node => buildNodeModelChange({
+      node, nodes: state.nodes, edges: state.edges, modelOptions: input.modelOptions,
+      value: input.value, vendor: input.vendor,
     }))
-    updateNodes(updates)
+    updateNodes(changes.map(({ meta }, index) => ({ nodeId: targets[index].id, patch: { meta } })))
     // 一次统一选型只记一次。选中节点共享同一生成类型，原有参数仍各自保留。
     const selected = useGenerationCanvasStore.getState().nodes.find(node => node.id === targets[0].id)
     if (selected?.meta) rememberNodeGenerationChoice(selected.kind, selected.meta, input.modelOptions)
     const option = findModelOptionByIdentifier(input.modelOptions, input.value, input.vendor)
+    const summary = i18n.t('generationCommon.production.modelChanged', {
+      count: changes.length, model: option?.label || input.value,
+    })
     showUndoToast({
-      message: i18n.t('generationCommon.production.modelChanged', {
-        count: updates.length,
-        model: option?.label || input.value,
-      }),
+      message: [summary, videoAdjustmentMessage(changes.map(change => change.adjustments))].filter(Boolean).join(' · '),
       onUndo: undo,
     })
   }, [selectedNodeIds, undo, updateNodes])

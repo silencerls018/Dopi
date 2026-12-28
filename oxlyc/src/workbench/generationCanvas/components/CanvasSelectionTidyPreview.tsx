@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { clearSelectionTidyFeedback, useSelectionTidyFeedback } from './selectionTidyFeedback'
 
-export function CanvasSelectionTidyPreview({ categoryId }: { categoryId: string }): JSX.Element | null {
+export function CanvasSelectionTidyPreview({ categoryId }: { categoryId: string }): React.JSX.Element | null {
   const { t } = useTranslation()
   const result = useSelectionTidyFeedback(state => state.result)
   useEffect(() => {

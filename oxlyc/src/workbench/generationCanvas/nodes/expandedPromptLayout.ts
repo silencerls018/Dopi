@@ -1,6 +1,10 @@
 const CANVAS_USAGE_RATIO = 0.85
 const MIN_EDITOR_WIDTH = 480
 const MIN_EDITOR_HEIGHT = 260
+// Leave room for the full action labels and the reference rail on first open.
+// User-resized editors keep the smaller bounds above.
+const DEFAULT_EDITOR_WIDTH = 720
+const DEFAULT_EDITOR_HEIGHT = 320
 export const MIN_FONT_SCALE = 0.75
 export const MAX_FONT_SCALE = 2
 const FONT_SCALE_STEP = 0.1
@@ -51,16 +55,14 @@ export function expandedPromptSize(
 ): ExpandedPromptSize {
   const maxWidth = Math.max(1, Math.floor(canvasWidth * CANVAS_USAGE_RATIO))
   const maxHeight = Math.max(1, Math.floor(canvasHeight * CANVAS_USAGE_RATIO))
-  const minWidth = Math.min(MIN_EDITOR_WIDTH, maxWidth)
-  const minHeight = Math.min(MIN_EDITOR_HEIGHT, maxHeight)
   const contentLength = Array.from(prompt).length
   // 长提示词不再被旧的 840px 隐形上限卡住；窗口尺寸与字号缩放保持独立。
-  const width = Math.min(maxWidth, Math.round(minWidth + Math.sqrt(contentLength) * 24))
+  const width = Math.min(maxWidth, Math.max(DEFAULT_EDITOR_WIDTH, Math.round(MIN_EDITOR_WIDTH + Math.sqrt(contentLength) * 24)))
   const estimatedCharactersPerLine = Math.max(18, Math.floor((width - 56) / 14))
   const visualLines = Math.max(
     1,
     prompt.split('\n').reduce((total, line) => total + Math.max(1, Math.ceil(Array.from(line).length / estimatedCharactersPerLine)), 0),
   )
-  const height = Math.min(maxHeight, Math.round(Math.max(minHeight, 112 + visualLines * 27)))
+  const height = Math.min(maxHeight, Math.max(DEFAULT_EDITOR_HEIGHT, 148 + visualLines * 27))
   return { width, height }
 }

@@ -19,7 +19,7 @@ export {
   type AgentsChatStreamHandlers,
 } from './desktopAgentsChatStream'
 
-export type BillingModelKind = 'text' | 'image' | 'video' | 'audio' | 'model3d'
+export type BillingModelKind = 'text' | 'image' | 'video' | 'audio'
 
 export type ModelCatalogVendorAuthType = 'none' | 'bearer' | 'x-api-key' | 'query'
 export type ModelCatalogVendorProviderKind = ProviderKind

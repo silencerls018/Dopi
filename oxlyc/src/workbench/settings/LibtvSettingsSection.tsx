@@ -8,7 +8,7 @@ import { LibtvMcpCard } from '../../ui/onboarding/LibtvMcpCard'
 import type { LibtvConnection } from './useLibtvConnection'
 import './libtvSettings.css'
 
-export function LibtvSettingsSection({ connection }: { connection: LibtvConnection }): JSX.Element {
+export function LibtvSettingsSection({ connection }: { connection: LibtvConnection }): React.JSX.Element {
   const { t } = useTranslation()
   const api = getDesktopBridge()?.libtv?.canvases
   const [state, setState] = React.useState<LibtvCanvasState | null>(null)

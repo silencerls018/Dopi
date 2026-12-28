@@ -1,4 +1,5 @@
 import type { WorkflowScope, WorkflowSnapshot } from '../../../../../electron/comfyui/workflowContract'
+import { isRetiredCanvasKind } from '../../../../../electron/shared/canvasControl'
 import { useProjectCanvasStore } from '../../../project/projectCanvasStore'
 import { useGenerationCanvasStore } from '../../store/generationCanvasStore'
 import { canvasDraftAnchor, layoutCanvasDrafts } from '../../store/layoutCanvasDrafts'
@@ -16,6 +17,7 @@ export function applyWorkflowResults(scope: WorkflowScope, snapshot: WorkflowSna
   const drafts: Array<CreateNodeInput & { result: GenerationNodeResult }> = []
   for (const run of [...snapshot.runs].reverse()) {
     for (const output of run.outputs) {
+      if (isRetiredCanvasKind(output.kind)) continue
       if (!output.url && output.text === undefined) continue
       const key = run.id + ':' + output.id
       if (delivered.has(key)) continue
@@ -23,7 +25,7 @@ export function applyWorkflowResults(scope: WorkflowScope, snapshot: WorkflowSna
       existingKeys ??= new Set(state.nodes.map(node => node.meta?.comfyuiOutputKey))
       if (!existingKeys.has(key)) {
         drafts.push({
-          kind: output.kind === 'text' ? 'text' : output.kind === 'model3d' ? 'model3d' : 'asset',
+          kind: output.kind === 'text' ? 'text' : 'asset',
           title: output.filename || `ComfyUI ${delivered.size + 1}`, categoryId: parent.categoryId,
           size: { width: 300, height: 240 },
           meta: { comfyuiParentId: parent.id, comfyuiOutputKey: key },

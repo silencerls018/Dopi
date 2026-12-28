@@ -1,3 +1,4 @@
+import { flowLabel } from './assetFlowLabels'
 import type { LibraryDocument, LibrarySession } from './librarySession'
 import type { DramaAsset } from './model'
 import type { ImagePromptText, VersionPrompt } from './generationWriting'
@@ -60,7 +61,7 @@ class ProjectTextDrafts {
     if (!this.pending.size || this.saving) return
     const changes = new Map(this.pending)
     this.saving = this.session.update(doc => {
-      if (!doc) throw new Error('资产库已关闭，无法保存提示词草稿。')
+      if (!doc) throw new Error(flowLabel('资产库已关闭，无法保存提示词草稿。'))
       const drafts = { ...doc.generationTextDrafts }
       let changed = false
       for (const asset of doc.library.assets) {

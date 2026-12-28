@@ -28,7 +28,7 @@ type Props = {
   nameInvalid?: boolean
 }
 
-export default function StoryboardAnchorCard({ anchor, onUpdate, onChangeKind, onRemove, nameInvalid }: Props): JSX.Element {
+export default function StoryboardAnchorCard({ anchor, onUpdate, onChangeKind, onRemove, nameInvalid }: Props): React.JSX.Element {
   const { t } = useTranslation()
   // 空描述（新加的锚）默认展开好直接写；AI 填好的默认收起，让列表紧凑、分镜浮上来。
   const [expanded, setExpanded] = React.useState(() => !anchor.description.trim())
@@ -130,7 +130,7 @@ export default function StoryboardAnchorCard({ anchor, onUpdate, onChangeKind, o
 }
 
 /** carrier 切换：图标 + 小字（视觉锚=相机·参考图 accent-soft / 文本锚=字母·文字 描边）。 */
-function CarrierToggle({ value, onChange }: { value: PlanAnchor['carrier']; onChange: (v: PlanAnchor['carrier']) => void }): JSX.Element {
+function CarrierToggle({ value, onChange }: { value: PlanAnchor['carrier']; onChange: (v: PlanAnchor['carrier']) => void }): React.JSX.Element {
   const { t } = useTranslation()
   const isVisual = value === 'visual'
   return (

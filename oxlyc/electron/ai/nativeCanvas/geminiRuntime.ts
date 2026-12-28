@@ -19,12 +19,14 @@ import { geminiModelOptions, selectGeminiConfig } from './geminiSelection';
 import { acpSkillAttachments, providerCanvasTools } from './providerCanvasTools';
 import { restrictNativeTools } from './canvasToolPolicy';
 import { acpPermission } from './acpPermission';
+import { acpSteering } from './acpSteering';
 
 type Dependencies = { resolveEntry?: typeof resolveAntigravityAgentEntry; launch?: RpcLaunch;
   createMcpClient?: typeof createCanvasMcpClient; beginTurn?: typeof beginCanvasAssistantTurn; timeoutMs?: number };
 
 /** Gemini is served by the installed Antigravity ACP agent, not Gemini CLI or the Hermes provider bridge. */
 export async function runGeminiCanvasTurn(input: NativeCanvasTurnInput, dependencies: Dependencies = {}): Promise<NativeCanvasResult> {
+  if (input.contextWindow !== undefined) throw new Error('Antigravity 未提供上下文窗口调节，本轮未发送');
   if (input.signal.aborted) throw new Error('已停止');
   if (!input.message.trim()) throw new Error('请输入消息');
   const entry = (dependencies.resolveEntry || resolveAntigravityAgentEntry)();
@@ -40,9 +42,11 @@ export async function runGeminiCanvasTurn(input: NativeCanvasTurnInput, dependen
   input.signal.addEventListener('abort', abort, { once: true });
   let rpc: GeminiCanvasRpc | undefined, relay: Awaited<ReturnType<typeof createWorkBuddyMcpRelay>> | undefined;
   const reply = new AcpReplyText(needsFinalDramaReply(input));
+  const steering = acpSteering(input, controller.signal);
   let active = false, sessionId = '', waiting = 0, lastStatus = '';
   const followups = new Set<Promise<void>>();
-  const receipts = new Map<string, { text: string; accept(): void; reject(error: unknown): void }>();
+  const receipts = new Map<string, { text?: string; accept(): void; reject(error: unknown): void }>();
+  const submittedTexts = new Set([input.message]);
   let followupFailure: unknown;
   let lastFollowupResult: GeminiJson | undefined;
   let deadline: ReturnType<typeof replyWaitNotice> | undefined;
@@ -64,6 +68,7 @@ export async function runGeminiCanvasTurn(input: NativeCanvasTurnInput, dependen
     const skills = prepareNativeCanvasSkills(nativePromptSkills(input), store.workspace);
     let skillsProvided = false;
     const markSkills = () => {
+      steering.started();
       if (skillsProvided) return; skillsProvided = true;
       if (!pagedSkill) for (const skill of skills) input.onEvent({ type: 'skill-loaded', skillId: skill.id });
     };
@@ -75,7 +80,7 @@ export async function runGeminiCanvasTurn(input: NativeCanvasTurnInput, dependen
     const toolsHash = createHash('sha256').update(JSON.stringify([...tools].sort((a, b) => a.name.localeCompare(b.name)))).digest('hex');
     relay = await geminiAbortable(createWorkBuddyMcpRelay(mcp, tools, controller.signal, (name, started) => {
       wait(started);
-      if (started) { reply.startTool(); status(`Gemini 正在使用画布工具：${name}`); }
+      if (started) { if (active) steering.started(); reply.startTool(); status(`Gemini 正在使用画布工具：${name}`); }
     }), controller.signal);
     controller.signal.throwIfAborted();
     rpc = new GeminiCanvasRpc(entry.hostExe, store.workspace, buildNativeAccountEnv('antigravity'), dependencies.launch);
@@ -88,6 +93,7 @@ export async function runGeminiCanvasTurn(input: NativeCanvasTurnInput, dependen
       if (frame.method !== 'session/request_permission') {
         connection.respondError(id, 'Only permission requests are supported. Ask the user in the chat response.'); return;
       }
+      steering.started();
       const permission = acpPermission(params.options, restrictNativeTools(input));
       if (!permission.canRequest) { connection.respond(id, permission.response()); return; }
       const tool = geminiObject(params.toolCall) ? params.toolCall : {};
@@ -110,8 +116,9 @@ export async function runGeminiCanvasTurn(input: NativeCanvasTurnInput, dependen
       const params = frame.params;
       if (frame.method !== 'session/update' || !active || !geminiObject(params) || params.sessionId !== sessionId || !geminiObject(params.update)) return;
       const update = params.update;
-      if (update.sessionUpdate === 'user_message_chunk' && geminiObject(update.content) && typeof update.content.text === 'string') {
+      if (update.sessionUpdate === 'user_message_chunk' && geminiObject(update.content) && update.content.type === 'text' && typeof update.content.text === 'string') {
         const receivedText = update.content.text;
+        if (receivedText === input.message) { steering.started(); return; }
         const receipt = [...receipts.values()].find(value => value.text === receivedText);
         receipt?.accept(); return;
       }
@@ -126,7 +133,8 @@ export async function runGeminiCanvasTurn(input: NativeCanvasTurnInput, dependen
         markSkills(); deadline?.progress(); status(`Gemini 正在执行：${String(update.title || '工具操作').slice(0, 120)}`);
       }
     };
-    const caps = assertGeminiCapabilities(await geminiAbortable(initializeGemini(connection), controller.signal), !!saved);
+    const initialized = await geminiAbortable(initializeGemini(connection), controller.signal);
+    const caps = assertGeminiCapabilities(initialized, !!saved);
     const vendor = geminiObject(caps._meta) && caps._meta.antigravity;
     const systemAppend = geminiObject(vendor) && geminiObject(vendor.systemPrompt) && vendor.systemPrompt.append === true;
     const context = canvasTurnInstructions(input.execution?.instructions ?? hostTools.previewInstructions ?? (restrictNativeTools(input)
@@ -172,12 +180,20 @@ export async function runGeminiCanvasTurn(input: NativeCanvasTurnInput, dependen
     controller.signal.throwIfAborted();
     store.write(sessionId, toolsHash);
     active = true; clearTimeout(setupTimer); restartDeadline(); status('Gemini 正在准备回复');
-    const initialPrompt = connection.request('session/prompt', { sessionId, prompt });
-    input.onSteerReady?.((messageId, message) => {
-      if (!active || controller.signal.aborted) return Promise.reject(new Error('本轮已结束，消息仍保留在队列中'));
+    // Google documents concurrent session/prompt as steering for agy acp specifically.
+    // https://antigravity.google/docs/ide/extensions/acp/
+    const officialServer = geminiObject(initialized.agentInfo) && initialized.agentInfo.name === 'Antigravity ACP Server';
+    const supportsSteering = officialServer && geminiObject(vendor) && vendor.steering !== false
+      && (!geminiObject(vendor.steering) || vendor.steering.supported !== false);
+    if (supportsSteering) steering.configure((messageId, message) => {
+      if (receipts.has(messageId)) return Promise.reject(new Error('此补充正在等待确认'));
+      // A repeated text echo cannot identify which prompt it acknowledges. Wait for that RPC's own reply.
+      const unique = !submittedTexts.has(message);
+      if (!unique) for (const receipt of receipts.values()) if (receipt.text === message) delete receipt.text;
+      submittedTexts.add(message);
       let accepted = false;
       const acknowledgement = new Promise<void>((resolve, reject) => {
-        receipts.set(messageId, { text: message, accept: () => { accepted = true; receipts.delete(messageId); resolve(); },
+        receipts.set(messageId, { ...(unique ? { text: message } : {}), accept: () => { accepted = true; receipts.delete(messageId); resolve(); },
           reject: error => { receipts.delete(messageId); reject(error); } });
       });
       // ACP keeps the same native session alive. The user-message echo is the acceptance receipt.
@@ -191,20 +207,20 @@ export async function runGeminiCanvasTurn(input: NativeCanvasTurnInput, dependen
       followups.add(operation);
       return acknowledgement;
     });
-    const firstResult = await geminiAbortable(initialPrompt, controller.signal);
+    const firstResult = await geminiAbortable(connection.request('session/prompt', { sessionId, prompt }), controller.signal);
+    steering.close();
+    if (firstResult.stopReason === 'cancelled') throw new Error('已停止');
+    if (firstResult.stopReason && firstResult.stopReason !== 'end_turn') throw new Error(`Antigravity 提前结束了本轮（${String(firstResult.stopReason)}）`);
     while (followups.size) await geminiAbortable(Promise.all([...followups]), controller.signal);
     if (followupFailure) throw followupFailure;
-    const result = lastFollowupResult || firstResult;
     controller.signal.throwIfAborted();
-    if (result.stopReason === 'cancelled') throw new Error('已停止');
-    if (result.stopReason && result.stopReason !== 'end_turn') throw new Error(`Antigravity 提前结束了本轮（${String(result.stopReason)}）`);
     const text = reply.text;
     if (!text.trim()) throw new Error('Antigravity 未返回回复正文；原生会话已保留，请检查账号状态后重试');
     markSkills(); active = false;
-    const usage = geminiUsage(lastFollowupResult || result);
+    const usage = geminiUsage(lastFollowupResult || firstResult);
     return { text, ...(usage ? { usage } : {}) };
   } finally {
-    input.onSteerReady?.(null);
+    steering.close();
     for (const receipt of receipts.values()) receipt.reject(new Error('补充发送未确认，本轮连接已结束'));
     receipts.clear();
     clearTimeout(setupTimer); deadline?.clear(); controller.abort(); release(); relay?.close();

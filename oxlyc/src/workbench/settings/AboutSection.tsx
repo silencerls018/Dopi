@@ -37,7 +37,7 @@ function AboutActionRow({
   title: string
   description: string
   onClick: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   return (
     <button
       type="button"
@@ -54,7 +54,7 @@ function AboutActionRow({
   )
 }
 
-export function AboutSection({ onClose }: AboutSectionProps): JSX.Element {
+export function AboutSection({ onClose }: AboutSectionProps): React.JSX.Element {
   const { t } = useTranslation()
   const updater = useUpdater()
 
@@ -100,7 +100,7 @@ export function AboutSection({ onClose }: AboutSectionProps): JSX.Element {
   )
 }
 
-function UpdateBody({ updater }: { updater: ReturnType<typeof useUpdater> }): JSX.Element {
+function UpdateBody({ updater }: { updater: ReturnType<typeof useUpdater> }): React.JSX.Element {
   const { t } = useTranslation()
   const { phase } = updater
 

@@ -22,7 +22,7 @@ export function AgentRuntimeSettingsCard({ runtime, statusText, actions, childre
   actions: React.ReactNode
   children: React.ReactNode
   portablePhase?: string
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const metadata = [statusText || t(`settings.ai.runtime.status.${runtime.status}`), runtime.model,
     runtime.version ? `v${runtime.version}` : undefined].filter(Boolean).join(' · ')
@@ -54,7 +54,7 @@ export function AgentRuntimeSettingsCard({ runtime, statusText, actions, childre
   </section>
 }
 
-export function AgentRuntimeSettingsButton({ primary, className = '', ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { primary?: boolean }): JSX.Element {
+export function AgentRuntimeSettingsButton({ primary, className = '', ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { primary?: boolean }): React.JSX.Element {
   return <button {...props} type="button" className={`${primary
     ? 'rounded-oxlyc-sm bg-oxlyc-ink px-2.5 py-1.5 text-caption text-oxlyc-paper hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35'
     : 'rounded-oxlyc-sm border border-oxlyc-line bg-oxlyc-paper px-2.5 py-1.5 text-caption text-oxlyc-ink-60 hover:bg-oxlyc-ink-05 disabled:cursor-not-allowed disabled:opacity-40'} ${className}`} />
@@ -65,7 +65,7 @@ export function AgentRuntimeUpdateChannel({ channel, busy, hint, onChange }: {
   busy: boolean
   hint?: string
   onChange?: (channel: 'stable' | 'latest') => void
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   return <>
     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">

@@ -7,7 +7,7 @@ import { randomizeCanvasStarfield, isStarfieldActive, type CanvasAppearance } fr
 export function CanvasStarfieldControl({ appearance, onChange }: {
   appearance: CanvasAppearance
   onChange: (next: CanvasAppearance) => void
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const performanceMode = useCanvasPerformanceStore((state) => state.enabled)
   const active = isStarfieldActive(appearance, performanceMode)

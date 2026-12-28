@@ -88,7 +88,7 @@ function AccountCopy({ id, label, action }: { id: string; label: string; action:
   const { t } = useTranslation()
   const input = useRef<HTMLInputElement>(null)
   const [status, setStatus] = useState<'idle' | 'copied' | 'manual'>('idle')
-  const timer = useRef<number>()
+  const timer = useRef<number>(undefined)
   useEffect(() => () => window.clearTimeout(timer.current), [])
 
   const copy = async () => {

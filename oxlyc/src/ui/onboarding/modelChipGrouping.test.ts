@@ -5,9 +5,8 @@ type M = { kind: string; modelKey: string }
 const m = (kind: string, modelKey = kind): M => ({ kind, modelKey })
 
 describe('groupModelsByKind（Issue #23 根因：四类外的 kind 不许崩）', () => {
-  it('model3d 正常分桶并标 3D（runninghub 混元3D/HiTem3D/Meshy 种子曾整面板白屏）', () => {
-    const groups = groupModelsByKind([m('model3d', 'hunyuan3d-v3.1')])
-    expect(groups).toEqual([{ kind: 'model3d', label: '3D', models: [m('model3d', 'hunyuan3d-v3.1')] }])
+  it('ignores retired model kinds while preserving unrecognized future kinds', () => {
+    expect(groupModelsByKind([m('model3d'), m('3d')])).toEqual([])
   })
 
   it('未知 kind 落到队尾、用原始字符串当标签，不丢不崩', () => {
@@ -25,7 +24,7 @@ describe('groupModelsByKind（Issue #23 根因：四类外的 kind 不许崩）'
     const groups = groupModelsByKind([
       m('video'), m('weird'), m('text'), m('model3d'), m('image'), m('audio'),
     ])
-    expect(groups.map((g) => g.kind)).toEqual(['text', 'image', 'video', 'audio', 'model3d', 'weird'])
+    expect(groups.map((g) => g.kind)).toEqual(['text', 'image', 'video', 'audio', 'weird'])
   })
 
   it('空输入 → 空数组', () => {

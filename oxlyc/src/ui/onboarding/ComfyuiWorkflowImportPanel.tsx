@@ -25,15 +25,13 @@ type WorkflowParamType = 'number' | 'text' | 'boolean'
 type WorkflowParam = { nodeId: string; inputKey: string; paramKey: string; label: string; type: WorkflowParamType; default: string | number | boolean }
 type ParamPresetKey = 'width' | 'height' | 'seconds' | 'fps'
 type ParamPreset = { key: ParamPresetKey; labelKey: string; paramKey: string; match: (candidate: Candidate) => boolean }
-// ⚠️ 这是 electron/catalog/comfyuiWorkflowImport.ts 里 WorkflowBinding / NodeInputCandidate 的
-// **渲染层镜像**（IPC 边界两侧各一份，改一侧必须同步另一侧——3D 产物那次就是只改了后端，
-// 这里的 outputKind 还停在 image|video）。
+// IPC mirror of WorkflowBinding from electron/catalog/comfyuiWorkflowImport.ts.
 type Binding = {
   promptNodeId?: string; promptInputKey?: string
   firstFrameNodeId?: string; firstFrameInputKey?: string
   lastFrameNodeId?: string; lastFrameInputKey?: string
   sourceVideoNodeId?: string; sourceVideoInputKey?: string
-  outputNodeId?: string; outputKind?: 'image' | 'video' | 'model3d'
+  outputNodeId?: string; outputKind?: 'image' | 'video'
   numeric?: NumericParam[]
   params?: WorkflowParam[]
 }
@@ -150,7 +148,7 @@ const PARAM_PRESETS: ParamPreset[] = [
   },
 ]
 
-export function ComfyuiWorkflowImportPanel({ onImported, initial, onCancel, vendorKey }: ComfyuiWorkflowImportPanelProps): JSX.Element {
+export function ComfyuiWorkflowImportPanel({ onImported, initial, onCancel, vendorKey }: ComfyuiWorkflowImportPanelProps): React.JSX.Element {
   const { t } = useTranslation()
   const catalog = getDesktopBridge()?.modelCatalog
   const editMode = Boolean(initial)
@@ -622,7 +620,7 @@ export function ComfyuiWorkflowImportPanel({ onImported, initial, onCancel, vend
   )
 }
 
-function BindRow({ label, children }: { label: string; children: React.ReactNode }): JSX.Element {
+function BindRow({ label, children }: { label: string; children: React.ReactNode }): React.JSX.Element {
   return (
     <div className="flex items-center gap-2">
       <span className="text-caption text-oxlyc-ink-60 w-24 shrink-0">{label}</span>

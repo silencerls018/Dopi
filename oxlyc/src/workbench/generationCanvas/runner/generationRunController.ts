@@ -1,4 +1,5 @@
 import { createRunId } from '../store/canvasIds'
+import { isRetiredCanvasKind } from '../../../../electron/shared/canvasControl'
 import { snapshotShotBlockingCue } from '../../../../electron/shared/shotBlockingResultCue'
 import { hasBoundVideoAssetMentions, hasVideoCardMentions, videoPromptReferenceMedia } from '../../../../electron/shared/drama/videoCardSubmission'
 import { captureGenerationOrigin, generationRunTarget, isOriginActive, originDocument, originSiblingCanvases, editInactiveCanvas, type GenerationOrigin } from './generationOwner'
@@ -36,7 +37,7 @@ import {
   currentArchetypeMode,
   hasArchetypeArrayReferences,
 } from '../nodes/controls/archetypeMeta'
-import { resolveTaskArchetype } from './catalogTaskResolve'
+import { plannedGenerationMedium, resolveTaskArchetype } from './catalogTaskResolve'
 import i18n from '../../../i18n'
 import { useProjectCanvasStore } from '../../project/projectCanvasStore'
 import { isDepthVideoNode, readDepthVideoSettings } from '../nodes/depthVideoNode'
@@ -71,7 +72,7 @@ async function runDepthVideoNode(nodeId: string): Promise<GenerationNodeResult> 
   if (!projectId || !bridge?.video?.generateDepth) throw new Error('当前桌面版本不支持本地深度视频，请重启更新后的应用')
   const origin = captureGenerationOrigin(node.title)
   const run = store.appendNodeRun(nodeId, { status: 'running' })
-  liveNodeRuns.add(run.id, origin)
+  liveNodeRuns.add(run.id, origin, 'video')
   const target = generationRunTarget(origin, nodeId, run.id)
   target.progress({ phase: 'depth-video', message: uiText('processingInBackgroundQueuedWhenBusy'), percent: 5 })
   try {
@@ -172,7 +173,7 @@ async function waitForRetry(attempt: number, baseDelayMs: number): Promise<void>
 export function reconcileNodeModeWithConnectedReferences(nodeId: string): void {
   const state = useGenerationCanvasStore.getState()
   const node = state.nodes.find((candidate) => candidate.id === nodeId)
-  if (!node) return
+  if (!node || isRetiredCanvasKind(node.kind)) return
   const nextModeId = resolveSubmissionMode(node, state.nodes, state.edges)
   if (!nextModeId) return
   const archetype = archetypeForNode(node)
@@ -193,7 +194,7 @@ export async function runGenerationNode(
   if (isOriginActive(scope)) reconcileNodeModeWithConnectedReferences(id)
   else editInactiveCanvas(scope, draft => {
     const node = draft.nodes.find(item => item.id === id)
-    if (!node) return
+    if (!node || isRetiredCanvasKind(node.kind)) return
     const mode = resolveSubmissionMode(node, draft.nodes, draft.edges)
     const archetype = mode && archetypeForNode(node)
     if (mode && archetype) node.meta = applyArchetypeModeSwitch(node.meta || {}, archetype, mode)
@@ -202,6 +203,9 @@ export async function runGenerationNode(
   if (!initialState) throw new Error('原画布已移除')
   const initialNode = initialState.nodes.find((node) => node.id === id)
   if (!initialNode) throw new Error('node not found')
+  if (isRetiredCanvasKind(initialNode.kind)) {
+    throw new Error(i18n.t('generationCommon.composer.unsupportedKind', { kind: initialNode.title }))
+  }
   const shotVideo = initialNode.meta?.blockingForVideoNodeId
   const deliveryId = initialNode.meta?.capabilityGenerationId
   if (initialNode.kind === 'image' && typeof shotVideo === 'string' && initialNode.meta?.sceneDraftKey === shotBlockingDraftKey(shotVideo)
@@ -247,7 +251,7 @@ export async function runGenerationNode(
     if (node) Object.assign(node, { status: run.status, error: undefined, progress: undefined, runs: [run, ...(node.runs || [])] })
   })
   const target = generationRunTarget(origin, id, run.id)
-  liveNodeRuns.add(run.id, origin)
+  liveNodeRuns.add(run.id, origin, plannedGenerationMedium(initialNode) ?? 'other')
   target.progress({
     runId: run.id,
     phase: 'queued',
@@ -541,6 +545,7 @@ export async function confirmAndRunNode(nodeId: string, opts: { rerun?: boolean;
   const state = originDocument(origin)
   const requestedNode = state?.nodes.find(node => node.id === nodeId)
   if (!state || !requestedNode || (opts.expectedRunId && requestedNode.runs?.[0]?.id !== opts.expectedRunId)) return
+  if (isRetiredCanvasKind(requestedNode.kind)) return
   if (!opts.rerun && requestedNode?.meta?.shotBlockingPending) {
     const { confirmAndRunPlan } = await import('../components/batchPlanPreview')
     return confirmAndRunPlan(buildDependencyWaves([nodeId], state), {
@@ -596,7 +601,7 @@ export async function confirmAndRunNodeVariants(
   const total = Math.max(1, Math.min(8, Math.floor(count)))
   const origin = options.origin ?? captureGenerationOrigin('')
   for (let index = 0; index < total; index += 1) {
-    if (!originDocument(origin)?.nodes.some(node => node.id === id)) return
+    if (!originDocument(origin)?.nodes.some(node => node.id === id && !isRetiredCanvasKind(node.kind))) return
     let grantId: string
     try {
       grantId = options.priceTicket ? await mintSpendGrant([id], 1, options.priceTicket) : await mintSpendGrant([id])
@@ -623,6 +628,10 @@ export async function rerunGenerationNodeAsNewNode(
   options: RunGenerationNodeOptions = {},
 ): Promise<GenerationNodeResult> {
   const state = useGenerationCanvasStore.getState()
+  const source = state.nodes.find(node => node.id === nodeId)
+  if (source && isRetiredCanvasKind(source.kind)) {
+    throw new Error(i18n.t('generationCommon.composer.unsupportedKind', { kind: source.title }))
+  }
   const duplicatedNode = state.duplicateNodeForRegeneration(nodeId)
   if (!duplicatedNode) throw new Error('node not found')
   return runGenerationNode(duplicatedNode.id, options)
@@ -640,6 +649,7 @@ export async function regenerateNodeInPlace(nodeId: string, priceTicket?: string
   const id = String(nodeId || '').trim()
   if (!id) return
   const requestedNode = useGenerationCanvasStore.getState().nodes.find((node) => node.id === id)
+  if (!requestedNode || isRetiredCanvasKind(requestedNode.kind)) return
   if (isDepthVideoNode(requestedNode)) {
     try { await runDepthVideoNode(id) } catch { /* 错误已落节点 */ }
     return

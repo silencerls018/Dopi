@@ -21,7 +21,8 @@
         height: 100%;
         display: grid;
         place-items: center;
-        color: #2a2118;
+        position: relative;
+        color: var(--oxlyc-ink-60);
         font-family:
           Inter,
           ui-sans-serif,
@@ -32,26 +33,23 @@
           sans-serif;
       }
 
-      #oxlyc-boot-spinner {
-        width: 24px;
-        height: 24px;
-        border-radius: 999px;
-        border: 1px solid rgba(42, 33, 24, 0.14);
-        border-top-color: #9a6a3c;
-        animation: oxlyc-boot-spin 680ms linear infinite;
+      #oxlyc-boot-shell > span {
+        position: absolute;
+        top: calc(50% + 32px);
+        font-size: 13px;
+        animation: oxlyc-boot-label 0s 400ms backwards;
       }
 
-      @keyframes oxlyc-boot-spin {
-        to {
-          transform: rotate(360deg);
-        }
+      @keyframes oxlyc-boot-label {
+        from { opacity: 0; }
+        to { opacity: 1; }
       }
     </style>
   </head>
   <body>
     <div id="root">
-      <div id="oxlyc-boot-shell" aria-label="Dopi loading">
-        <div id="oxlyc-boot-spinner"></div>
+      <div id="oxlyc-boot-shell" role="status" aria-busy="true">
+        <img src="./oxlyc-logo.svg" width="40" height="40" alt="Dopi" />
       </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>

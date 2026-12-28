@@ -114,6 +114,15 @@ describe('official Qoder SDK transport', () => {
     expect(await checkQoderAgentLogin(entry, create as never)).toEqual({ installed: true, loggedIn: true, message: '', models: ['new-model'] });
     expect(close).toHaveBeenCalledOnce();
   });
+
+  it('accepts only the chosen model’s current SDK capabilities for the account text bridge', async () => {
+    const model = { value: 'model-fast', displayName: 'Fast', description: '', efforts: ['low', 'high'] };
+    const options = buildQoderSdkOptions(entry, { prompt: '', model: 'Fast', reasoningEffort: 'low' }, new AbortController());
+    const context = { purpose: 'main' as const, turnIndex: 0, sessionId: 'session', availableModels: [model] };
+    expect(await options.resolveModel!(context)).toEqual({ model: 'model-fast', parameters: { reasoningEffort: 'low' } });
+    expect(() => options.resolveModel!({ ...context, availableModels: [{ ...model, efforts: ['high'] }] })).toThrow('不支持');
+    expect(() => options.resolveModel!({ ...context, availableModels: [{ ...model, isEnabled: false }] })).toThrow('不可用');
+  });
 });
 
 describe('typed SDK messages and Hermes ownership', () => {

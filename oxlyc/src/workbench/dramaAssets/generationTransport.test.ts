@@ -17,6 +17,12 @@ vi.mock('../../config/modelCatalogCache', async (original) => ({
     { value: 'custom-negative', modelKey: 'custom-negative', vendor: 'custom', label: '可选负向',
       meta: { parameterControls: [{ key: 'negative_prompt', label: '负向提示词', type: 'text', optional: true }] } },
     { value: 'mj-v8.2', modelKey: 'mj-v8.2', vendor: 'libtv-live', label: 'Style Image V8.2' },
+    { value: 'libtv-sizing', modelKey: 'libtv-sizing', vendor: 'libtv-live', label: '自动尺寸测试模型',
+      meta: { libtvSchema: { modelKey: 'libtv-sizing', modality: 'image', properties: {
+        modeType: { items: { image2image: [1, 4] } }, ratio: { enum: ['auto', '16:9'], default: 'auto' },
+        resolution: { enum: ['2K', '4K'], default: '2K', lockedWhen: { ratio: 'auto' } }, strength: ['low', 'high'],
+      }, config: { generateTypes: { text: true },
+        settings: { text2image: ['ratio', 'resolution'], image2image: ['ratio', 'resolution', 'strength'] } } } } },
     { value: 'custom-t2i', modelKey: 'custom-t2i', vendor: 'custom', label: '纯文生图',
       meta: { imageOptions: { supportsReferenceImages: false } } }],
 }))
@@ -122,6 +128,24 @@ describe('剧集资产生成请求', () => {
     expect(submit.mock.calls[2][1].prompt).toBe(prompt + '\n\nNegative prompt: extra figure')
     await generateDramaImage({ ...withNegative, replayLegacyTurnaround: true })
     expect(submit.mock.calls[3][1].prompt).toBe(prompt)
+  })
+  it.each(['1:2', '9:21', '16:9'])('混合资产按所选 %s 解锁分辨率，保留各自的文生图和图生图参数', async ratio => {
+    const input = { projectId: 'project-a', modelKey: 'libtv-sizing', vendor: 'libtv-live', grantId: 'authorized',
+      onQuery: vi.fn(), imageSettings: { ratio, resolution: '4K', strength: 'high',
+        archetype: { id: 'libtv-schema:libtv-sizing', modeId: 't2i' } } }
+    await generateDramaImage({ ...input, asset: { ...asset, dependencies: [] }, references: [], runId: 'portrait' })
+    await generateDramaImage({ ...input, asset, references: [sourceUrl], runId: 'outfit' })
+    const [text, edit] = submit.mock.calls.map(([, request]) => request)
+    expect(text).toMatchObject({ kind: 'text_to_image', extras: { ratio, resolution: '4K' } })
+    expect(text.extras).not.toHaveProperty('strength')
+    expect(edit).toMatchObject({ kind: 'image_edit', extras: { ratio, resolution: '4K', strength: 'high' } })
+  })
+  it('自动尺寸仍忽略已锁定的分辨率', async () => {
+    await generateDramaImage({ projectId: 'project-a', modelKey: 'libtv-sizing', vendor: 'libtv-live', grantId: 'authorized',
+      asset: { ...asset, dependencies: [] }, references: [], runId: 'auto', onQuery: vi.fn(),
+      imageSettings: { ratio: 'auto', resolution: '4K' } })
+    expect(submit.mock.calls[0][1].extras).toMatchObject({ ratio: 'auto' })
+    expect(submit.mock.calls[0][1].extras).not.toHaveProperty('resolution')
   })
   it('用同一画布模型的比例、固定四张和高级参数提交整批，派生造型自动改用参考图', async () => {
     const input = { projectId: 'project-a', asset: { ...asset, dependencies: [] }, modelKey: 'mj-v8.2', vendor: 'libtv-live',

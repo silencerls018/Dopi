@@ -27,11 +27,31 @@ function fixture(extra:CanvasNode[]=[]){
   const check=vi.fn(async()=>{})
   return {gateway,apply,check,get:()=>state,edit:()=>{state={...state,nodes:[...state.nodes,video('other',4)]}}}
 }
+it('merges a new drawing with the existing shot and respects later edits and repeated placements', async () => {
+  const f = fixture()
+  const original = ['【素材引用】', '人员引用', '【场景与动作连续性】', '开场状态｜门口无人。',
+    '空间与朝向｜门外是走廊。', '动作连续性｜宁走进来。', '结束状态｜宁停下。'].join('\n')
+  f.get().nodes[1].prompt = original
+  const draft = { videoId:'v2', cue:{actors:[{name:'宁',color:'蓝色',position:'门边',endPosition:'桌旁'}]},prompt:'宁在门边。' }
+  const place = () => writeShotBlocking(f.gateway,'p','c',[draft],f.check)
+  await place()
+  expect(f.get().nodes[1].prompt).toContain('开场状态｜门口无人。\n空间与朝向｜门外是走廊。按各自出场时点，宁在门边。')
+  expect(f.get().nodes[1].prompt).toContain('结束状态｜宁停下。宁在桌旁。')
+  expect((await place()).changed).toBe(false)
+  const update = {videoId:'v2',cue:{actors:[{name:'宁',color:'蓝色',position:'门内',endPosition:'窗边'}]}}
+  await writeShotBlocking(f.gateway,'p','c',[update],f.check)
+  expect(f.get().nodes[1].prompt).toContain('宁在窗边。')
+  expect(f.get().nodes[1].prompt).not.toMatch(/门边|桌旁|本镜站位/)
+  f.get().nodes[1].prompt = f.get().nodes[1].prompt!.replace('宁在窗边','宁在阳台')
+  await expect(place()).rejects.toThrow('人工修改')
+  expect(f.get().nodes[1].prompt).toContain('宁在阳台')
+})
 it('atomically stages the bound image and video cue, and uses the preceding paid image as the only edit reference',async()=>{
   const f=fixture(),ops=[{videoId:'v2',prompt:'两人站位变化',cue,baseVideoId:'v1',modelKey:'sun',params:{count:1}}]
   const out=await writeShotBlocking(f.gateway,'p','c',ops,f.check)
   expect(f.check).toHaveBeenCalledWith('p',sourceResult.url)
   const n=f.get().nodes.find(n=>n.id===out.placed[0])
+  expect(n?.title).toBe('v2 · 站位图')
   expect(n).toMatchObject({meta:{blockingForVideoNodeId:'v2',sceneDraftKey:'shot-blocking:v2',blockingBaseImageNodeId:'i1',blockingBaseResultId:'paid-a',
     modelKey:'sun',modelVendor:'sixhome',archetype:{id:'sixhome-image',modeId:'i2i'},referenceImageUrls:[sourceResult.url],shotBlockingCue:cue},references:[sourceResult.url]})
   expect(f.get().nodes[1].prompt).toContain(out.drafts[0].managedLine)
@@ -92,7 +112,7 @@ it('reuses a physical result without a task, requires explicit replacement and k
   expect(r.drafts[0]).toMatchObject({sourceImageNodeId:'i1',sourceResultId:'paid-a',imageNodeId:'i2'})
   expect(f.get().nodes.at(-1)).toMatchObject({result:sourceResult,history:[sourceResult,before],runs:old.runs,meta:{shotBlockingReuse:{videoId:'v1',imageNodeId:'i1',resultId:'paid-a'}}})
   const reusedPrompt=f.get().nodes[1].prompt!
-  expect(reusedPrompt).toContain('起止站位图：@[asset:'+encodeURIComponent(sourceResult.url)+']')
+  expect(reusedPrompt).toContain('@[asset:'+encodeURIComponent(sourceResult.url)+'] 这是人物站位参考图（开场与结尾）')
   expect([...reusedPrompt.matchAll(/@\[asset:/gu)]).toHaveLength(1)
   expect(f.get().nodes[1].references).toBeUndefined()
   expect(f.get().edges).toEqual([expect.objectContaining({source:'i1',target:'v2',mode:'character_ref'})])
@@ -159,6 +179,7 @@ it('restricts the raw RPC inputs and maps only the scoped typed continuity draft
   const d={kind:'image',key:'shot-blocking:v2',title:'站位',prompt:'画稿',blockingForVideoNodeId:'v2',shotBlockingCue:cue}
   const req=(draft:Record<string,unknown>)=>sceneCanvasRequest.parse({action:'place',scene:'c',drafts:[{...d,...draft}]})
   expect(sceneShotOperations(req({blockingCueOnly:true}))).toEqual([{videoId:'v2',cue}])
+  expect(sceneShotOperations(req({title:'门外两人',baseBlockingFromVideoNodeId:'v1'}))?.[0].title).toBe('门外两人')
   expect(sceneShotOperations(req({reuseBlockingFromVideoNodeId:'v1',replaceBlockingResult:true}))).toEqual([{videoId:'v2',cue,sourceVideoId:'v1',prompt:'画稿',replace:true}])
   expect(()=>req({references:['file:x'],baseBlockingFromVideoNodeId:'v1'})).toThrow()
 })

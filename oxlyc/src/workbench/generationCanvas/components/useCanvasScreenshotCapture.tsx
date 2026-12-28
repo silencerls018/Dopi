@@ -10,10 +10,10 @@ import { ScreenshotCropOverlay } from './ScreenshotCropOverlay'
 
 export function useCanvasScreenshotCapture({ readOnly, stageRef, getInsertPosition, categoryId }: {
   readOnly: boolean
-  stageRef: React.RefObject<HTMLDivElement>
+  stageRef: React.RefObject<HTMLDivElement | null>
   getInsertPosition: () => { x: number; y: number }
   categoryId?: string
-}): { screenshotOverlay: JSX.Element | null } {
+}): { screenshotOverlay: React.JSX.Element | null } {
   const { t } = useTranslation()
   const [capture, setCapture] = React.useState<ScreenshotPreview | null>(null)
   const active = React.useRef<string | null>(null)

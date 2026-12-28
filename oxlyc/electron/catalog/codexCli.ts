@@ -18,7 +18,7 @@ import { verifyNativeImageOutput } from '../ai/nativeMedia/imageOutput';
 import { codexImagePromptPreferences, codexImagePreferenceInstruction, type CodexImagePromptPreferences } from './codexImagePreferences';
 
 type CodexFinishedOutput = { code: number; stdout: string; stderr: string };
-type CodexSpawnInvocation = { command: string; args: string[] };
+type CodexSpawnInvocation = { command: string; args: string[]; windowsVerbatimArguments?: true };
 
 type CodexImageInput = {
   prompt: string;
@@ -268,9 +268,12 @@ function needsCmdWrapper(bin: string, platform = process.platform): boolean {
 
 export function buildCodexSpawnInvocation(bin: string, args: string[], platform = process.platform): CodexSpawnInvocation {
   if (!needsCmdWrapper(bin, platform)) return { command: bin, args };
+  if (/["%!\r\n]/.test(bin)) throw new Error('Codex 启动路径包含 Windows 批处理不支持的字符，请选择官方可执行文件。');
   const commandLine = [quoteWindowsCmdArg(bin), ...args.map(quoteWindowsCmdArg)].join(" ");
   return {
     command: "cmd.exe",
+    // The /c expression is already quoted. A second pass by Node breaks npm shims.
+    windowsVerbatimArguments: true,
     args: ["/d", "/s", "/c", `"${commandLine}"`],
   };
 }
@@ -402,6 +405,7 @@ async function launchCodexImage(input: CodexImageInput, onSpawn: (child: LiveCod
     "-",
   ];
   const bin = await discoverCodexBin();
+  const invocation = buildCodexSpawnInvocation(bin, args);
   const request = { bin: path.basename(bin), args: args.slice(0, -1), prompt: input.prompt, imageCount: imagePaths.length, parameters, promptPreferences };
   const jobId = `codex-${randomUUID()}`;
   const record: CodexImageJobRecord = {
@@ -423,11 +427,10 @@ async function launchCodexImage(input: CodexImageInput, onSpawn: (child: LiveCod
   };
   persistJob(record);
 
-  const invocation = buildCodexSpawnInvocation(bin, args);
   const child = spawn(invocation.command, invocation.args, {
     cwd: workDir,
     windowsHide: true,
-    windowsVerbatimArguments: needsCmdWrapper(bin),
+    windowsVerbatimArguments: invocation.windowsVerbatimArguments,
     env: buildCodexSpawnEnv(),
   });
   onSpawn(child);

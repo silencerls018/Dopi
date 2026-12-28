@@ -71,7 +71,7 @@ export function ProjectArchiveDialog({ project, beforeExport, onClose }: Props) 
   const [attempt, setAttempt] = useState(0)
   const prepare = useRef(beforeExport)
   const heading = useRef<HTMLHeadingElement>(null)
-  const lastClick = useRef<{ x: number; y: number; time: number }>()
+  const lastClick = useRef<{ x: number; y: number; time: number }>(undefined)
   const summary = scope && preview?.[scope]
 
   useEffect(() => {

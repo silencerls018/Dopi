@@ -11,14 +11,19 @@ function phraseIndex(nodeId: string, count: number): number {
 }
 
 /** The persisted node ID keeps its phrase stable across renders and project reopening. */
-export const GenerationNodeInvitation = React.memo(function GenerationNodeInvitation({ nodeId }: { nodeId: string }): JSX.Element {
+export const GenerationNodeInvitation = React.memo(function GenerationNodeInvitation({ nodeId, mediaKind }: {
+  nodeId: string
+  mediaKind: 'image' | 'video'
+}): React.JSX.Element {
   const { t } = useTranslation()
   const phrases = t('generationCommon.composer.resultPlaceholders', { returnObjects: true }) as string[]
 
   return (
-    <div className="generation-node-invitation">
+    <div className="generation-node-invitation" data-empty-media={mediaKind}>
       <div className="generation-node-invitation__content">
-        <DotMatrixIcon name="generation" size={24} className="generation-node-invitation__mark" />
+        <span className="generation-node-invitation__mark" role="img" aria-label={t(`generationCommon.imagePreview.${mediaKind}`)}>
+          <DotMatrixIcon name={mediaKind === 'video' ? 'preview' : 'media-image'} size={32} />
+        </span>
         <span className="text-body-sm font-medium text-oxlyc-ink-80">{phrases[phraseIndex(nodeId, phrases.length)]}</span>
       </div>
     </div>

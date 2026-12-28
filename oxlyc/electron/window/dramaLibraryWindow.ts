@@ -1,4 +1,5 @@
 import { BrowserWindow, screen, type BrowserWindowConstructorOptions, type WebContents } from 'electron'
+import { uiText } from '../i18n/uiText'
 
 const children = new WeakMap<WebContents, BrowserWindow>()
 
@@ -36,7 +37,7 @@ export function createDramaWindowController(main: BrowserWindow) {
     options(): BrowserWindowConstructorOptions {
       const area = screen.getDisplayMatching(main.getBounds()).workArea
       return {
-        show: false, frame: true, skipTaskbar: false, autoHideMenuBar: true, title: '全剧资产库',
+        show: false, frame: true, skipTaskbar: false, autoHideMenuBar: true, title: uiText('projectAssetLibrary'),
         width: Math.min(size.width, area.width), height: Math.min(size.height, area.height),
         minWidth: 460, minHeight: 360, backgroundColor: '#151719',
         webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false },

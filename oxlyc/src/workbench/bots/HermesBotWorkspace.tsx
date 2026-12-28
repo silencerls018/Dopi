@@ -13,7 +13,7 @@ import { DRAMA_OPEN_EVENT, readDramaLibraryLink } from '../../../electron/shared
 
 export function HermesBotWorkspace({ projectId = '', creation }: { projectId?: string; projectName?: string; creation?: {
   profile: string; readInput: () => CreationBotInput; onSubmitted?: () => void; onProfileChange?: (profile: string) => void
-} }): JSX.Element {
+} }): React.JSX.Element {
   const renderer = useHermesRenderer()
   const { t } = useTranslation()
   const resetting = useProjectTaskHistoryState(state => state.resettingProjectId === projectId)

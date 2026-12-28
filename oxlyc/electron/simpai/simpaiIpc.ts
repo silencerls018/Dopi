@@ -4,7 +4,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { app, dialog, ipcMain } from "electron";
-import { writeAsset } from "../runtime";
+import { writeAsset } from "../assets/projectAssetStore";
 import { LoraLibrary } from "./loraLibrary";
 import { simpaiStopCandidates, type SimpaiProcessInfo } from "./processOwnership";
 import { simpaiLaunchArguments } from "./launchProcess";

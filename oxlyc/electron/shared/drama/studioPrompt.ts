@@ -1,6 +1,7 @@
 import type { DramaAsset } from './model'
 import { builtinPortraitText } from './promptLanguage'
 import { isVisualWriter, visualPrompt, type DramaVisualProfile } from './visualProfile'
+import { filmParts, renderFilmText } from './filmTemplate'
 
 export type StudioText = {
   skill: string
@@ -76,6 +77,8 @@ export function structuredWriter(skill: string, source: string) {
 
 const modelSuffix = /\s+--[a-z]|\n\s*(?:negative prompt|负向提示词|反向提示词)\s*[:：]/i
 export function studioSubject(text: string) {
+  const parsed = filmParts(text)
+  if (parsed) return parsed.subject
   return withoutPalette(text.split(modelSuffix, 1)[0])
 }
 
@@ -83,10 +86,19 @@ export function studioSubject(text: string) {
 export function composeStudioText(asset: DramaAsset, item: StudioText, profile?: DramaVisualProfile) {
   if (!item.structured || !item.text.trim()) return item.text
   const { text } = studioPortrait(asset, item)
+  // A reference carries its own visual design. Only an explicit palette on this
+  // version should override it, never the project's automatic suggestion.
+  if (asset.dependencies.length) {
+    const palette = asset.visualProfile?.palette
+    if (!palette || asset.visualProfile?.noPalette) return text
+    profile = { palette }
+  }
+  const assembled = renderFilmText(asset, text, profile)
+  if (assembled !== undefined) return assembled
   const at = text.search(modelSuffix)
   const original = at < 0 ? text : text.slice(0, at)
-  const body = profile?.palette ? withoutPalette(original) : original
+  const body = profile?.palette || profile?.noPalette ? withoutPalette(original) : original
   const design = visualPrompt(profile, asset).split('\n\n').filter(line => line && !body.includes(line))
-  if (!design.length) return text
+  if (!design.length && body === original) return text
   return [body, ...design].join('\n\n') + (at < 0 ? '' : text.slice(at))
 }

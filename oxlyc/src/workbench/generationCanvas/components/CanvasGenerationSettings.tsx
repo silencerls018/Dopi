@@ -11,7 +11,9 @@ import { useDedupedModelSelect } from '../../common/useDedupedModelSelect'
 import { findModelOptionByIdentifier, useGenerationModelOptions } from '../adapters/modelOptionsAdapter'
 import type { CanvasGenerationDefaults, GenerationCanvasNode } from '../model/generationCanvasTypes'
 import { getGenerationNodeExecutionKind } from '../model/generationNodeKinds'
-import { buildNodeModelChangePatch } from '../nodes/buildNodeModelChangePatch'
+import { buildNodeModelChange, buildNodeModelChangePatch, videoVariantChange } from '../nodes/buildNodeModelChangePatch'
+import { videoAdjustmentMessage } from '../nodes/videoAdjustmentMessage'
+import { showInfoToast } from '../../../utils/showInfoToast'
 import { chooseDefaultModelOption, resolveArchetypeForOption, resolveRenderedControls } from '../nodes/nodeModelArchetype'
 import {
   applyArchetypeModeSwitch, applyArchetypeVariantSwitch, archetypeModeChoices, archetypeVariantChoices,
@@ -29,7 +31,7 @@ import { CanvasNavigationTooltipButton } from './CanvasNavigationTooltipButton'
 type Kind = 'image' | 'video'
 const EMPTY_META: Record<string, unknown> = {}
 
-function SettingsFields({ kind, meta, onChange }: { kind: Kind; meta: Record<string, unknown>; onChange: (meta: Record<string, unknown>) => void }): JSX.Element {
+function SettingsFields({ kind, meta, onChange }: { kind: Kind; meta: Record<string, unknown>; onChange: (meta: Record<string, unknown>) => void }): React.JSX.Element {
   const { t } = useTranslation()
   const parameterListId = React.useId()
   const options = useGenerationModelOptions(kind)
@@ -40,7 +42,8 @@ function SettingsFields({ kind, meta, onChange }: { kind: Kind; meta: Record<str
   const changeModel = (value: string, vendor?: string) => {
     const option = findModelOptionByIdentifier(options, value, vendor)
     if (!option) return
-    const patch = buildNodeModelChangePatch({ node: scratch, nodes: [], edges: [], modelOptions: options, value, vendor }).meta
+    const { meta: patch, adjustments } = buildNodeModelChange({ node: scratch, nodes: [], edges: [], modelOptions: options, value, vendor })
+    if (adjustments.length) showInfoToast(videoAdjustmentMessage([adjustments]))
     const archetype = resolveArchetypeForOption(option)
     const initialized = archetype ? ensureArchetypeNodeMeta(patch, archetype) || patch : patch
     onChange(extractGenerationSettings({ ...scratch, meta: initialized }, option))
@@ -76,7 +79,12 @@ function SettingsFields({ kind, meta, onChange }: { kind: Kind; meta: Record<str
     </label> : null}
     {variants.length && archetype ? <label className="grid gap-1.5 text-caption text-oxlyc-ink-60">{t('canvasDefaults.variant')}
       <OxlycSelect ariaLabel={t('canvasDefaults.variant')} value={currentArchetypeVariant(archetype, meta)?.id || ''} options={variants.map(choice => ({ value: choice.id, label: choice.label }))}
-        onChange={value => onChange(applyArchetypeVariantSwitch(meta, archetype, value))} />
+        onChange={value => {
+          const next = applyArchetypeVariantSwitch(meta, archetype, value)
+          const change = videoVariantChange(scratch, next, selected, '16:9')
+          onChange(change.meta)
+          if (change.adjustments.length) showInfoToast(videoAdjustmentMessage([change.adjustments]))
+        }} />
     </label> : null}
     {modes.length > 1 && archetype ? <label className="grid gap-1.5 text-caption text-oxlyc-ink-60">{t('canvasDefaults.mode')}
       <OxlycSelect ariaLabel={t('canvasDefaults.mode')} value={mode?.id || ''} options={modes.map(choice => ({ value: choice.id, label: choice.vendorTerm }))}
@@ -123,7 +131,7 @@ function SettingsFields({ kind, meta, onChange }: { kind: Kind; meta: Record<str
   </div>
 }
 
-function SettingsDialog({ onClose }: { onClose: () => void }): JSX.Element {
+function SettingsDialog({ onClose }: { onClose: () => void }): React.JSX.Element {
   const { t } = useTranslation()
   const [kind, setKind] = React.useState<Kind>('image')
   const [drafts, setDrafts] = React.useState<CanvasGenerationDefaults>(() => useGenerationCanvasStore.getState().generationDefaults)
@@ -175,7 +183,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }): JSX.Element {
   </div>, document.body)
 }
 
-export function CanvasGenerationSettings(): JSX.Element {
+export function CanvasGenerationSettings(): React.JSX.Element {
   const { t } = useTranslation()
   const [open, setOpen] = React.useState(false)
   const canvasId = useProjectCanvasStore(state => state.activeCanvasId)

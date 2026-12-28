@@ -32,6 +32,7 @@ export function releaseWorkbenchProjectRuntimeState(): void {
   const emptyCanvas = createDefaultGenerationCanvasSnapshot()
   useGenerationCanvasStore.setState({
     isReady: false,
+    transientCreatedNodeIds: [],
     nodes: emptyCanvas.nodes,
     edges: emptyCanvas.edges,
     groups: emptyCanvas.groups,

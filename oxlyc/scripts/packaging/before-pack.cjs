@@ -3,6 +3,7 @@ exports.default = async function beforePack(context) {
   const { configurePtyTarget, normalizeArch, targetPackageName } = require('./platform-binaries.cjs');
   const { packager: { projectDir }, electronPlatformName: platform, arch } = context;
   configurePtyTarget(context);
+  require('./agent-runtime.cjs').configureAgentSdkFilters(context);
   require('./prompt-library-distribution.cjs').prepareBuilderPromptLibrary(projectDir);
   if (platform === 'win32' || platform === 'darwin') {
     const node = require('../runtime/prepare-node-runtime.cjs');

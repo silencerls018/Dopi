@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
+import { getUiTextLocale, setUiTextLocale } from '../../../electron/i18n/uiText'
 import type { DramaAsset } from './model'
 import type { PromptReview } from './promptReviewCheckpoint'
 import { PromptReviewList } from './PromptReviewList'
@@ -14,6 +15,21 @@ function review(changes: PromptReview['changed'], accepted: string[] = [], disab
   return renderToStaticMarkup(<PromptReviewList changes={changes} accepted={new Set(accepted)}
     onChange={() => { throw new Error('Opening a review must not change the selection') }} disabled={disabled} />)
 }
+
+it('localizes comparison actions without rewriting either prompt', () => {
+  const previous = getUiTextLocale()
+  try {
+    setUiTextLocale('en')
+    const html = review([{ asset, prompt: '候车室，清晨。' }], [asset.id])
+    expect(html).toContain('Overwrite 1 manual edit')
+    expect(html).toContain('aria-label="Copy Current Prompt"')
+    expect(html).toContain('aria-label="Enlarge New Prompt"')
+    expect(html).toContain('保留红色木椅')
+    expect(html).toContain('候车室，清晨。')
+  } finally {
+    setUiTextLocale(previous)
+  }
+})
 
 it('opens a single comparison with the actual saved wording, reference edits and changes to each state', () => {
   const html = review([{

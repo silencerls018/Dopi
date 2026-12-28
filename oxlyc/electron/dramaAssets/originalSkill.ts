@@ -12,7 +12,9 @@ import { getSelectedPortableRuntime, mapPythonInvocation, portableRuntimeRequire
 import { readSkillDirectory } from '../ai/nativeCanvas/skillPackage'
 
 const name = 'drama-master-table'
-const sha256 = '7fe74cb95dbe3161a46228f15c2231199052ec07289f6c34853edaa61d48f83e'
+// Data format and existing project IDs stay at 1.7.1. The archive hash pins the Dopi writing revision.
+const sha256 = '35a54b77b3b042e24e808ba854b706efc23380092ca087e22a80525e11d74a1a'
+const previousSchemaSha = 'c79cf27639fe423e36ac281b6ed85cf68d0cb97d587f851fb6119b7227b79293'
 const schemaPath = 'references/02-data-schema.md'
 export const originalExamplePath = 'assets/example/末班车.json'
 const referenceFiles = ['references/01-workflow.md', schemaPath, 'references/03-prompt-rules.md', 'references/04-editing-rules.md']
@@ -89,7 +91,8 @@ export function withOriginalExampleMaterials(materials: Material[], skillVersion
     const [contract, example] = originalEntries([schemaPath, originalExamplePath])
     originalExample = { schema: contract.bytes.toString('utf8'), text: example.bytes.toString('utf8') }
   }
-  if (schema.text !== originalExample.schema) return materials
+  // The preceding revision referenced the same byte-identical sample.
+  if (schema.text !== originalExample.schema && createHash('sha256').update(schema.text).digest('hex') !== previousSchemaSha) return materials
   return [...materials, { path: originalExamplePath, text: originalExample.text }]
 }
 

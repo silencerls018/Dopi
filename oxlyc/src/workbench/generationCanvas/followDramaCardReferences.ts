@@ -52,6 +52,7 @@ export function synchronizeProjectCardReferences(
 export function useFollowDramaCardReferences(projectId: string) {
   const { cards, checked, removed } = useDramaVideoReferences(projectId)
   const recovered = useRef<{ projectId: string; ids: Set<string> } | undefined>(undefined)
+  const published = useRef<{ projectId: string; ids: Set<string> } | undefined>(undefined)
   useEffect(() => projectId ? watchCategoryRemovals(projectId, cards) : undefined, [projectId, cards])
   // Keep the last verification across a background loading → ready transition.
   const synchronize = useMemo(() => {
@@ -59,7 +60,12 @@ export function useFollowDramaCardReferences(projectId: string) {
     return () => synchronizeProjectCardReferences(projectId, cards, verified)
   }, [projectId, cards])
   useEffect(() => {
-    if (!projectId || !checked || (!cards.length && !removed.length)) return
+    if (published.current?.projectId !== projectId) published.current = undefined
+    if (!projectId || !checked) return
+    if (!cards.length && !removed.length) {
+      published.current ??= { projectId, ids: new Set() }
+      return
+    }
     let timer: ReturnType<typeof setTimeout> | undefined
     let disposed = false
     let placed = false
@@ -79,7 +85,13 @@ export function useFollowDramaCardReferences(projectId: string) {
           const missing = [...ids].filter(id => !previous?.has(id))
           if (missing.length) removeLibraryCanvasAssets(projectId, missing, true)
           recovered.current = { projectId, ids }
-          void syncClassifiedDramaAssets(projectId, cards, () => disposed).catch(error => {
+          // Initial placement can repair an old project. Only later publications
+          // qualify for a creation notice, including the first after an empty library.
+          void syncClassifiedDramaAssets(projectId, cards, () => disposed, published.current?.ids).then(() => {
+            if (disposed) return
+            const known = published.current ??= { projectId, ids: new Set<string>() }
+            for (const card of cards) if (card.fromBreakdown && !card.sourceAssetId) known.ids.add(card.id)
+          }).catch(error => {
             placed = false
             console.error('Failed to place published assets in canvas categories', error)
           })

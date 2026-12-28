@@ -16,6 +16,7 @@ import { normalizeOrientation, type Orientation } from '../../../../utils/orient
 import { ASPECT_RATIO_KEYS, normalizeAspectRatioToWH, parseAspectRatioValue } from '../aspectRatio'
 import { currentResultUrl } from '../../runner/referenceUrl'
 import { applyImageControlPreferences, withImagePortraitOptions } from './imageControlPreferences'
+import { parseImagePixelSize } from '../../../../../electron/shared/imagePortraitRatios'
 import type { GenerationCanvasEdge, GenerationCanvasEdgeMode, GenerationCanvasNode } from '../../model/generationCanvasTypes'
 import type { WorkbenchAssetDto } from '../../../api/assetUploadApi'
 
@@ -46,7 +47,7 @@ export type DynamicParameterControl = ModelParameterControl & {
   binding: 'parameter'
 }
 
-export type DynamicModelControl = DynamicParameterControl | DynamicCatalogControl
+export type DynamicModelControl = (DynamicParameterControl | DynamicCatalogControl) & { imageRatio?: boolean }
 
 export type ImageUrlGroup = 'first_frame' | 'last_frame' | 'reference'
 
@@ -173,6 +174,9 @@ export function getSlotThumbUrl(meta: Record<string, unknown>, paramKey: string,
 const ASPECT_RATIO_ALIASES = ['aspect_ratio', 'aspectRatio', 'aspect', 'size', 'imageSize', 'videoSize', 'ratio', 'video_size', 'image_size', 'native_aspect_ratio', 'native_AspectRatio']
 const DURATION_ALIASES = ['durationSeconds', 'videoDuration', 'duration', 'video_duration', 'length', 'clip_length']
 const RESOLUTION_ALIASES = ['resolution', 'videoResolution', 'video_resolution', 'output_resolution', 'outputResolution']
+// Also recognize fields left on a video node after disconnecting the old catalog.
+export const VIDEO_DURATION_KEYS = [...DURATION_ALIASES, 'seconds', 'duration_seconds', 'native_duration']
+export const VIDEO_RESOLUTION_KEYS = [...RESOLUTION_ALIASES, 'native_resolution']
 const FORMAT_ALIASES = ['output_format', 'outputFormat', 'format', 'image_format']
 
 function buildAliasMap(groups: string[][]): Record<string, string[]> {
@@ -523,7 +527,7 @@ export function buildDynamicControls(input: {
     keys.forEach((key) => usedKeys.add(key))
   })
   if (!input.isImageLike) return controls
-  return applyImageControlPreferences(controls).map(control => isAspectControl(control) ? withImagePortraitOptions(control) : control)
+  return applyImageControlPreferences(controls).map(control => withImagePortraitOptions(control, isAspectControl(control)))
 }
 
 function defaultPatchForParameterControl(control: ModelParameterControl): Record<string, unknown> {
@@ -628,6 +632,7 @@ function aspectOption(value: unknown, label?: string): string | null {
 }
 
 export function isAspectControl(control: AspectControl): boolean {
+  if ('imageRatio' in control && control.imageRatio) return true
   const bound = 'binding' in control && (control.binding === 'aspectRatio' || control.binding === 'size')
   if (!bound && !ASPECT_RATIO_KEYS.some(key => key === control.key)) return false
   // Some providers also use size/image_size for resolution tiers, e.g. "auto", "2K".
@@ -638,13 +643,14 @@ export function isAspectControl(control: AspectControl): boolean {
 function aspectChoice(key: string, value: unknown, label?: string): string | null {
   const ratio = aspectOption(value, label)
   if (ratio) return ratio
-  if (/^(auto|adaptive)$/i.test(String(value)) || (key === 'codex_prompt_aspect_ratio' && value === '')) return 'auto'
-  return null
+  if (/^(auto|adaptive)$/i.test(String(value)) || ((key === 'codex_prompt_aspect_ratio' || key === 'native_size') && value === '')) return 'auto'
+  return /size/i.test(key) ? parseImagePixelSize(value)?.ratio ?? null : null
 }
 
 /** Prefer the declared ratio, including a 9:16 label on a provider-specific value. */
 export function aspectControlChoice(control: AspectControl, value: unknown): string | null {
   if (!isAspectControl(control) || value == null) return null
+  if (value === '' && 'imageRatio' in control && control.imageRatio && 'optional' in control && control.optional) return 'auto'
   const option = control.options.find(item => (typeof item === 'string' ? item : String(item.value)) === String(value))
   return aspectChoice(control.key, value, typeof option === 'string' ? option : option?.label)
 }

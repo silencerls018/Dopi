@@ -6,7 +6,7 @@ import { useProjectCanvasStore } from '../project/projectCanvasStore'
 export function useAssetLibraryDragPreview(projectId: string | null) {
   const [previewProject, setPreviewProject] = React.useState<string | null>(null)
   const active = Boolean(projectId && projectId === previewProject)
-  const timer = React.useRef<number>()
+  const timer = React.useRef<number>(undefined)
   const cancelClose = () => window.clearTimeout(timer.current)
   const close = () => {
     cancelClose()

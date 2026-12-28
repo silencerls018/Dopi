@@ -15,7 +15,7 @@ import { DotMatrixIcon } from '../ui/app-shell/DotMatrixIcon'
  * 全局宿主：App 根部挂一次。多请求按序排队逐个展示。
  * zIndex 高于设置窗口（9000）——确认可能从设置窗口内部发起。
  */
-export function ConfirmDialogHost(): JSX.Element {
+export function ConfirmDialogHost(): React.JSX.Element {
   const { t } = useTranslation()
   const [request, setActive] = React.useState<DialogRequest | null>(null)
   // Keep the panel in place while it fades out. Otherwise it snaps back to

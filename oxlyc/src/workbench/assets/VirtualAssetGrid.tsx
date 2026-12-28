@@ -8,7 +8,7 @@ export function VirtualAssetGrid({ assets, tileSize, scrollElement, renderAsset 
   tileSize: number
   scrollElement: HTMLDivElement | null
   renderAsset: (asset: AssetRef) => React.ReactNode
-}): JSX.Element {
+}): React.JSX.Element {
   const [width, setWidth] = React.useState(0)
   React.useLayoutEffect(() => {
     if (!scrollElement) return

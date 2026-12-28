@@ -3,8 +3,9 @@ import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { NATIVE_CANVAS_AGENTS, type NativeCanvasAgent } from '../../../electron/shared/nativeCanvas'
-import type { CanvasSetupClient } from '../../../electron/shared/canvasClientSetup'
-import { canvasAgentSetup, type CanvasAgentConnectionStatus } from './canvasAgentSetup'
+import { isCanvasLogoutClient, type CanvasSetupClient } from '../../../electron/shared/canvasClientSetup'
+import { canvasAgentConnectionState, canvasAgentSetup, type CanvasAgentConnectionStatus } from './canvasAgentSetup'
+import { followCanvasLogin, verifyCanvasLogin } from './canvasLoginChecks'
 
 export type CanvasAgentConnection = {
   status: CanvasAgentConnectionStatus | null
@@ -19,7 +20,7 @@ export function useCanvasAgentConnections(selected: NativeCanvasAgent | null, ac
   const { t } = useTranslation()
   const [connections, setConnections] = React.useState(() => Object.fromEntries(NATIVE_CANVAS_AGENTS.map(agent => [agent, empty()])) as Record<NativeCanvasAgent, CanvasAgentConnection>)
   const [scanning, setScanning] = React.useState(false)
-  const reads = React.useRef(new Map<NativeCanvasAgent, Promise<void>>())
+  const reads = React.useRef(new Map<NativeCanvasAgent, Promise<boolean | void>>())
   const alive = React.useRef(true)
   const locks = React.useRef(new Set<NativeCanvasAgent>())
   const api = getDesktopBridge()?.nativeCanvas
@@ -41,10 +42,14 @@ export function useCanvasAgentConnections(selected: NativeCanvasAgent | null, ac
           && old.status.resolvedPath === status.resolvedPath && old.status.configuredPath === status.configuredPath
         return { ...previous, [agent]: { ...old, status: keepVerified ? old.status : status } }
       })
-    }).catch(reason => update(agent, { error: reason instanceof Error ? reason.message : String(reason) }))
+      if (status.installed && canvasAgentConnectionState(status) !== 'noModels') return status.authState === 'verified'
+    }).catch(reason => {
+      update(agent, { error: reason instanceof Error ? reason.message : String(reason) })
+      return false
+    })
       .finally(() => { reads.current.delete(agent); locks.current.delete(agent); update(agent, { pending: null }) })
     reads.current.set(agent, read)
-    await read
+    return read
   }, [api, t, update])
 
   React.useEffect(() => {
@@ -60,22 +65,25 @@ export function useCanvasAgentConnections(selected: NativeCanvasAgent | null, ac
       const result = await api.login(agent)
       if (!result.ok) throw new Error(result.error || t('settings.connections.canvasAgents.loginFailed'))
       // Opening an official login window does not prove that the account is ready.
+      if (isCanvasLogoutClient(agent)) {
+        followCanvasLogin(agent)
+        return
+      }
       update(agent, { loginOpened: true, status: await api.connectionStatus(agent, false) })
     } catch (reason) { update(agent, { error: reason instanceof Error ? reason.message : String(reason) }) }
     finally { locks.current.delete(agent); update(agent, { pending: null }) }
   }, [api, connections, t, update])
 
-  const setup = useCanvasClientSetup(active, (agent, verify, accountChanged, path) => {
-    void Promise.resolve(reads.current.get(agent)).then(() => {
-      if (!alive.current) return
-      if (path && accountChanged) {
-        update(agent, { ...empty(), status: { installed: !!path.resolved, authState: 'unknown', message: '',
-          configuredPath: path.configured || undefined, resolvedPath: path.resolved || undefined } })
-        return
-      }
-      if (accountChanged) update(agent, { status: null, loginOpened: false })
-      return refresh(agent, verify)
-    })
+  const setup = useCanvasClientSetup(active, async (agent, verify, accountChanged, path) => {
+    await reads.current.get(agent)
+    if (!alive.current) return
+    if (path && accountChanged) {
+      update(agent, { ...empty(), status: { installed: !!path.resolved, authState: 'unknown', message: '',
+        configuredPath: path.configured || undefined, resolvedPath: path.resolved || undefined } })
+      return
+    }
+    if (accountChanged) update(agent, { status: null, loginOpened: false })
+    return refresh(agent, verify)
   })
   const refreshVersions = async (client?: CanvasSetupClient) => {
     await setup.refresh(client)
@@ -95,7 +103,11 @@ export function useCanvasAgentConnections(selected: NativeCanvasAgent | null, ac
     }
     finally { if (alive.current) setScanning(false) }
   }
-  return { connections, refresh, login, setup: { ...setup, refresh: refreshVersions }, scan,
+  const checkConnection = (agent: NativeCanvasAgent, verify = false) => {
+    if (verify && isCanvasLogoutClient(agent)) return verifyCanvasLogin(agent)
+    return refresh(agent, verify)
+  }
+  return { connections, refresh: checkConnection, login, setup: { ...setup, refresh: refreshVersions }, scan,
     busy: scanning || setup.checking,
     available: Boolean(api?.connectionStatus),
   }

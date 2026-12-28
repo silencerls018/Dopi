@@ -31,7 +31,7 @@ export function CanvasAccountAction({ agent, setup, signedIn, checking, busy, pi
   const hasLabel = agent === 'codex' || agent === 'trae' || agent === 'qoder' || agent === 'workbuddy'
   const inspect = !picker || !!action || (hasLabel && !busy)
   const cancelButton = React.useRef<HTMLButtonElement>(null)
-  const restore = React.useRef<Action>()
+  const restore = React.useRef<Action>(undefined)
   const root = React.useRef<HTMLDivElement>(null)
   const description = React.useId()
   // A client can publish a new account in one update without an intermediate signed-out frame.

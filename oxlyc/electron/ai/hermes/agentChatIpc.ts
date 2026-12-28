@@ -1,4 +1,5 @@
 import { CANVAS_ASSISTANT_ID } from '../../shared/canvasAssistant';
+import { waitForDesktopStartup } from '../../desktopStartupReadiness';
 import { watchCanvasProjectWindow } from '../canvasProjectWindow';
 import { acceptCanvasTurn } from '../canvasTurnReservation';
 import { operationCanvasInstruction } from '../../capabilityCore/operationCanvas';
@@ -52,6 +53,7 @@ import {
 } from "../../roles/roleProfileStore";
 import { isUpstreamConnectionError, runDirectTextFallback, type DirectTextFallbackInput } from "./directTextFallback";
 import type { HermesAgentTurnResult } from "./agentRuntime";
+import { HermesRunSteering } from './runSteering';
 import { readCollaborationSettings } from "../../settings/collaborationSettings";
 import { botExecutionKey } from "../../bots/botSessionIdentity";
 import { ProfileSyncError } from './profileSyncError';
@@ -68,8 +70,7 @@ type HermesIpcSession = {
   abortController: AbortController;
   projectId: string;
   roleId: string;
-  client?: HermesClient;
-  runId?: string;
+  steering?: HermesRunSteering;
   runReady: Promise<void>;
   released: Promise<void>;
   approvals?: Map<string, (approved: boolean) => void>;
@@ -327,6 +328,10 @@ export function registerHermesAgentChatIpc(deps: HermesAgentChatIpcDeps = {}): v
         }
         const attachments = canvasAssistant ? prepareHermesCanvasAttachments(payload.attachments, projectId, canvasId) : [];
         const botId = String(payload.botId || "").trim();
+        if (botId && ensureBot) {
+          await waitForDesktopStartup('bot');
+          session.abortController.signal.throwIfAborted();
+        }
         const bot = botId && ensureBot ? ensureBot(botId) : null;
         let projectRoot: string | null = null;
         if (projectId && projectId !== "local") {
@@ -420,9 +425,9 @@ export function registerHermesAgentChatIpc(deps: HermesAgentChatIpcDeps = {}): v
           session.abortController.signal.throwIfAborted();
         }
         const client = canvasProfile ? await createBotClient(canvasProfile) : bot ? await createBotClient(bot.profile) : roleId ? await createRoleClient(roleId) : await createClient();
-        session.client = client;
-        if (!client.steerRun) resolveRunReady();
         const profileProbe = await client.assertCompatible(session.abortController.signal);
+        const supportsSteering = typeof client.steerRun === 'function' && profileProbe.capabilities.features?.run_steer === true;
+        if (!supportsSteering) resolveRunReady();
         const formalKanbanAvailable = profileProbe.toolsets.some(
           (toolset) => toolset.name === "kanban" && toolset.enabled && toolset.tools.includes("kanban_create"),
         );
@@ -583,7 +588,16 @@ export function registerHermesAgentChatIpc(deps: HermesAgentChatIpcDeps = {}): v
                 if (runtimeEvent.type === "error" && isUpstreamConnectionError(runtimeEvent.message)) return;
                 mapTurnEvent(session, runtimeEvent);
               },
-              onRunStart: (runId) => { session.runId = runId; resolveRunReady(); },
+              onRunStart: (runId, status) => {
+                // A catalog recovery can start a second run within the same IPC
+                // session. Never retarget a queued click from the first one.
+                if (!session.steering && supportsSteering && !session.abortController.signal.aborted && ['started', 'running'].includes(status)) {
+                  session.steering = new HermesRunSteering(runId, client, session.abortController.signal,
+                    event => sendEvent(session, event), session.acceptIntentSteer);
+                }
+                resolveRunReady();
+              },
+              onRunEnd: (runId, pending) => session.steering?.close(runId, pending),
               onApproval: (request) => new Promise<boolean>((resolve, reject) => {
                 const toolCallId = `native-approval:${String(request.request_id)}`;
                 const aborted = () => {
@@ -605,7 +619,7 @@ export function registerHermesAgentChatIpc(deps: HermesAgentChatIpcDeps = {}): v
             },
           ), canvasProfile && !plainChat && deps.reloadCanvasTools ? () => deps.reloadCanvasTools!(canvasProfile) : undefined, session.abortController.signal);
         } catch (error) {
-          session.runId = undefined;
+          session.steering = undefined;
           resolveRunReady();
           if (!isUpstreamConnectionError(error) || session.abortController.signal.aborted) throw error;
           // BOT continuation depends on Hermes' persisted transcript. A direct fallback
@@ -697,23 +711,22 @@ export function registerHermesAgentChatIpc(deps: HermesAgentChatIpcDeps = {}): v
     return { ok: true };
   });
 
-  ipcMain.handle("oxlyc:agents:chatV2:steer", async (event, payload: { sessionId?: string; input?: string }) => {
+  ipcMain.handle("oxlyc:agents:chatV2:steer", async (event, payload: { sessionId?: string; input?: string; messageId?: string }) => {
     const session = sessions.get(String(payload?.sessionId || ""));
     if (!session) return { ok: false, error: "session not found" };
     if (event.senderFrame?.parent || session.webContentsId !== event.sender?.id || session.abortController.signal.aborted) return { ok: false, error: "当前窗口不能补充此会话" };
-    const input = String(payload?.input || "").trim();
-    if (!input) return { ok: false, error: "steer input is required" };
-    if (input.length > 256_000 || input.includes('\0')) return { ok: false, error: "补充消息无效或过长" };
-    if (!session.runId) await session.runReady;
-    if (session.abortController.signal.aborted || sessions.get(session.sessionId) !== session) return { ok: false, error: "当前 Hermes 会话已结束" };
-    if (!session.client?.steerRun || !session.runId) return { ok: false, error: "Hermes run steering is unavailable" };
-    try {
-      const result = await session.client.steerRun(session.runId, input, session.abortController.signal);
-      if (result.accepted) session.acceptIntentSteer?.(input);
-      return result.accepted ? { ok: true } : { ok: false, error: "Hermes did not accept the steer message" };
-    } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    const input = typeof payload.input === 'string' ? payload.input.trim() : '';
+    if (!input || input.length > 20_000 || input.includes('\0')) return { ok: false, error: "补充消息无效或超过 20000 字" };
+    const { messageId } = payload;
+    if (messageId !== undefined && (typeof messageId !== 'string' || !messageId.trim() || messageId.length > 200 || /\p{Cc}/u.test(messageId))) {
+      return { ok: false, error: "补充消息标识无效" };
     }
+    // Older non-canvas clients can send before startup. A queued canvas message
+    // always has an ID and must never wait for a replacement run.
+    if (!session.steering && !messageId) await session.runReady;
+    if (session.abortController.signal.aborted || sessions.get(session.sessionId) !== session) return { ok: false, error: "当前 Hermes 会话已结束" };
+    if (!session.steering) return { ok: false, error: "当前 Hermes 任务暂不支持追加。" };
+    return session.steering.send(input, messageId);
   });
 
   ipcMain.handle("oxlyc:agents:chatV2:clearSession", async (_event, payload: { sessionKey?: string }) => {

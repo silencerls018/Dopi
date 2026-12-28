@@ -178,7 +178,7 @@ describe('generation belongs to the canvas and node that submitted it', () => {
     expect(graph().nodes[0].prompt).toBe(node.prompt)
     switchProjectCanvas('canvas-1-1')
     const prompt=graph().nodes.find(item=>item.id===shot.id)!.prompt!
-    expect(prompt).toContain('起止站位图：@[asset:'+encodeURIComponent(downloaded.url)+']')
+    expect(prompt).toContain('@[asset:'+encodeURIComponent(downloaded.url)+'] 这是人物站位参考图（开场与结尾）')
     expect(prompt).not.toContain(encodeURIComponent(preview.url))
     expect(graph().edges).toEqual([expect.objectContaining({source:diagram.id,target:shot.id,mode:'character_ref'})])
   })

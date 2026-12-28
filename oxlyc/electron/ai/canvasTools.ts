@@ -25,7 +25,6 @@ export const canvasNodeKindSchema = z.enum([
   "video",
   "shot",
   "output",
-  "panorama",
 ]);
 
 export const plannedNodeSchema = z.object({

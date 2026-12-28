@@ -1,4 +1,5 @@
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import i18n from '../../i18n'
 import { confirmDialog } from '../../design/confirmDialogStore'
 import { useGenerationCanvasStore } from '../generationCanvas/store/generationCanvasStore'
 import { createDefaultWorkbenchProjectPayload } from './projectRecordSchema'
@@ -17,6 +18,28 @@ beforeEach(() => {
   const initial = hydrateProjectCanvases('test', { ...createDefaultWorkbenchProjectPayload(),
     activeGenerationCanvasId: ids[0], generationCanvases: canvases })
   useGenerationCanvasStore.getState().restoreSnapshot(initial)
+})
+
+afterEach(async () => { await i18n.changeLanguage('zh-CN') })
+
+it('keeps the exact scene names, consequences and counts in English for one or many scenes', async () => {
+  await i18n.changeLanguage('en')
+  const original = useProjectCanvasStore.getState().canvases
+  useProjectCanvasStore.setState({ canvases: original.map(scene => scene.id === '1-21'
+    ? { ...scene, name: '保留 $& {{name}}' } : scene) })
+  vi.mocked(confirmDialog).mockResolvedValue(false)
+  expect(await confirmAssistantSceneDeletion('test', ids[0], ['1-21'])).toBeNull()
+  expect(confirmDialog).toHaveBeenLastCalledWith(expect.objectContaining({
+    title: 'Delete 1 subproject?', message: expect.stringContaining('1 node will be removed'),
+    items: ['保留 $& {{name}} (1 node)'], confirmLabel: 'Delete 1 subproject', cancelLabel: 'Cancel', tone: 'danger',
+  }))
+  expect(await confirmAssistantSceneDeletion('test', ids[0], [ids[0], ids[1]])).toBeNull()
+  expect(confirmDialog).toHaveBeenLastCalledWith(expect.objectContaining({
+    title: 'Delete 2 subprojects?', confirmLabel: 'Delete 2 subprojects',
+    message: expect.stringContaining('6 nodes will be removed from the project. This cannot be undone. Images and videos on disk will be kept.'),
+  }))
+  await expect(confirmAssistantSceneDeletion('test', ids[0], [...ids, '1-21'])).rejects.toThrow('Keep at least one canvas')
+  expect(useProjectCanvasStore.getState().canvases).toHaveLength(18)
 })
 
 it('confirms all named scenes together, counts extra live nodes and keeps the unrelated scene intact', async () => {

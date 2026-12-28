@@ -24,7 +24,7 @@ export function AvailableGroup({
   count,
   defaultExpanded = false,
   children,
-}: AvailableGroupProps): JSX.Element {
+}: AvailableGroupProps): React.JSX.Element {
   const [expanded, setExpanded] = React.useState(defaultExpanded)
   const bodyId = React.useId()
 

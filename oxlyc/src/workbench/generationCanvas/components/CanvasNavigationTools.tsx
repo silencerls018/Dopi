@@ -14,7 +14,7 @@ type Props = {
   children: React.ReactNode
 }
 
-export function CanvasNavigationTools({ dock, fit, reset, zoom, tidy, side, children }: Props): JSX.Element {
+export function CanvasNavigationTools({ dock, fit, reset, zoom, tidy, side, children }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const { toolsRef, compact, tiny, groupSide, orb } = dock
   const [open, setOpen] = React.useState(false)

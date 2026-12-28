@@ -28,7 +28,7 @@ type DreaminaMemberCardProps = {
   onChanged: () => void
 }
 
-export function DreaminaMemberCard({ status, onChanged }: DreaminaMemberCardProps): JSX.Element | null {
+export function DreaminaMemberCard({ status, onChanged }: DreaminaMemberCardProps): React.JSX.Element | null {
   const { t } = useTranslation()
   const dreamina = getDesktopBridge()?.dreamina
   const [busy, setBusy] = React.useState(false)

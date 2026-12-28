@@ -103,7 +103,17 @@ export async function connectTraeDesktopBridge(workspace: string, signal: AbortS
         if (binary || closed) return;
         try {
           const frame = JSON.parse(bytes.toString('utf8')) as DesktopObject;
-          if (frame.ready === true) { if (role === 'renderer' && frame.compatible !== true) { fail(new Error('TRAE CN 内部会话接口不兼容，请更新连接器')); return; } readyRoles.add(role); if (readyRoles.has('renderer') && readyRoles.has('extension')) readyResolve(); return; }
+          if (frame.ready === true) {
+            if (frame.compatible !== true) {
+              fail(new Error(frame.reason === 'login-unavailable' ? '此 TRAE CN 客户端无法读取登录状态，请检查版本并更新连接器'
+                : role === 'extension' ? '此 TRAE CN 客户端缺少画布工具扩展接口，请检查版本并更新连接器'
+                  : 'TRAE CN 内部会话接口不兼容，请更新连接器'));
+              return;
+            }
+            readyRoles.add(role);
+            if (readyRoles.has('renderer') && readyRoles.has('extension')) readyResolve();
+            return;
+          }
           if (frame.event && role === 'renderer') { bridge.onEvent?.(frame); return; }
           if (typeof frame.id !== 'number') return;
           const item = pending.get(frame.id); if (!item || item.target !== role) return;
@@ -120,14 +130,15 @@ export async function connectTraeDesktopBridge(workspace: string, signal: AbortS
     signal.throwIfAborted();
     const address = server.address(); if (!address || typeof address === 'string') throw new Error('TRAE CN 本机连接端口不可用');
     const base = `ws://127.0.0.1:${address.port}`;
-    const renderer = traeDesktopRendererSource(`${base}/renderer/${token}`, workspace);
+    const renderer = traeDesktopRendererSource(`${base}/renderer/${token}`, workspace, entry.version);
     fs.writeFileSync(path.join(temp, 'package.json'), JSON.stringify({ name: 'oxlyc-trae-desktop-bridge', publisher: 'oxlyc-local', version: '0.0.1',
       engines: { vscode: '^1.107.0' }, enabledApiProposals: ['icube'], activationEvents: ['onStartupFinished'], main: './extension.cjs' }), { mode: 0o600 });
     fs.writeFileSync(path.join(temp, 'extension.cjs'), traeDesktopExtensionSource(`${base}/extension/${token}`, entry.wsModulePath, renderer), { mode: 0o600 });
     const child = spawn(entry.exePath, ['--new-window', `--extensionDevelopmentPath=${temp}`, ...(options.userDataDir ? [`--user-data-dir=${options.userDataDir}`] : []), workspace],
       { windowsHide: true, stdio: 'ignore', detached: false });
     child.once('error', () => fail(new Error('无法启动 TRAE CN 专用窗口'))); child.unref();
-    const deadline = setTimeout(() => fail(new Error('TRAE CN 专用连接启动超时，请确认桌面端已安装并允许本机扩展运行')), options.timeoutMs ?? 45_000);
+    // A clean desktop profile can take over 45 seconds to activate onStartupFinished extensions.
+    const deadline = setTimeout(() => fail(new Error('TRAE CN 专用连接启动超时，请确认桌面端已安装并允许本机扩展运行')), options.timeoutMs ?? 90_000);
     try { await ready; } finally { clearTimeout(deadline); }
     signal.throwIfAborted(); return bridge;
   } catch (error) { await bridge.close(); throw error; }

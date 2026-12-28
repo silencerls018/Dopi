@@ -2,7 +2,10 @@ import { uiText } from '../../i18n/uiText'
 // Official Qoder SDK owns authentication, framing, initialization and shutdown.
 // Hermes remains the only task/history owner and the executor of every tool.
 import { spawn, type ChildProcess } from "node:child_process";
-import { query, qodercliAuth, ProcessTransport, type Options, type Query } from "@qoder-ai/qoder-agent-sdk";
+import { openQoderSession } from './sdkSession';
+import { queryQoderCatalog } from './accountCatalog';
+import { qoderAccountModels, qoderReasoningEfforts, selectQoderModel } from './reasoning';
+import type { query, Options, Query } from "@qoder-ai/qoder-agent-sdk";
 import { stripVTControlCharacters } from "node:util";
 import { resolveQoderAgentEntry } from './installationDiscovery';
 export { resolveQoderAgentEntry };
@@ -163,9 +166,15 @@ export function parseQoderMessage(frame: Record<string, unknown>): QoderAgentFra
   return null;
 }
 
+function qoderSdk(): typeof import("@qoder-ai/qoder-agent-sdk") {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- The SDK options API is synchronous. Do not load MCP for account discovery.
+  return require("@qoder-ai/qoder-agent-sdk");
+}
+
 /** Public SDK configuration. The only MCP server is the inert Hermes facade. */
 export function buildQoderSdkOptions(entry: QoderAgentEntry, input: QoderAgentLaunchInput,
   controller: AbortController, onSpawn?: (child: ChildProcess) => void): Options {
+  const { qodercliAuth, ProcessTransport } = qoderSdk();
   const allowed = (input.proposalTools ?? []).map(tool => `mcp__hermes__${toolAlias(tool.function.name)}`);
   const servers = input.mcpConfig?.mcpServers as Options['mcpServers'] | undefined;
   return {
@@ -189,6 +198,15 @@ export function buildQoderSdkOptions(entry: QoderAgentEntry, input: QoderAgentLa
       ? { behavior: 'allow', updatedInput: args }
       : { behavior: 'deny', message: 'Only the request-local Hermes tool facade is available.' },
     model: input.model?.trim() || undefined,
+    // The daemon owns process flags. Validate and apply selections again through
+    // the public per-request model policy on both daemon and legacy workers.
+    resolveModel: input.model || input.reasoningEffort ? context => {
+      const model = selectQoderModel(context.availableModels, input.model?.trim());
+      if (input.reasoningEffort && !qoderReasoningEfforts(model).includes(input.reasoningEffort)) {
+        throw new Error('当前 Qoder 模型不支持所选推理强度，请刷新列表或选择自动。');
+      }
+      return { model: model.value, ...(input.reasoningEffort && { parameters: { reasoningEffort: input.reasoningEffort } }) };
+    } : undefined,
     extraArgs: { 'disable-builtin-skills': null,
       ...(input.reasoningEffort ? { 'reasoning-effort': input.reasoningEffort } : {}) },
     // The SDK transmits this in initialize, not argv. Long SOUL prompts are safe.
@@ -217,7 +235,7 @@ function qoderError(error: unknown): Error {
 
 /** Consume public typed SDK messages. No raw JSONL or private auth files here. */
 export async function runQoderAgentText(entry: QoderAgentEntry, input: QoderAgentLaunchInput,
-  onFrame: (frame: QoderAgentFrame) => void, createQuery: QoderQueryFactory = query): Promise<void> {
+  onFrame: (frame: QoderAgentFrame) => void, createQuery?: QoderQueryFactory): Promise<void> {
   if (input.signal?.aborted) throw new Error('已取消');
   const controller = new AbortController();
   let failure: Error | undefined;
@@ -226,16 +244,16 @@ export async function runQoderAgentText(entry: QoderAgentEntry, input: QoderAgen
   input.signal?.addEventListener('abort', onAbort, { once: true });
   const timer = inactivityTimer(input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     () => stop(new Error('Qoder agent 响应超时：连续没有有效进展')));
-  let session: Query | undefined;
+  let opened: Awaited<ReturnType<typeof openQoderSession>> | undefined;
   const closed: Promise<void>[] = [];
   let streamed = false;
   let reasoningStreamed = false;
   let completed = false;
   const proposals = new OriginalToolProposalReader(input.proposalTools ?? []);
   try {
-    session = createQuery({ prompt: input.prompt, options: buildQoderSdkOptions(entry, input, controller,
-      child => closed.push(new Promise(resolve => child.once('close', () => resolve())))) });
-    for await (const message of session) {
+    opened = await openQoderSession(entry, { prompt: input.prompt, options: buildQoderSdkOptions(entry, input, controller,
+      child => closed.push(new Promise(resolve => child.once('close', () => resolve())))) }, createQuery);
+    for await (const message of opened.session) {
       if (failure) throw failure;
       const batch = proposals.readFrame(message);
       const parsed = parseQoderMessage(message as unknown as Record<string, unknown>);
@@ -277,7 +295,7 @@ export async function runQoderAgentText(entry: QoderAgentEntry, input: QoderAgen
     input.signal?.removeEventListener('abort', onAbort);
     // SDK close starts its graceful process shutdown; it can resolve before the
     // OS exit event. Keep ownership until our own child and its pipes close.
-    try { await session?.close(); } finally { await Promise.all(closed); }
+    try { await opened?.close(); } finally { await Promise.all(closed); }
   }
 }
 
@@ -311,11 +329,12 @@ export function buildQoderAgentEnv(
 export type QoderAgentLoginState = {
   /** 本机有没有可用的无头 Qoder 入口。 */
   installed: boolean;
-  /** 已登录（探针成功拿到模型列表）。 */
+  /** 官方账号已验证；是否可发消息还需检查模型列表。 */
   loggedIn: boolean;
   /** 未登录/未安装时给人看的原话。 */
   message: string;
   models?: string[];
+  modelEfforts?: Array<{ name: string; reasoningEfforts: string[] }>;
 };
 
 export function parseQoderModels(output: string): string[] {
@@ -328,28 +347,15 @@ export function parseQoderModels(output: string): string[] {
 /** Read the official SDK model catalog without submitting a model prompt. */
 export async function checkQoderAgentLogin(
   entry: QoderAgentEntry | null = resolveQoderAgentEntry(),
-  createQuery: QoderQueryFactory = query,
+  createQuery?: QoderQueryFactory,
 ): Promise<QoderAgentLoginState> {
   if (!entry) return { installed: false, loggedIn: false,
     message: uiText('noCompatibleQoderQoderCnCliWasFound') };
   const controller = new AbortController();
-  let session: Query | undefined;
-  const closed: Promise<void>[] = [];
-  const timeout = setTimeout(() => controller.abort(), 30_000);
-  try {
-    session = createQuery({ prompt: (async function* () {})(),
-      options: { ...buildQoderSdkOptions(entry, { prompt: '' }, controller,
-        child => closed.push(new Promise(resolve => child.once('close', () => resolve())))), controlRequestTimeoutMs: 25_000 } });
-    await session.initializationResult();
-    const catalog = await session.getAvailableModels({ fetchStrategy: 'live' });
-    const models = [...new Set(catalog.filter(model => model.isEnabled !== false).map(model => model.displayName || model.value).filter(Boolean))];
-    if (!models.length) throw new Error('Qoder SDK 未返回可用模型，请检查登录或版本兼容性。');
-    return { installed: true, loggedIn: true, message: '', models };
-  } catch (error) {
-    return { installed: true, loggedIn: false, message: controller.signal.aborted
-      ? uiText('qoderSignInCheckTimedOut') : qoderError(error).message };
-  } finally {
-    clearTimeout(timeout);
-    try { await session?.close(); } finally { await Promise.all(closed); }
-  }
+  const options = buildQoderSdkOptions(entry, { prompt: '' }, controller);
+  const { loggedIn, message, models } = await queryQoderCatalog(entry, options, controller, createQuery);
+  const choices = qoderAccountModels(models);
+  const modelEfforts = choices.filter(choice => choice.reasoningEfforts.length > 0);
+  return { installed: true, loggedIn, message, models: [...new Set(choices.map(choice => choice.name))],
+    ...(modelEfforts.length ? { modelEfforts } : {}) };
 }

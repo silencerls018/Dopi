@@ -14,7 +14,7 @@ vi.mock('electron', () => ({
   ipcMain: { handle: (key: string, handler: Handler) => fake.handlers.set(key, handler) },
   dialog: {},
 }))
-vi.mock('../runtime', () => ({ writeAsset: vi.fn() }))
+vi.mock('../assets/projectAssetStore', () => ({ writeAsset: vi.fn() }))
 vi.mock('./loraLibrary', () => ({ LoraLibrary: class {} }))
 vi.mock('node:child_process', () => ({ spawn: fake.spawn, execFileSync: vi.fn() }))
 vi.mock('node:fs', () => ({ default: {

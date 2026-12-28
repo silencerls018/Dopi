@@ -13,7 +13,6 @@ const SHORT_LABEL_KINDS = new Set<GenerationCanvasNode['kind']>([
   'video',
   'shot',
   'output',
-  'panorama',
 ])
 
 type Props = {
@@ -32,7 +31,7 @@ export default function NodeItem({
   onSelect,
   onDragStartNode,
   onContextMenu,
-}: Props): JSX.Element {
+}: Props): React.JSX.Element {
   const { t } = useTranslation()
   const shortKind = SHORT_LABEL_KINDS.has(node.kind) ? node.kind : 'fallback'
   const handleDragStart = React.useCallback(

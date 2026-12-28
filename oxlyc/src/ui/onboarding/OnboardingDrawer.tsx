@@ -80,7 +80,7 @@ const KIND_CAPS = [
 const MAX_BRIDGE_RETRIES = 5
 const BRIDGE_RETRY_MS = 400
 
-export function OnboardingDrawer({ includeLibtv = true, presentation = 'drawer' }: { includeLibtv?: boolean; presentation?: 'drawer' | 'settings' } = {}): JSX.Element {
+export function OnboardingDrawer({ includeLibtv = true, presentation = 'drawer' }: { includeLibtv?: boolean; presentation?: 'drawer' | 'settings' } = {}): React.JSX.Element {
   const { t } = useTranslation()
   const [wizardOpen, setWizardOpen] = React.useState(false)
   const [wizardPreset, setWizardPreset] = React.useState<string | undefined>(undefined)

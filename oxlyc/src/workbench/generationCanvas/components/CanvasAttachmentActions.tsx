@@ -1,3 +1,4 @@
+import { chatText } from '../../../../electron/shared/canvasChatCopy'
 import React from 'react'
 import { IconBooks, IconLayoutGrid, IconLibrary, IconMovie, IconPhoto, IconSearch, IconWand } from '@tabler/icons-react'
 import type { CanvasAssistantAttachment } from '../../../../electron/shared/canvasAttachments'
@@ -8,6 +9,7 @@ import { canvasSkillName } from '../agent/messageWritingSkill'
 import { attachmentActions, pinnedAttachment } from '../agent/attachmentActions'
 import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { SkillMenu } from './CanvasSkillPicker'
+import { placeCanvasSkillMenu } from './canvasSkillPlacement'
 import '../styles/canvasAttachmentActions.css'
 
 const actions = {
@@ -21,7 +23,7 @@ const actions = {
 } as const
 
 export type AttachmentRequest = {
-  attachmentAction: CanvasAttachmentAction
+  attachmentAction?: CanvasAttachmentAction
   attachments: CanvasAssistantAttachment[]
   nativeSkill?: { id: string; name: string }
 }
@@ -32,7 +34,7 @@ type Props = {
   skills: NativeCanvasSkill[]; importing: boolean; error: string
   importSkill: (kind: 'file' | 'directory') => Promise<unknown>
   send: (label: string, request: AttachmentRequest) => void
-  fallback?: React.ReactNode
+  fallback?: (preparing: boolean, reviewVideo?: () => void) => React.ReactNode
 }
 
 export function CanvasAttachmentActions({ projectId, canvasId, en, disabled, files, pin, skills, importing, error, importSkill, send, fallback }: Props) {
@@ -60,8 +62,7 @@ export function CanvasAttachmentActions({ projectId, canvasId, en, disabled, fil
     root.current?.querySelector<HTMLButtonElement>('[aria-expanded=true]')?.focus({ preventScroll: true })
     setMenu(undefined)
   }
-  if (!available.length) return !files.length && node && node.kind !== 'text' && node.kind !== 'image' && node.result?.type !== 'image' ? <>{fallback}</> : null
-  const run = async (action: CanvasAttachmentAction, skill?: NativeCanvasSkill, chosen?: CanvasAssistantAttachment) => {
+  const run = async (action: CanvasAttachmentAction | 'reviewVideo', skill?: NativeCanvasSkill, chosen?: CanvasAssistantAttachment) => {
     if (disabled || importing || pending.current) return
     setProblem('')
     if (action === 'storyboard' && !skill || action === 'assets' && files.length > 1 && !chosen) {
@@ -76,8 +77,13 @@ export function CanvasAttachmentActions({ projectId, canvasId, en, disabled, fil
       if (!active.current) return
       if (node && !files.length) {
         const current = useGenerationCanvasStore.getState().nodes.find(n => n.id === node.id)
-        if (!current || current.result?.url !== node.result?.url || current.prompt !== node.prompt || current.contentJson !== node.contentJson)
-          throw new Error('节点内容已变化，请检查后再试。')
+        if (!current || current.result?.id !== node.result?.id || current.result?.url !== node.result?.url || current.prompt !== node.prompt || current.contentJson !== node.contentJson)
+          throw new Error(chatText('节点内容已变化，请检查后再试。', 'Node content changed. Check before retrying.'))
+      }
+      if (action === 'reviewVideo') {
+        send(en ? 'Review the referenced video node and sample the clip. Compare the frames with the prompt, state what you could verify, and suggest improvements in chat only.'
+          : '请核对所引用视频节点的原提示词，抽帧查看当前成片，对比实际画面与原词，给出具体修改建议。说明看到了哪些片段，无法查看时如实说明，仅在聊天中回复。', { attachments })
+        return
       }
       send(actions[action][en ? 1 : 0], { attachmentAction: action, attachments,
         ...(skill && { nativeSkill: { id: skill.id, name: canvasSkillName(skill) } }) })
@@ -87,6 +93,13 @@ export function CanvasAttachmentActions({ projectId, canvasId, en, disabled, fil
       pending.current = false
       if (active.current) setPreparing(false)
     }
+  }
+  if (!available.length) {
+    if (files.length || !node || node.kind === 'text' || node.kind === 'image' || node.result?.type === 'image') return null
+    return <>
+      {fallback?.(preparing, node.result?.type === 'video' && node.result.url ? () => void run('reviewVideo') : undefined)}
+      {problem && <div className="canvas-assistant__native-error" role="alert">{problem}</div>}
+    </>
   }
   const choices = skills.filter(skill => !isBoundWritingSkillId(skill.id))
   return <div ref={root} className="canvas-assistant__shortcuts"
@@ -108,11 +121,11 @@ export function CanvasAttachmentActions({ projectId, canvasId, en, disabled, fil
         const skill = choices.find(item => item.id === next)
         if (skill) void run('storyboard', skill)
       }} />}
-    {menu === 'assets' && <div role="dialog" id={id} aria-label="选择要拆资产的剧本" className="canvas-assistant__skill-menu">
-      <div className="canvas-assistant__skill-results"><h3>选择一份剧本拆资产</h3>
+    {menu === 'assets' && <div ref={placeCanvasSkillMenu} role="dialog" id={id} aria-label={chatText('选择要拆资产的剧本', 'Select a script to extract assets')} className="canvas-assistant__skill-menu">
+      <div className="canvas-assistant__skill-results"><h3>{chatText('选择一份剧本拆资产', 'Select a script to extract assets')}</h3>
         {files.map(file => <button type="button" key={file.id} className="canvas-assistant__source-pick"
           disabled={disabled || preparing} onClick={() => void run('assets', undefined, file)}>{file.fileName}</button>)}
-        <button type="button" className="canvas-assistant__source-pick" onClick={close}>取消</button>
+        <button type="button" className="canvas-assistant__source-pick" onClick={close}>{chatText('取消', 'Cancel')}</button>
       </div>
     </div>}
   </div>

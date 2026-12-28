@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { readClientPath, isClientFilename } from '../clientDiscovery/clientPaths';
 import { discoverWindowsClientPaths, localWindowsPath } from '../clientDiscovery/windowsClients';
-import { TRAE_CN_DESKTOP_RELEASE } from '../../shared/canvasClientSetup';
+import { TRAE_CN_DESKTOP_VERSIONS } from '../../shared/canvasClientSetup';
 
 type TraeDesktopInstallation = {
   exePath: string; resourcesPath: string; appRoot: string; version: string;
@@ -20,7 +20,6 @@ export type TraeDesktopDiscoveryOptions = {
   /** Test/host injection for read-only process and installation metadata. No application execution. */
   queryWindowsPaths?: () => Promise<string[]>;
 };
-const SUPPORTED_VERSION = TRAE_CN_DESKTOP_RELEASE.version;
 const executableName = 'Trae CN.exe';
 const isFile = (value: string) => { try { return fs.statSync(value).isFile(); } catch { return false; } };
 const normalize = (value: string) => value.trim().replace(/,\s*-?\d+$/, '').replace(/^"|"$/g, '').trim();
@@ -54,8 +53,8 @@ function inspect(candidate: string): TraeDesktopInstallation | null {
 function requireBridgeEntry(installation: TraeDesktopInstallation | null): TraeDesktopEntry | null {
   if (!installation) return null;
   const { appRoot, version } = installation;
-  if (version !== SUPPORTED_VERSION) throw new TraeDesktopDiscoveryError(
-    `检测到 TRAE CN ${version || '未知版本'}；当前仅验证过 ${SUPPORTED_VERSION}，暂不能使用此版本的桌面画布连接。`, 'unsupported-version', true, version || undefined);
+  if (!TRAE_CN_DESKTOP_VERSIONS.some(supported => supported === version)) throw new TraeDesktopDiscoveryError(
+    `检测到 TRAE CN ${version || '未知版本'}；当前仅验证过 ${TRAE_CN_DESKTOP_VERSIONS.join('、')}，暂不能使用此版本的桌面画布连接。`, 'unsupported-version', true, version || undefined);
   const chatModulePath = path.join(appRoot, 'node_modules', '@byted-icube', 'ai-modules-chat', 'dist', 'index.mjs');
   const wsModulePath = path.join(appRoot, 'node_modules', 'ws');
   const ws = json(path.join(wsModulePath, 'package.json'));

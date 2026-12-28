@@ -4,7 +4,7 @@ import React from 'react'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { DotMatrixIcon } from '../../ui/app-shell/DotMatrixIcon'
 
-export function MusicButton(): JSX.Element {
+export function MusicButton(): React.JSX.Element {
   const { t } = useTranslation()
   const [error, setError] = React.useState('')
   return (

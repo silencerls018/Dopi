@@ -1,8 +1,8 @@
 import type { ConnectionAnchorSide } from '../../store/canvasStoreTypes'
 
 /** Only a wire has a port. A plain pin is a card handed to the pet. */
-export type PetNodePin = { nodeId: string; wireSide?: ConnectionAnchorSide }
-export type PetWire = Required<PetNodePin>
+export type PetNodePin = { nodeId: string; wireSide?: ConnectionAnchorSide; referenceId?: string; petMenu?: true }
+export type PetWire = Required<Pick<PetNodePin, 'nodeId' | 'wireSide'>>
 export type PetNodeReference = PetNodePin & { projectId: string; canvasId: string }
 
 /**

@@ -11,6 +11,7 @@ import {
 } from './controls/parameterControlModel'
 import { parameterGroup } from './groupedParameterModel'
 import { resolveArchetypeForOption, resolveRenderedControls } from './nodeModelArchetype'
+import { parseImagePixelSize } from '../../../../electron/shared/imagePortraitRatios'
 
 type Meta = Record<string, unknown>
 type Control = ModelParameterControl | DynamicCatalogControl
@@ -70,7 +71,9 @@ export function rememberNodeGenerationChoice(
   const execution = getGenerationNodeExecutionKind(kind)
   if (!execution) return
   const aspect = control && aspectControlChoice(control, meta[control.key])
-  const resolution = control && !aspect && resolutionControl(control) ? String(meta[control.key]) : undefined
+  // Keep the exact pixel dimensions as well. A model can offer several sizes of the same shape.
+  const pixelChoice = execution === 'image' && control && parseImagePixelSize(meta[control.key])
+  const resolution = control && (pixelChoice || (!aspect && resolutionControl(control))) ? String(meta[control.key]) : undefined
   if (control && !aspect && (resolution === undefined || !offers(control, resolution))) return
   const address = nodeSelectedModelAddress(meta)
   const option = findModelOptionByIdentifier(options, address.modelKey, address.vendorKey)
@@ -110,7 +113,7 @@ export function applyGenerationChoice(
     meta = applyArchetypeVariantSwitch(meta, archetype, choice.variantId)
   }
   const execution = getGenerationNodeExecutionKind(kind)
-  if (execution !== 'image' && execution !== 'video' && execution !== 'model3d') return meta
+  if (execution !== 'image' && execution !== 'video') return meta
   const controls = resolveRenderedControls(option, meta, execution === 'image', execution === 'video')
   const explicitAspect = supplied.linkedImageAspectRatio || supplied.pendingAspectRatio || supplied.aspect_ratio_user_set
   if (choice.aspect && !explicitAspect) {
@@ -120,7 +123,9 @@ export function applyGenerationChoice(
   const { resolution } = choice
   if (resolution !== undefined && !Object.keys(supplied).some(key =>
     supplied[key] != null && parameterGroup({ key }) === 'resolution')) {
-    const control = controls.find(item => resolutionControl(item) && offers(item, resolution))
+    const size = execution === 'image' && !explicitAspect && parseImagePixelSize(resolution)
+    const restoreSize = size && (!choice.aspect || choice.aspect === size.ratio)
+    const control = controls.find(item => (resolutionControl(item) || (restoreSize && isAspectControl(item))) && offers(item, resolution))
     if (control && supplied[control.key] == null) meta = { ...meta, ...generationControlPatch(control, resolution) }
   }
   return meta

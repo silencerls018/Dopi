@@ -1,9 +1,10 @@
-import type { PetAction, PetElements, PetFrame, Lift } from './petFrames'
+import type { PetAction, PetDrop, PetElements, PetFrame, Lift } from './petFrames'
 import type { PlayStage, petCardPlay } from './petCardPlay'
 import type { createLeisure } from './petLeisure'
 import type { PetPoint } from './petPaths'
-import { createPetGestures } from './petGestures'
+import { createPetCircle, createPetGestures } from './petGestures'
 import { tapStory, type PetTap } from './petStories'
+import { carryCaption, liftByShoe, prepareShoes, shoeAt } from './petShoe'
 import { bubbleOffset, PET_SIZE, petPanels } from './petStage'
 import { dropTarget } from './petVisits'
 
@@ -23,7 +24,7 @@ type InputStage = Pick<PetElements, 'actor' | 'rig'> &
     action: (name: PetAction, tap?: PetTap) => void
     napping: () => boolean
     pose: (value: PetFrame['pose'], line?: PetFrame['line'], effect?: PetFrame['effect']) => void
-    settle: (target: PetPoint, cancelled: boolean, dizzy?: boolean, pinched?: boolean, inspect?: string) => void
+    settle: (target: PetPoint, drop: PetDrop) => void
     beginPress: () => boolean
     joinGame: () => void
     dropped: () => void
@@ -33,6 +34,7 @@ type InputStage = Pick<PetElements, 'actor' | 'rig'> &
     released: () => void
     onPointer: () => void
     beckon: (cursor: PetPoint, dx: number) => void
+    twirl: (direction: 'clockwise' | 'counterclockwise') => void
   }
 
 // Input owns pointer capture and remembers raw screen coordinates even while
@@ -42,6 +44,7 @@ export function bindPetInput(stage: InputStage) {
     idle, stop, settle, action, closeMenu, typing, napping } = stage
   const events = { signal: stage.signal }
   let lift: Lift | undefined, press: Lift | undefined
+  let shoes: ReturnType<typeof liftByShoe> | undefined
   let hoverUntil = 0
   let pendingPat = 0
   let moved = false
@@ -50,27 +53,35 @@ export function bindPetInput(stage: InputStage) {
   let outsidePress = false
   let comfortUntil = 0
   const gestures = createPetGestures()
+  const circle = createPetCircle()
+  const resetGestures = () => { gestures.reset(); circle.reset() }
   const cancelPat = () => window.clearTimeout(pendingPat)
-  const needsComfort = () => actor.matches('[data-pet-story="bonk"], [data-pet-story="tumble"]')
+  const needsComfort = () => actor.matches('[data-pet-story="bonk"], [data-pet-story="tumble"], [data-pet-shoe="huff"]')
 
   function release(event?: PointerEvent, cancelled = true) {
     if (press && (!event || press.id === event.pointerId)) {
+      const { id } = press
       press = undefined
+      if (actor.hasPointerCapture(id)) actor.releasePointerCapture(id)
       if (stage.walk?.playState === 'paused') stage.walk.play()
       return
     }
     if (!lift || (event && lift.id !== event.pointerId)) return
     const old = lift
+    const shoeAngle = shoes?.finish()
+    shoes = undefined
     lift = undefined
     rig.hold = undefined
+    actor.style.removeProperty('--carry-x')
+    actor.style.removeProperty('--carry-y')
     actor.style.removeProperty('--pet-swing')
     actor.removeAttribute('data-pet-cheek')
     if (old.moved) {
       const inspect = !cancelled && event ? dropTarget(host, event) : undefined
       if (cancelled || !event || !stage.romp(event, !!inspect)) {
         if (!cancelled && !inspect) stage.dropped()
-        settle(cancelled ? old.feet : stage.feet, cancelled, old.travel > 580 && old.travel > Math.abs(stage.feet.x - old.feet.x) * 1.65,
-          !!old.cheek, inspect)
+        settle(cancelled ? old.feet : stage.feet, { cancelled, inspect, shoeAngle, pinched: !!old.cheek,
+          dizzy: old.travel > 580 && old.travel > Math.abs(stage.feet.x - old.feet.x) * 1.65 })
       }
     } else if (cards.current && !cancelled && motion.matches) delayed(idle, 2400)
     else if (cards.current && !cancelled) cards.spotted(true)
@@ -87,7 +98,10 @@ export function bindPetInput(stage: InputStage) {
     const rect = actor.getBoundingClientRect()
     const x = (e.clientX - rect.left) / rect.width - .5, y = (e.clientY - rect.top) / rect.height
     const cheek = y > .28 && y < .54 && Math.abs(x) > .085 && Math.abs(x) < .31 ? Math.sign(x) : 0
-    lift = { id: e.pointerId, start: { x: e.clientX, y: e.clientY }, feet: stage.feet, moved: false, travel: 0, lastX: e.clientX, cheek }
+    const shoe = shoeAt(x + .5, y)
+    if (shoe) void prepareShoes()
+    lift = { id: e.pointerId, start: { x: e.clientX, y: e.clientY }, feet: stage.feet, moved: false,
+      travel: 0, lastX: e.clientX, cheek, shoe }
     if (keepPlaying) { press = lift; lift = undefined }
     actor.setPointerCapture(e.pointerId)
   }, events)
@@ -101,12 +115,17 @@ export function bindPetInput(stage: InputStage) {
     if (!lift || lift.id !== e.pointerId) return
     e.stopPropagation()
     const dx = (e.clientX - lift.start.x) / stage.field.scale, dy = (e.clientY - lift.start.y) / stage.field.scale
+    const cursor = { x: (e.clientX - stage.field.viewport.left) / stage.field.scale,
+      y: (e.clientY - stage.field.viewport.top) / stage.field.scale }
     if (!lift.moved) {
       if (Math.hypot(dx, dy) < 5) return
       if (cards.current) stop()
       memory.napUntil = 0
       lift.moved = moved = true
-      if (lift.cheek) {
+      if (lift.shoe) {
+        pose('carry', 'carry')
+        shoes = liftByShoe(stage, lift.shoe, cursor)
+      } else if (lift.cheek) {
         actor.dataset.petCheek = lift.cheek < 0 ? 'left' : 'right'
         pose('pinch', 'pinched', 'hearts')
         delayed(() => { if (lift?.moved) pose('squish', 'pinched') }, 690)
@@ -124,6 +143,8 @@ export function bindPetInput(stage: InputStage) {
     const swing = (e.clientX - lift.lastX) / stage.field.scale
     lift.travel += Math.abs(swing)
     lift.lastX = e.clientX
+    if (shoes?.move(cursor)) return
+    carryCaption(actor, stage.field, { x, y })
     const unit = PET_SIZE / stage.field.size
     rig.hold = { dx: dx * unit, dy: dy * unit, cheek: lift.cheek, travel: lift.travel }
     if (!motion.matches) actor.style.setProperty('--pet-swing', Math.max(-17, Math.min(17, swing * .72)) + 'deg')
@@ -180,23 +201,24 @@ export function bindPetInput(stage: InputStage) {
     if (!dx && !dy && e.key !== 'Home') return
     e.preventDefault()
     e.stopPropagation()
+    if (lift || press) return
     if (e.key === 'Home') { action('home'); return }
     leisure.end()
     stop()
     memory.napUntil = 0
-    settle({ x: stage.feet.x + dx * 44, y: stage.feet.y + dy * 44 }, true)
+    settle({ x: stage.feet.x + dx * 44, y: stage.feet.y + dy * 44 }, { cancelled: true })
   }, events)
   document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape' || (!stage.menu && !lift)) return
+    if (e.key !== 'Escape' || (!stage.menu && !lift && !press)) return
     e.stopPropagation()
     e.preventDefault()
-    if (lift) { moved = true; release() }
+    if (lift || press) { moved = true; release() }
     closeMenu()
     actor.focus({ preventScroll: true })
   }, { ...events, capture: true })
   document.addEventListener('pointerdown', e => {
     cancelPat()
-    gestures.reset()
+    resetGestures()
     if (e.target instanceof Node && layer.contains(e.target)) return
     if (e.target instanceof Element && e.target.closest(petPanels)) return
     closeMenu()
@@ -209,7 +231,16 @@ export function bindPetInput(stage: InputStage) {
   }
   document.addEventListener('pointerup', up, { ...events, capture: true })
   document.addEventListener('pointercancel', up, { ...events, capture: true })
-  window.addEventListener('blur', () => { up(); release(); closeMenu() }, events)
+  function interrupt() {
+    resetGestures()
+    cancelPat()
+    if (lift || press) moved = true
+    up()
+    release()
+    closeMenu()
+  }
+  window.addEventListener('blur', interrupt, events)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) interrupt() }, events)
   // Also remember motion inside the chat, including controls that stop
   // propagation. Convert to stage coordinates only when a question arrives.
   const rememberPointer = (e: PointerEvent) => {
@@ -222,6 +253,12 @@ export function bindPetInput(stage: InputStage) {
       const unit = PET_SIZE / stage.field.size
       rig.look = { x: ((e.clientX - stage.field.viewport.left) / stage.field.scale - stage.feet.x) * unit,
         y: ((e.clientY - stage.field.viewport.top) / stage.field.scale - stage.feet.y) * unit + PET_SIZE * .61, at: performance.now() }
+      if (lift || press || outsidePress || stage.chatting || stage.waiting || stage.menu || motion.matches) {
+        circle.reset()
+        return
+      }
+      const direction = circle.sample(rig.look.x, rig.look.y - PET_SIZE * .11, e.timeStamp)
+      if (direction && !napping() && !typing()) stage.twirl(direction)
     }
   }
   host.addEventListener('pointermove', rememberPointer, { ...events, capture: true })
@@ -249,8 +286,8 @@ export function bindPetInput(stage: InputStage) {
     if (gesture === 'stroke' && actor.contains(e.target)) action('pat')
     if (gesture === 'beckon') stage.beckon(pointer, x)
   }, events)
-  host.addEventListener('pointerleave', () => { pointer = undefined; stage.onPointer(); gestures.reset() }, events)
-  motion.addEventListener('change', () => { if (!lift) { stop(); idle() } }, events)
+  host.addEventListener('pointerleave', () => { pointer = undefined; stage.onPointer(); resetGestures() }, events)
+  motion.addEventListener('change', () => { if (lift || press) interrupt(); else { stop(); idle() } }, events)
 
   return {
     get lift() { return !!lift },
@@ -259,7 +296,7 @@ export function bindPetInput(stage: InputStage) {
     get hoverUntil() { return hoverUntil },
     get pointer() { return pointer },
     get lastPointer() { return lastPointer },
-    resetGestures: gestures.reset,
+    resetGestures,
     cancelPat,
     consumeComfort() {
       if (Date.now() < comfortUntil || needsComfort()) {

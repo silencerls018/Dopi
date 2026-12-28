@@ -5,6 +5,8 @@ import { isScriptTextDocument, isSubtitleDocument, isWebDocument, SCRIPT_FILE_EX
 export type CanvasAssistantAttachment = {
   id: string; url: string; fileName: string; contentType: string; kind: 'image' | 'file'; sizeBytes?: number
   source?: { projectId: string; canvasId: string; nodeId: string }
+  /** Only supplied on the previously reviewed design document in the same thread. */
+  designBrief?: string
 }
 /** Doubao's canvas chat receives text tool receipts, unlike the media generation nodes. */
 export function doubaoChatAttachmentError(agent: string | undefined, files: readonly CanvasAssistantAttachment[] = [], message = '') {
@@ -122,7 +124,8 @@ export function preparePriorCanvasDocuments(raw: unknown, projectId: string, can
   return raw.map(item => {
     const file = sanitizeCanvasAttachments([item])[0]
     if (!isCanvasDocument(file) || !canvasAttachmentInScope(file, projectId, canvasId)) throw new Error('聊天文档不属于当前项目或画布')
-    return { ...file, id: 'document-' + crypto.randomUUID() }
+    const brief: unknown = item?.designBrief
+    return { ...file, id: 'document-' + crypto.randomUUID(), ...(validText(brief, 1600) && { designBrief: brief }) }
   })
 }
 

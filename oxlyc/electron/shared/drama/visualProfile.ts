@@ -96,7 +96,9 @@ export function mergeVisualProfile(project: DramaVisualProfile | undefined, loca
   const autoPalette = local?.noPalette || local?.palette || project?.palette || project?.noPalette ? undefined
     : project?.paletteLocked || !project?.fields ? project?.autoPalette : paletteAdvice(project)
   const palette = local?.noPalette ? undefined : local?.palette ?? (project?.noPalette ? undefined : project?.palette ?? autoPalette?.choice)
-  return { ...(Object.keys(fields).length && { fields }), ...(palette && { palette }), ...(autoPalette && { autoPalette }) }
+  const disabled = local?.noPalette || (!local?.palette && project?.noPalette)
+  return { ...(Object.keys(fields).length && { fields }), ...(palette && { palette }), ...(autoPalette && { autoPalette }),
+    ...(disabled && { noPalette: true }) }
 }
 
 export function visualKeyApplies(key: VisualKey, asset: DramaAsset) {
@@ -122,11 +124,11 @@ export function visualWritingContext(project: DramaVisualProfile | undefined, as
 }
 
 export const visualWritingRule = 'visualDesign 是本项目与本项合并的美术参考。仅使用适合当前画面的信息，保留所选写词规则的格式。inference 是可选的推断，不作剧情事实。不可把场景建筑写成人物背景，换装仅按底图和衣物要求，禁止从其他项目带入时代或风格。'
-export const visualSubjectRule = '内置结构化提示词只写可见的主体细节。全剧视觉设定和配色由程序独立组合，不在主体内复述这些通用描述、色号表或摄影参数。'
+export { filmWritingRule as visualSubjectRule } from './filmTemplate'
 
-/** The bundled director is selected through the same binding mechanism as imported Skills. */
+/** A selected writer owns its format, even if it shares a name with a bundled example. */
 export function isVisualWriter(profile?: { mode: string; source: string }) {
-  return !profile || profile.mode === 'builtin' || profile.source === 'cinematic-director'
+  return !profile || profile.mode === 'builtin'
 }
 
 /** Used only by the structured editor. A plain-text template never enters this function. */

@@ -1,3 +1,4 @@
+import { assetText } from './assetText'
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { IconHanger, IconMinus, IconPlus, IconUsers } from '@tabler/icons-react'
 import { dramaCardImage, namedDramaImages } from '../../../electron/shared/drama/imageVersions'
@@ -72,16 +73,16 @@ export function CharacterWardrobeBoard({ groups, visible, doc, selected, filtere
     scroll.addEventListener('wheel', wheel, { passive: false })
     return () => scroll.removeEventListener('wheel', wheel)
   }, [])
-  const zoomControls = <div className="wardrobe-zoom" role="group" aria-label="造型册缩放" title="Ctrl + 滚轮缩放">
-    <button type="button" aria-label="缩小造型册" disabled={zoom <= .7} onClick={() => changeZoom(1 / 1.2)}><IconMinus size={14} /></button>
-    <button type="button" aria-label="重置造型册缩放" onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
-    <button type="button" aria-label="放大造型册" disabled={zoom >= 1.8} onClick={() => changeZoom(1.2)}><IconPlus size={14} /></button>
+  const zoomControls = <div className="wardrobe-zoom" role="group" aria-label={assetText('造型册缩放')} title={assetText('Ctrl + 滚轮缩放')}>
+    <button type="button" aria-label={assetText('缩小造型册')} disabled={zoom <= .7} onClick={() => changeZoom(1 / 1.2)}><IconMinus size={14} /></button>
+    <button type="button" aria-label={assetText('重置造型册缩放')} onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
+    <button type="button" aria-label={assetText('放大造型册')} disabled={zoom >= 1.8} onClick={() => changeZoom(1.2)}><IconPlus size={14} /></button>
   </div>
 
-  return <div className="character-wardrobe" role="region" aria-label="角色造型册" ref={previewRoot}>
+  return <div className="character-wardrobe" role="region" aria-label={assetText('角色造型册')} ref={previewRoot}>
     <div className="wardrobe-layout">
-      {shown.length > 0 && <nav className="wardrobe-index" aria-label="角色索引">
-        <div className="wardrobe-index-heading"><h2><IconUsers size={16} aria-hidden="true" />角色目录</h2><span>造型</span></div>
+      {shown.length > 0 && <nav className="wardrobe-index" aria-label={assetText('角色索引')}>
+        <div className="wardrobe-index-heading"><h2><IconUsers size={16} aria-hidden="true" />{assetText('角色目录')}</h2><span>{assetText('造型')}</span></div>
         <div className="wardrobe-index-list">{shown.map(group =>
           <button key={group.key} type="button" aria-current={current === group.key ? 'true' : undefined}
             onClick={() => jump(group.key)}><span>{group.name}</span><small>{totalLabel(group.looks.length, group.total)}</small></button>
@@ -89,30 +90,30 @@ export function CharacterWardrobeBoard({ groups, visible, doc, selected, filtere
         <div className="wardrobe-index-footer">{zoomControls}</div>
       </nav>}
       {shown.length > 0 && <div className="wardrobe-mobile-bar">
-        <label><IconUsers size={16} aria-hidden="true" /><select aria-label="跳转到角色" value={current} onChange={event => jump(event.target.value)}>
-          {shown.map(group => <option value={group.key} key={group.key}>{group.name} · {totalLabel(group.looks.length, group.total)} 套</option>)}
+        <label><IconUsers size={16} aria-hidden="true" /><select aria-label={assetText('跳转到角色')} value={current} onChange={event => jump(event.target.value)}>
+          {shown.map(group => <option value={group.key} key={group.key}>{group.name} · {totalLabel(group.looks.length, group.total)} {assetText('套')}</option>)}
         </select></label>{zoomControls}
       </div>}
-      <div className="wardrobe-scroll" tabIndex={0} ref={gallery} onScroll={onScroll} aria-label="按角色浏览造型">
+      <div className="wardrobe-scroll" tabIndex={0} ref={gallery} onScroll={onScroll} aria-label={assetText('按角色浏览造型')}>
         {shown.length ? <div className="wardrobe-scale" style={{ '--wardrobe-scale': zoom } as CSSProperties}>
           <div className="wardrobe-groups">
             {shown.map(group => <section key={group.key} id={prefix + group.key} aria-labelledby={prefix + '-name-' + group.key}
               data-character-group={group.key} className="wardrobe-group" data-size={group.looks.length === 1 ? 'one' : group.looks.length === 2 ? 'two' : 'many'}>
               <header className="wardrobe-heading">
                 <h2 id={prefix + '-name-' + group.key}>{group.name}</h2>
-                <span>{totalLabel(group.looks.length, group.total)} 套造型</span>
+                <span>{totalLabel(group.looks.length, group.total)} {assetText('套造型')}</span>
               </header>
               <div className="wardrobe-looks">{group.looks.map(({ asset, episodes }) => {
                 const record = doc.generation[asset.id]
                 const { image, role, label } = dramaCardImage(record)
                 const versionCount = namedDramaImages(asset.name, record).length
                 const status = boardAssetStatus(asset, record, role)
-                const title = asset.variant.trim() || (asset.name !== group.name ? asset.name : '默认造型')
+                const title = asset.variant.trim() || (asset.name !== group.name ? asset.name : assetText('默认造型'))
                 const previewLabel = group.name + ' · ' + title + ' · ' + label
                 return <article id={'drama-card-' + asset.id} key={asset.id} className="wardrobe-look"
                   data-character-look={asset.id} data-selected={asset.id === selected || undefined}>
-                  <button type="button" className="wardrobe-look-open drama-name" aria-label={'查看 ' + asset.name}
-                    title={'查看造型详情 · ' + title} data-drama-preview-src={image?.url} data-drama-preview-label={previewLabel} data-drama-preview-asset={asset.id}
+                  <button type="button" className="wardrobe-look-open drama-name" aria-label={assetText('查看 ') + asset.name}
+                    title={assetText('查看造型详情 · ') + title} data-drama-preview-src={image?.url} data-drama-preview-label={previewLabel} data-drama-preview-asset={asset.id}
                     onClick={() => { onSelect?.(asset.id); onInspect(asset.id) }}>
                     <span className="wardrobe-art" data-empty={!image || undefined}>
                       {image ? <img src={image.url} alt="" loading="lazy" draggable={false} /> : <IconHanger size={34} stroke={1.25} aria-hidden="true" />}
@@ -120,25 +121,25 @@ export function CharacterWardrobeBoard({ groups, visible, doc, selected, filtere
                     <strong>{title}</strong>
                   </button>
                   <div className="wardrobe-status-row">
-                    <span className="wardrobe-status drama-card-status" data-status={status}>{boardStatusNames[status]}</span>
+                    <span className="wardrobe-status drama-card-status" data-status={status}>{assetText(boardStatusNames[status])}</span>
                     {versionCount > 1 && <button type="button" className="wardrobe-versions" onClick={() => onInspect(asset.id, 'versions')}
-                      aria-label={asset.name + ' · 图片版本（' + versionCount + '）'}>图片版本（{versionCount}）</button>}
+                      aria-label={asset.name + assetText(' · 图片版本（') + versionCount + '）'}>{assetText('图片版本（')}{versionCount}）</button>}
                   </div>
                   <div className="wardrobe-appearances">
                     {episodes.length ? episodes.map(({ episode, scenes: appearances }) => <div key={episode ?? ''}>
-                      <small>{episode ? '第' + episode + '集' : '场次'}</small>
+                      <small>{episode ? assetText('第{0}集', episode) : assetText('场次')}</small>
                       {appearances.map(scene => <button type="button" key={scene.id} data-wardrobe-scene={scene.id}
-                        aria-label={'查看场次 ' + scene.id + ' · ' + title} title={scene.id + (scenes.get(scene.id) ? ' · ' + scenes.get(scene.id) : '')}
+                        aria-label={assetText('查看场次 ') + scene.id + ' · ' + title} title={scene.id + (scenes.get(scene.id) ? ' · ' + scenes.get(scene.id) : '')}
                         onClick={() => onScene(scene.id)}>{scene.label}</button>)}
-                    </div>) : <small>未记录场次</small>}
+                    </div>) : <small>{assetText('未记录场次')}</small>}
                   </div>
                 </article>
               })}</div>
             </section>)}
           </div>
         </div> : <div className="wardrobe-empty"><IconUsers size={30} stroke={1.4} aria-hidden="true" />
-          <p role="status">{filtered ? '没有符合筛选条件的角色造型' : '还没有角色造型'}</p>
-          {filtered && <button type="button" onClick={onClearFilters}>清除筛选</button>}
+          <p role="status">{filtered ? assetText('没有符合筛选条件的角色造型') : assetText('还没有角色造型')}</p>
+          {filtered && <button type="button" onClick={onClearFilters}>{assetText('清除筛选')}</button>}
         </div>}
       </div>
     </div>

@@ -29,6 +29,19 @@ const linkedUrls = (prompt: string) => [...prompt.matchAll(/@\[asset:([^\]]+)\]/
 const node = (id: string) => canvas.getState().nodes.find(item => item.id === id)!
 afterEach(() => setCanvasEventSinkForTests(null))
 
+it('renames default drawings with the shot but preserves explicitly named cards', () => {
+  const image = { ...diagram('map', 'v'), title: 'v · 站位图' }
+  canvas.getState().restoreSnapshot({ nodes: [video('v'), image], edges: [], groups: [], selectedNodeIds: [] })
+  canvas.getState().updateNode('v', { title: '镜2 入场（6秒）' })
+  expect(node('map').title).toBe('镜2 入场 · 站位图')
+  canvas.getState().undo()
+  expect(node('map').title).toBe(image.title)
+  expect(node('v').title).toBe('v')
+  canvas.getState().updateNode('map', { title: '前景图' }, { canvasTitleEdit: true })
+  canvas.getState().updateNode('v', { title: '离开' })
+  expect(node('map').title).toBe('前景图')
+})
+
 it.each(['running', 'recoverable', 'locked'] as const)('defers prompt and edges until the %s video becomes writable', condition => {
   const cue = { actors: [{ name: '蓝', color: '蓝色', position: '门边' }] }
   const shot = { ...video('v'), locked: condition === 'locked', status: condition === 'locked' ? 'idle' as const : condition,
@@ -54,6 +67,28 @@ it.each(['running', 'recoverable', 'locked'] as const)('defers prompt and edges 
   const saved = node('v').prompt
   canvas.getState().restoreSnapshot(canvas.getState().readDocumentSnapshot())
   expect(node('v').prompt).toBe(saved)
+})
+
+it('integrates deferred shot positions only once on unlock and preserves later edits on reopening', () => {
+  const cue = {actors:[{name:'宁',color:'红色',position:'门旁',endPosition:'桌边'}]}
+  const prompt = original + '\n[场景与动作连续性]\n开场状态｜门口无人。\n空间与朝向｜镜头朝门。\n动作连续性｜宁推门。\n结束状态｜宁停下。'
+  const shot = {...video('v'), prompt, locked:true}
+  const map = diagram('map','v')
+  map.meta = {...map.meta,shotBlockingDeferredVideoSync:{cue,baseCueLine:null,referenceMentions:true}}
+  canvas.getState().restoreSnapshot({nodes:[shot,map],edges:[],groups:[],selectedNodeIds:[]})
+  expect(node('v').prompt).toBe(prompt)
+  canvas.getState().setNodeLocked('v',false)
+  expect(node('v').prompt).toContain('开场状态｜门口无人。\n空间与朝向｜镜头朝门。按各自出场时点，宁在门旁。')
+  expect(node('v').prompt).toContain('结束状态｜宁停下。宁在桌边。')
+  const changed = node('v').prompt!.replace('宁在桌边','宁在柜旁')
+  canvas.getState().updateNode('v',{prompt:changed})
+  canvas.getState().addNodeResult('map',{...result('ready'),shotBlockingCue:cue})
+  const saved = node('v').prompt!
+  canvas.getState().restoreSnapshot(canvas.getState().readDocumentSnapshot())
+  expect(node('v').prompt).toBe(saved)
+  expect(saved).toContain('宁在柜旁')
+  expect(saved).not.toMatch(/宁在桌边|本镜站位/)
+  expect(saved.match(/红色＝宁/g)).toHaveLength(1)
 })
 
 it.each(['edited','deleted'] as const)('preserves a human-%s cue when a deferred draft becomes writable', change => {
@@ -115,7 +150,7 @@ it('keeps the prompt, primary image selection and replay events in sync across c
   const assertCurrent = (expected:GenerationNodeResult) => {
     const prompt = node(marked.id).prompt!
     expect(linkedUrls(prompt)).toEqual(['https://fixture.test/costume.png', expected.url])
-    expect(prompt).toContain('起止站位图：')
+    expect(prompt).toContain('@[asset:'+encodeURIComponent(expected.url)+'] 这是人物站位参考图（开场与结尾）')
     expect(prompt).toContain('[运镜]\n保留原文')
     expect(node(marked.id).references).toBeUndefined()
     expect(canvas.getState().edges).toEqual([expect.objectContaining({source:'i1',target:marked.id,mode:'character_ref'})])
@@ -219,8 +254,8 @@ it('writes pinned start and completed end mentions with a background delivery an
   const merged = mergeGenerationDelivery(snapshot,delivery)
   const updated = merged.nodes.find(item=>item.id==='N02')!
   expect(linkedUrls(updated.prompt!)).toEqual(['https://fixture.test/costume.png',pinned.url,end.url])
-  expect(updated.prompt).toContain('起始站位图：')
-  expect(updated.prompt).toContain('结束站位图：')
+  expect(updated.prompt).toContain('@[asset:'+encodeURIComponent(pinned.url)+'] 这是人物站位参考图（开场）')
+  expect(updated.prompt).toContain('@[asset:'+encodeURIComponent(end.url)+'] 这是人物站位参考图（结尾）')
   expect(merged.nodes[0].prompt).toBe(original)
   expect(merged.edges).toEqual([
     expect.objectContaining({source:base.id,target:'N02',mode:'character_ref'}),

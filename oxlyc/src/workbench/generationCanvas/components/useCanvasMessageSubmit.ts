@@ -1,3 +1,5 @@
+import { chatText } from '../../../../electron/shared/canvasChatCopy'
+import { activityText } from '../agent/canvasActivityText'
 import React from 'react'
 import i18n from '../../../i18n'
 import { CANVAS_EDITION } from '../../../canvasEdition'
@@ -42,6 +44,7 @@ import { turnPurpose } from '../../../../electron/shared/canvasTurnPurpose'
 import { referencedChatDraft } from '../agent/independentDraft'
 import { assertCanvasReplyDelivered } from '../agent/canvasTaskOutcome'
 import { createCanvasTurnEvidence } from '../agent/canvasTurnEvidence'
+import { canvasFollowupReceipts } from '../agent/canvasFollowupReceipts'
 import type { CanvasTaskAnchor } from '../../../../electron/shared/canvasAssistantQueue'
 import type { usePetReference } from './pet/petChat'
 import { hasFeedbackCardSubject, resolveFeedbackCards } from '../agent/assetFeedbackCards'
@@ -54,7 +57,7 @@ import { useGenerationCanvasStore } from '../store/generationCanvasStore'
 import { useProjectCanvasStore } from '../../project/projectCanvasStore'
 import { useProjectTaskHistoryState } from '../../project/projectTaskHistoryState'
 import type { AttachmentRequest } from './CanvasAttachmentActions'
-import { expandAttachmentAction, scriptNodeAttachment } from '../agent/attachmentActions'
+import { expandAttachmentAction, needsNodeVideo, pinnedAttachment, scriptNodeAttachment } from '../agent/attachmentActions'
 import { isScriptDocumentNode } from '../model/scriptDocument'
 import { canvasSkillName, messageWritingSkill } from '../agent/messageWritingSkill'
 import type { useDoubaoCanvasAccountSwitch } from './useDoubaoCanvasAccountSwitch'
@@ -121,7 +124,7 @@ export function useCanvasMessageSubmit({
     canvasChoice: CanvasChoiceReply | undefined = retry?.canvasChoice ?? queued?.canvasChoice,
     draftTarget?: Pick<CanvasQueuedMessage, 'independent' | 'operationCanvasId' | 'pinnedNodeId' | 'pinnedWireSide' | 'pinnedReferenceId' | 'selectedNodeIds'> & Partial<AttachmentRequest>): boolean {
     const action = queued?.attachmentAction ?? retry?.attachmentAction ?? draftTarget?.attachmentAction
-    const direct = !!draftTarget?.attachmentAction
+    const direct = !!(draftTarget?.attachmentAction || draftTarget?.attachments?.length)
     const { text: body, shot } = typeof request === 'string' ? { text: request, shot: retry?.blockingShotTarget } : request
     const canvasId = queued?.canvasId ?? panelCanvasId
     if (readConnection().turn || (queued ? !canSendQueued(queued) : paused || (fromDraft && files.blocked))) return false
@@ -131,7 +134,7 @@ export function useCanvasMessageSubmit({
     const thread = listThreads(projectId, 'generation', Date.now(), roleId).find(thread => thread.id === activeThreadId)
     if (!thread || !activeThreadId) return false
     if (retry?.canvasRequest && retry.canvasRequest.canvasId !== canvasId) {
-      setQueueError('请回到原画布重发这条消息。')
+      setQueueError(chatText('请回到原画布重发这条消息。', 'Return to the original canvas to resend this message.'))
       return false
     }
     const expectedDoubaoAccount = doubao ? currentAccount(queued?.id) : undefined
@@ -149,7 +152,7 @@ export function useCanvasMessageSubmit({
     const api = queued ? queued.hermesModel : hermesModel
     const directVendorKey = apiMode ? api?.vendorKey : undefined
     if (directVendorKey && retry?.canvasRequest?.directVendorKey && retry.canvasRequest.directVendorKey !== directVendorKey) {
-      setQueueError('此消息使用了其他 API 服务，请切回原服务重试，或新写一条消息。')
+      setQueueError(chatText('此消息使用了其他 API 服务，请切回原服务重试，或新写一条消息。', 'This message used another API. Switch back to retry or write a new message.'))
       return false
     }
     const context = doubao && !thread.doubaoAccountKey ? [] : conversationContext(history.slice(0, userMessageIndex), body, directVendorKey)
@@ -159,6 +162,7 @@ export function useCanvasMessageSubmit({
       operationCanvasId: queued?.operationCanvasId ?? retry?.canvasRequest?.operationCanvasId ?? draftTarget?.operationCanvasId,
       history: context,
       enabled: queued?.independent ?? draftTarget?.independent ?? retry?.canvasRequest?.independent,
+      linked: !!(queued?.pinnedNodeId || draftTarget?.pinnedNodeId || retry?.canvasRequest?.pinnedNodeId),
       hasSelection: !!(queued?.pinnedNodeId || draftTarget?.pinnedNodeId || retry?.canvasRequest?.pinnedNodeId ||
         (queued?.selectedNodeIds ?? draftTarget?.selectedNodeIds ?? retry?.retrySelectedNodeIds ?? canvas.selectedNodeIds).length),
       fresh: !!(queued ? queued.attachments?.length : retry ? retry.attachments?.length : files.availableCount),
@@ -170,7 +174,7 @@ export function useCanvasMessageSubmit({
     }
     const skipCurrent = !!(independent || operationCanvasId)
     if (independent && independent.instruction.length > 256_000) {
-      const error = '原稿和要求合并后过长，请拆开后重发。'
+      const error = chatText('原稿和要求合并后过长，请拆开后重发。', 'The draft and instructions are too long together. Split them and resend.')
       if (queued) holdQueued(error, queued.id)
       else setQueueError(error)
       return !!queued
@@ -186,13 +190,13 @@ export function useCanvasMessageSubmit({
     const pin = pinnedNodeId ? nodes.find(node => node.id === pinnedNodeId) : undefined
     let attachments: ReturnType<typeof sanitizeCanvasAttachments> = []
     try {
-      if (retry?.nativeSkill && !availableSkills.some(skill => skill.id === retry.nativeSkill!.id)) throw new Error('原消息使用的 Skill 当前不可用，请重新选择后发送。')
+      if (retry?.nativeSkill && !availableSkills.some(skill => skill.id === retry.nativeSkill!.id)) throw new Error(chatText('原消息使用的 Skill 当前不可用，请重新选择后发送。', 'The previous skill is unavailable. Choose another before sending.'))
       attachments = sanitizeCanvasAttachments(queued ? queued.attachments : retry ? retry.attachments : direct ? draftTarget?.attachments : fromDraft ? files.snapshot() : [])
       if (pin && isScriptDocumentNode(pin) && !attachments.some(file => file.source?.nodeId === pin.id))
         attachments = sanitizeCanvasAttachments([...attachments, scriptNodeAttachment(pin, projectId, canvasId)])
       const attachmentError = doubaoChatAttachmentError(native ? agent : undefined, attachments, body)
       if (attachmentError) throw new Error(attachmentError)
-      if (attachments.some(item => item.source && (item.source.projectId !== projectId || item.source.canvasId !== canvasId))) throw new Error('节点附件不属于当前画布，请重新添加。')
+      if (attachments.some(item => item.source && (item.source.projectId !== projectId || item.source.canvasId !== canvasId))) throw new Error(chatText('节点附件不属于当前画布，请重新添加。', 'These node attachments are from a different canvas. Add them again.'))
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
       if (mounted.current && visible) setQueueError(reason)
@@ -203,13 +207,13 @@ export function useCanvasMessageSubmit({
     const text = body.trim() ? body : '请查看这些附件。'
     const threadId = activeThreadId
     if (shot && !canRequestShot(shot, canvasId, canvas.nodes)) {
-      setQueueError('请回到原画布，确认目标视频节点已解锁并保留镜头内容。')
+      setQueueError(chatText('请回到原画布，确认目标视频节点已解锁并保留镜头内容。', 'Return to the original canvas. Check that the target video node is unlocked and still has its shot content.'))
       return false
     }
     const failedReply = native && agent === 'codex' && retry ? latestCanvasWriterFailure(history, retry.id) : undefined
     const attachedNodes = new Set(attachments.flatMap(item => item.source ? [item.source.nodeId] : []))
     if (pinnedNodeId && !pin) {
-      const reason = '引用的节点已经移除，请重新选择。'
+      const reason = chatText('引用的节点已经移除，请重新选择。', 'The referenced node was removed. Select another.')
       if (queued) holdQueued(reason, queued.id)
       else setQueueError(reason)
       return !!queued
@@ -218,7 +222,7 @@ export function useCanvasMessageSubmit({
       : retry ? history[userMessageIndex + 1]?.retrySelectedNodeIds ?? (retry.canvasRequest?.revisionNodeId ? [retry.canvasRequest.revisionNodeId] : []) : draftTarget?.selectedNodeIds ?? canvas.selectedNodeIds
     const availableNodeIds = (retry || queued) && selectionIds.length && new Set(nodes.map(n => n.id))
     if (availableNodeIds && selectionIds.some(id => !availableNodeIds.has(id))) {
-      const reason = '原消息引用的节点已移除，请重新指定。'
+      const reason = chatText('原消息引用的节点已移除，请重新指定。', 'A node referenced by the original message was removed. Select another.')
       if (queued) holdQueued(reason, queued.id)
       else setQueueError(reason)
       return !!queued
@@ -243,7 +247,7 @@ export function useCanvasMessageSubmit({
     if (action) {
       try {
         if (action === 'reverse' && native && (agent === 'doubao' || agent === 'doubaocli'))
-          throw new Error('当前豆包画布连接无法读取图片，请切换到支持识图的助手后再反推。')
+          throw new Error(chatText('当前豆包画布连接无法读取图片，请切换到支持识图的助手后再反推。', 'This Doubao connection cannot read images. Switch to a vision-capable assistant before extracting a prompt.'))
         instruction = expandAttachmentAction(action, attachments, stored?.nodes ?? canvas.nodes, selectedSkill && canvasSkillName(selectedSkill))
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error)
@@ -317,6 +321,7 @@ export function useCanvasMessageSubmit({
     const replyIds = new Set<string>([replyId])
     const skillSnapshot = selection
     const update = (updater: Parameters<typeof updateRoleConversationMessages>[3]) => updateRoleConversationMessages('generation', roleId, threadId, updater, projectId)
+    const receipts = !native && !apiMode ? canvasFollowupReceipts(projectId, roleId, threadId, update) : undefined
     const remember = (task: CanvasTaskAnchor) => update(rows => rows.map(row => row.id === userId && row.canvasRequest?.canvasId === canvasId
       ? { ...row, canvasRequest: { ...row.canvasRequest, task } } : row))
     let cancelled = false, accepted = false
@@ -337,12 +342,12 @@ export function useCanvasMessageSubmit({
       turnSelection: undefined as CanvasAssistantTurn['turnSelection'],
       assetFeedbackNodeId: referenceNode?.id,
       async stopForScopeChange() {
-        if (cancelled || !cancelProvider) throw new Error('当前回复状态已变化，请重新发送')
+        if (cancelled || !cancelProvider) throw new Error(chatText('当前回复状态已变化，请重新发送', 'Reply status changed. Send again.'))
         const finished = new Promise<void>(resolve => { finishHandover = resolve })
         turn.cancel(undefined, true)
         await finished
         await hostRelease
-        if (!continueHandover) throw new Error('已停止自动续发，消息仍保留在队列')
+        if (!continueHandover) throw new Error(chatText('已停止自动续发，消息仍保留在队列', 'Automatic follow-up stopped. Your message is still queued.'))
       },
       cancel(reason?: string, waitForRelease = false) {
         if (cancelled) { if (!waitForRelease) continueHandover = false; return }
@@ -351,36 +356,46 @@ export function useCanvasMessageSubmit({
         cancelled = true
         if (reason) update(current => current.map(message => message.id === replyId
           ? applyCanvasChatActivity(message, { id: 'stop-' + replyId, kind: 'notice', toolName: 'canvas.turn',
-            label: '停止原因', message: reason, status: 'cancelled' }, { projectId, canvasId }) : message))
-        updateCanvasAssistantTurn(turn, { status: '正在停止…', steer: null })
+            label: chatText('停止原因', 'Stop reason'), message: reason, status: 'cancelled' }, { projectId, canvasId }) : message))
+        updateCanvasAssistantTurn(turn, { status: chatText('正在停止…', 'Stopping…'), steer: null })
         if (waitForRelease) hostRelease = Promise.resolve(cancelProvider?.(true))
         else void cancelProvider?.()
-      }, prepareFollowup(row: CanvasQueuedMessage) {
+      }, prepareFollowup(row: CanvasQueuedMessage, interrupted = false) {
       publisher.flush()
       const originalId = replyId, boundaryPrefix = fullContent, original = canvasToolReply(canvasReplySegment(fullContent, previousContent))
       const advance = evidence.prepare(row.text)
       if (!original.unfinished) original.text = evidence.verify(original.text)
       return () => {
+        receipts?.check(row.id)
         publisher.flush()
-        advance()
+        const restoreEvidence = advance(), priorContent = previousContent
         const segment = canvasToolReply(canvasReplySegment(fullContent, boundaryPrefix), completionStatus === 'pending')
         const content = completionStatus === 'done' ? evidence.verify(segment.text) : segment.text
         const nextReplyId = crypto.randomUUID()
         const followupId = thread.messages.some(message => message.id === row.id) ? crypto.randomUUID() : row.id
         update(current => current.flatMap(message => message.id !== originalId ? [message] : [
-          { ...message, content: original.unfinished ? incompleteReplyText(original.text, !!independent) : original.text, status: original.unfinished ? 'error' as const : 'done' as const },
+          interrupted ? { ...settleCanvasChatActivities(message, 'cancelled'), content: original.text, status: 'cancelled' as const }
+            : { ...message, content: original.unfinished ? incompleteReplyText(original.text, !!independent) : original.text, status: original.unfinished ? 'error' as const : 'done' as const },
           { id: followupId, role: 'user' as const, content: row.text, createdAt: Date.now(),
             canvasRequest: { canvasId, pinnedNodeId: row.pinnedNodeId, pinnedReferenceId: row.pinnedReferenceId, wireSide: row.pinnedWireSide },
             ...(row.canvasChoice && { canvasChoice: row.canvasChoice }) },
           { id: nextReplyId, role: 'assistant' as const, content, status: completionStatus, ...(truncated && { truncated }), createdAt: Date.now() },
         ]))
         replyId = nextReplyId; previousContent = boundaryPrefix; replyIds.add(nextReplyId)
+        receipts?.accepted({ row, user: followupId, reply: nextReplyId, original: originalId, rollback() {
+          publisher.flush()
+          restoreEvidence()
+          replyIds.delete(nextReplyId)
+          replyId = originalId
+          previousContent = priorContent
+          if (visible) trackPetTurn(turn.scope, originalId)
+        } })
         // The final reply can precede the acknowledgement. Recheck after the caller removes the queued row.
         if (releaseOnCompletion) queueMicrotask(() => releaseReference?.(replyIds))
         if (visible) trackPetTurn(turn.scope, nextReplyId)
       }
     } }
-    const finish = startCanvasAssistantTurn(turn, apiMode ? '正在连接 Dopi API…' : native ? `正在连接 ${agentName}…` : '')
+    const finish = startCanvasAssistantTurn(turn, apiMode ? chatText('正在连接 Dopi API…', 'Connecting to Dopi API…') : native ? chatText('正在连接 {1}…', 'Connecting to {1}…', agentName) : '')
     if (!finish) return false
     if (visible) trackPetTurn(turn.scope, replyId)
     if (expectedDoubaoAccount && !thread.doubaoAccountKey && !thread.messages.length && !thread.canvasQueue?.length) {
@@ -428,7 +443,7 @@ export function useCanvasMessageSubmit({
       if (cancelled) return
       activity = captureCanvasResults(activity, { projectId, canvasId })
       if (activity.toolName === 'canvas.stalled' && activity.status === 'error') {
-        turn.cancel(activity.message || '已停止重复尝试，请核对当前进度。')
+        turn.cancel(activity.message || chatText('已停止重复尝试，请核对当前进度。', 'Repeated attempts stopped. Check the current progress.'))
         return
       }
       evidence.record(activity)
@@ -453,7 +468,7 @@ export function useCanvasMessageSubmit({
             }, error => {
               if (cancelled || replyIds.size !== 1) return
               showActivity({ ...activity, kind: 'notice', status: 'error', question: undefined,
-                label: '未能核对资产卡，未写入', message: error instanceof Error ? error.message : String(error) })
+                label: chatText('未能核对资产卡，未写入', 'Asset card not verified. Nothing was saved.'), message: error instanceof Error ? error.message : String(error) })
             })
             return
           }
@@ -474,7 +489,7 @@ export function useCanvasMessageSubmit({
       const approved = !independent && event.kind === 'canvas' && !cancelled && readConnection().turn === turn && (legacyRead || !turn.assetFeedback && !askedDirection)
       void event.confirm(approved).catch(error => {
         if (!approved || cancelled) return
-        turn.cancel('执行授权未送达：' + (error instanceof Error ? error.message : String(error)))
+        turn.cancel(chatText('执行授权未送达：', 'Authorization could not be delivered: ') + (error instanceof Error ? error.message : String(error)))
       })
     }
     const restoreUnsentDraft = () => {
@@ -490,7 +505,7 @@ export function useCanvasMessageSubmit({
       }
       if (plan?.local) {
         onAccepted()
-        onStatus('正在核对本轮任务…')
+        onStatus(chatText('正在核对本轮任务…', 'Checking this task…'))
         return { text: await plan.local({ remember, report: onCanvasActivity, cancelled: () => cancelled }) }
       }
       if (plan?.revision) remember(plan.revision)
@@ -498,16 +513,28 @@ export function useCanvasMessageSubmit({
       if (queued?.nativeSkill && !LEGACY_NATIVE_CANVAS_SKILL_IDS.some(id => id === queued.nativeSkill!.id)) {
         const skills = await bridge?.skills?.() ?? availableSkills
         if (!skills.some(skill => skill.id === queued.nativeSkill!.id))
-          throw new Error('这条排队消息的 Skill 已删除或不可用。请重新选择 Skill 后再发送。')
+          throw new Error(chatText('这条排队消息的 Skill 已删除或不可用。请重新选择 Skill 后再发送。', 'The queued skill is missing or unavailable. Select a skill again before sending.'))
       }
       if (cancelled) return { text: '' }
       let feedbackMode = initialMode
       // The image stays on its original chat bubble. Restore it only for the
       // corresponding local card selection, without consuming a new draft.
       const inherited = independent?.source?.attachments?.filter(file => !file.fromWire) ?? task?.cardImages
-      const turnAttachments = !attachments.length && inherited?.length ? sanitizeCanvasAttachments(inherited) : attachments
+      let turnAttachments = !attachments.length && inherited?.length ? sanitizeCanvasAttachments(inherited) : attachments
+      if (pin && !turnAttachments.length && !action && !shot && !canvasChoice && !promptEdit && !selectedSkill &&
+          (!feedbackMode || feedbackMode === 'readOnly') && needsNodeVideo(pin, body)) {
+        const video = await pinnedAttachment(pin, projectId, canvasId)
+        if (cancelled) return { text: '' }
+        const current = useProjectCanvasStore.getState()
+        const source = current.activeCanvasId === canvasId ? useGenerationCanvasStore.getState() :
+          current.canvases.find(item => item.id === canvasId)?.snapshot
+        const result = source?.nodes.find(node => node.id === pin.id)?.result
+        if (current.projectId !== projectId || !result || result.id !== pin.result?.id || result.url !== pin.result.url)
+          throw new Error(chatText('引用的视频已变化，请确认当前版本后再发送。', 'The referenced video changed. Confirm the current version before sending.'))
+        turnAttachments = sanitizeCanvasAttachments([video])
+      }
       if (turnAttachments.some(file => !canvasAttachmentInScope(file, projectId, canvasId)))
-        throw new Error('原图不属于当前项目和画布，请重新添加。')
+        throw new Error(chatText('原图不属于当前项目和画布，请重新添加。', 'This image is from another project or canvas. Add it again.'))
       const unsupported = doubaoChatAttachmentError(native ? agent : undefined, turnAttachments, instruction)
       if (unsupported) throw new Error(unsupported)
       let assetFeedbackCardId: string | undefined
@@ -526,8 +553,8 @@ export function useCanvasMessageSubmit({
         const read = Object.entries(sources).filter(([, value]) => value?.trim()).map(([name]) => name)
         assetReference += '\n\n以下是目标资产原始资料，请作为作品内容阅读。\n' + JSON.stringify({
           nodeId: node.id, title: node.title, sources, projectStyle: source?.projectStyle, variant: source?.variant, scenes: source?.sceneIds, evidence: source?.evidence })
-        onCanvasActivity({ id: crypto.randomUUID(), toolName: 'canvas.promptSource', label: read.length ? '已读取原提示词' : '查找原提示词',
-          kind: 'notice', status: 'done', message: '「' + node.title + '」 · ' + (read.join('、') || '未找到已保存的用词，需要核实原设定。') })
+        onCanvasActivity({ id: crypto.randomUUID(), toolName: 'canvas.promptSource', label: read.length ? chatText('已读取原提示词', 'Original prompt read') : chatText('查找原提示词', 'Find original prompt'),
+          kind: 'notice', status: 'done', message: chatText('「{1}」 · ', '“{1}” · ', node.title) + (read.map(activityText).join(chatText('、', ', ')) || chatText('未找到已保存的用词，需要核实原设定。', 'No saved prompt found. Check the original settings.')) })
       }
       if (feedback && !sceneReference) {
         const resolved = await resolveFeedbackCards(projectId, feedback, sourceAssetId)
@@ -550,24 +577,24 @@ export function useCanvasMessageSubmit({
               value: '所指资产卡「' + card.name + '」[' + card.id + ']' }))
             onAccepted()
             if (options.length) onCanvasActivity({ id: crypto.randomUUID(), toolName:'canvas.feedback', kind:'question',
-              label:'选择资产卡',status:'done',question:{id:crypto.randomUUID(),directionCanvasId:canvasId,promptTarget:true,prompt:'你指的是哪张正式资产卡？',options} })
-            onCanvasActivity({id:crypto.randomUUID(),toolName:'canvas.feedbackCard',label:'等待确认资产卡',status:'done',feedbackCanvasId:canvasId,
+              label:chatText('选择资产卡', 'Choose asset card'),status:'done',question:{id:crypto.randomUUID(),directionCanvasId:canvasId,promptTarget:true,prompt:'你指的是哪张正式资产卡？',options} })
+            onCanvasActivity({id:crypto.randomUUID(),toolName:'canvas.feedbackCard',label:chatText('等待确认资产卡', 'Waiting for asset card confirmation'),status:'done',feedbackCanvasId:canvasId,
               ...(resolved.directory.length && { cardNameRequested: true as const })})
-            if (!resolved.directory.length) return { text: '当前项目的全剧资产库没有在用的资产卡。' }
-            if (missed) return { text: '当前全剧资产库没有匹配的资产卡。请回复“我选”加卡名，或检查卡片是否已归档。' }
-            if (!options.length) return { text: '有 ' + candidates.length + ' 张可能的资产卡。请回复“我选”加卡名，也可以附上类别或版本。' }
-            return { text: resolved.mode === 'cardGenerate' ? '请选择要参考的资产卡。选好后将用原图生成一张候选图，保留原定稿。'
-              : '请选择目标资产卡，也可以补充卡名或版本。' }
+            if (!resolved.directory.length) return { text: chatText('当前项目的全剧资产库没有在用的资产卡。', 'This project has no active asset cards.') }
+            if (missed) return { text: chatText('当前全剧资产库没有匹配的资产卡。请回复“我选”加卡名，或检查卡片是否已归档。', 'No matching cards. Reply with the full card name or check archived cards.') }
+            if (!options.length) return { text: chatText('有 {1} 张可能的资产卡。请回复“我选”加卡名，也可以附上类别或版本。', 'Possible matches: {1}. Reply with the full card name and optionally the category or version.', candidates.length) }
+            return { text: resolved.mode === 'cardGenerate' ? chatText('请选择要参考的资产卡。选好后将用原图生成一张候选图，保留原定稿。', 'Choose a reference card to create a candidate from the original image. The approved image will be kept.')
+              : chatText('请选择目标资产卡，也可以补充卡名或版本。', 'Choose the target asset card or specify its name or version.') }
           }
           const card = resolved.cards[0]
           turn.assetFeedback = feedbackMode = resolved.mode
           turn.assetCard = {id:card.id, directory:resolved.directory}
           assetFeedbackCardId = card.id
-          onCanvasActivity({id: crypto.randomUUID(), toolName:'canvas.feedbackCard', label:'定位资产卡', feedbackCanvasId:canvasId,
-            status:'done', message:'全剧资产库 · '+card.name})
+          onCanvasActivity({id: crypto.randomUUID(), toolName:'canvas.feedbackCard', label:chatText('定位资产卡', 'Locate asset card'), feedbackCanvasId:canvasId,
+            status:'done', message:chatText('全剧资产库 · ', 'Project asset library · ')+card.name})
           const prompt = assetCardPrompt(card)
           if (resolved.mode === 'cardGenerate' && (turnAttachments.length !== 1 || turnAttachments[0].kind !== 'image'))
-            throw new Error('本次图生图需要一张明确的底图。请附上一张图片并说明要调整的资产和生成要求。')
+            throw new Error(chatText('本次图生图需要一张明确的底图。请附上一张图片并说明要调整的资产和生成要求。', 'Attach one reference image and specify the asset and changes you want.'))
           if (resolved.mode === 'cardGenerate')
             cardDelivery = cardImageDelivery({ projectId, canvasId, card, base: turnAttachments[0] }, onCanvasActivity,
               (nodeId, resultId, mediaKey) => remember({ stage: 'generated', nodeId, resultId, mediaKey, sourceId: task?.parentUserId ?? userId,
@@ -588,7 +615,7 @@ export function useCanvasMessageSubmit({
           if (cancelled) return { text: '' }
           if (delivery) {
             onCanvasActivity({ id: crypto.randomUUID(), toolName: 'canvas.scriptBoards', kind: 'notice', status: 'done',
-              label: '场次画布已就绪', message: delivery.message })
+              label: chatText('场次画布已就绪', 'Scene canvases ready'), message: delivery.message })
             if (delivery.instruction) {
               if (action) instruction = expandAttachmentAction(action, attachments, nodes, selectedSkill && canvasSkillName(selectedSkill), true)
               instruction = instruction + '\n\n' + delivery.instruction
@@ -602,17 +629,17 @@ export function useCanvasMessageSubmit({
           ...(operationCanvasId && { operationCanvasId }),
           ...(delivery?.instruction && { scriptRouting: { kind: delivery.work === 'storyboard' ? 'image' : 'video',
             targets: delivery.targets.map(({ code, id }) => ({ code, id })) } }) })
-        if (operationCanvasId && !canvasTurnToken) throw new Error('本次没有执行。当前版本不能指定上一张画布，请先切回目标画布再发送。')
+        if (operationCanvasId && !canvasTurnToken) throw new Error(chatText('本次没有执行。当前版本不能指定上一张画布，请先切回目标画布再发送。', 'No action taken. This version cannot target the previous canvas. Switch back before sending.'))
       } catch (error) {
         restoreUnsentDraft()
         const reason = (error instanceof Error ? error.message : String(error))
           .replace(/^Error invoking remote method 'oxlyc:native-canvas:reserve-turn':\s*(?:Error:\s*)?/, '')
-        throw new Error(reason || '画布助手未能启动，请重新打开原项目后重发。', { cause: error })
+        throw new Error(reason || chatText('画布助手未能启动，请重新打开原项目后重发。', 'The canvas assistant could not start. Reopen the original project and resend.'), { cause: error })
       }
       if (cancelled) return { text: '' }
       const currentProject = useProjectCanvasStore.getState()
       if (!canvasTurnToken && (getDesktopActiveProjectId() !== projectId || currentProject.projectId !== projectId || currentProject.activeCanvasId !== canvasId))
-        throw new Error('原画布已切换，当前桌面版本无法在后台发送。')
+        throw new Error(chatText('原画布已切换，当前桌面版本无法在后台发送。', 'Canvas changed. This desktop version cannot send in the background.'))
       const sourceSelection = recall || assetFeedbackCardId || feedback?.source === 'chat' ? [] : promptEdit ? [promptEdit.nodeId]
         : feedback?.source === 'canvas' ? (feedback.target ? [feedback.target.id] : []) : selectedNodeIds
       const focus = !sceneReference && !shot && !recall && !assetFeedbackCardId && sourceSelection.length
@@ -627,7 +654,7 @@ export function useCanvasMessageSubmit({
         feedbackMode && feedbackMode !== 'independent' && feedbackMode !== 'readOnly' ? [] : apiMode || independent ? context : priorHistory
       const previousDialogue = !apiMode && (native || independent)
         ? canvasDialogue(replay, canvasId, !!independent, 8000, 3) : undefined
-      if (apiMode && (!api || !bridge?.directApi || !canvasTurnToken)) throw new Error('请在画布助手里选择可用的 Dopi API 模型。')
+      if (apiMode && (!api || !bridge?.directApi || !canvasTurnToken)) throw new Error(chatText('请在画布助手里选择可用的 Dopi API 模型。', 'Select an available Dopi API model in the canvas assistant.'))
       if (!snapshot) return sendNativeCanvasMessage({ projectId, canvasId, threadId, canvasTurnToken, chatDraft, expectedDoubaoAccount, message: instruction, clarification, promptEdit, assetReference, assetFeedback: feedbackMode, assetFeedbackCardId,
         ...(apiMode && api ? { model: api.modelKey, directApi: { vendorKey: api.vendorKey, modelKey: api.modelKey,
           history: directCanvasHistory(replay, canvasId, !!independent, api.vendorKey) } }
@@ -646,6 +673,7 @@ export function useCanvasMessageSubmit({
         canvasFocus: focus, previousDialogue,
         attachments: turnAttachments, priorDocuments, sceneReference,
         canvasTextApi: queued?.hermesModel || hermesModel,
+        onSteerPending: receipts?.pending,
         canvasSkillId: selectedSkill?.id,
         roleId: CANVAS_ASSISTANT_ID, mode: 'agent', sessionKey: assistantSessionKey({ area: 'generation', roleId: CANVAS_ASSISTANT_ID, projectId, threadId }), onContent, onCancelReady, onCanvasActivity, onStatus, onSteerReady, onAccepted,
         onToolCall: event => {
@@ -655,7 +683,7 @@ export function useCanvasMessageSubmit({
             void event.confirm({ ok: false, denied: true, message: '原画布已切换，旧版画布工具未执行。' }).catch(() => {})
             return
           }
-          onApproval({ id: event.toolCallId, kind: 'canvas', description: String((event.args as Record<string, unknown> | undefined)?.description || (event.args as Record<string, unknown> | undefined)?.message || '请确认是否允许这次画布操作。'),
+          onApproval({ id: event.toolCallId, kind: 'canvas', description: String((event.args as Record<string, unknown> | undefined)?.description || (event.args as Record<string, unknown> | undefined)?.message || chatText('请确认是否允许这次画布操作。', 'Allow this canvas action?')),
             confirm: async approved => { await event.confirm({ ok: approved, ...(approved ? {} : { message: '用户取消' }) }) } }, event.toolName === 'read_canvas_state')
         },
       })
@@ -679,7 +707,7 @@ export function useCanvasMessageSubmit({
       if (outcome === 'done' && cardDelivery && !cardDelivery.pending() && !askedDirection) {
         reply.text = cardDelivery.unverifiedReply(reply.text)
         onCanvasActivity({ id: crypto.randomUUID(), toolName: 'canvas.feedbackCard', kind: 'notice', status: 'error',
-          label: '未确认出图', message: '暂无可核实的图片结果。' })
+          label: chatText('未确认出图', 'Image unconfirmed'), message: chatText('暂无可核实的图片结果。', 'No image result could be verified.') })
       }
       if (!independent && outcome === 'done' && !plan?.local && !recall && !askedDirection &&
           (!cardDelivery || cardDelivery.pending())) {
@@ -687,11 +715,11 @@ export function useCanvasMessageSubmit({
       }
       if (delivery && outcome === 'done' && replyIds.size === 1 && !askedDirection)
         reply.text = scriptDeliveryReply(projectId, delivery, reply.text)
-      const reminder = plan?.publicationDeferred && outcome === 'done' ? '\n\n本轮未入库。需要保存时请单独发送“把这张图加入资产库”。' : ''
-      if (outcome === 'error') pauseChatQueue(projectId, roleId, threadId, '上一条回复未完成，队列已暂停。')
-      if (queued && cancelled && !accepted) holdQueued('发送未确认，请核对聊天记录后再决定是否重发。', queued.id)
+      const reminder = plan?.publicationDeferred && outcome === 'done' ? chatText('\n\n本轮未入库。需要保存时请单独发送“把这张图加入资产库”。', '\n\nThis image was not added to the library. Send a separate request to save it.') : ''
+      if (outcome === 'error') pauseChatQueue(projectId, roleId, threadId, chatText('上一条回复未完成，队列已暂停。', 'The previous reply was incomplete. Queue paused.'))
+      if (queued && cancelled && !accepted) holdQueued(chatText('发送未确认，请核对聊天记录后再决定是否重发。', 'Delivery unconfirmed. Check chat history before resending.'), queued.id)
       else if (queued) removeQueued(queued.id)
-      if (cancelled && !finishHandover) pauseChatQueue(projectId, roleId, threadId, '当前回复已停止，点击立刻发送继续。')
+      if (cancelled && !finishHandover) pauseChatQueue(projectId, roleId, threadId, chatText('当前回复已停止，点击立即发送继续。', 'Reply stopped. Select Send now to continue.'))
       update(current => current.map(message => message.id === replyId ? { ...settleCanvasChatActivities(message, outcome),
         content: outcome === 'error' && !truncated ? incompleteReplyText(reply.text, !!independent) : (reply.text || message.content) + reminder,
         status: outcome, usage: response.usage, ...(truncated && { truncated }) }
@@ -705,8 +733,8 @@ export function useCanvasMessageSubmit({
       const reason = error instanceof Error ? error.message : String(error)
       const retrySelection = !cancelled && (!accepted || !pinnedNodeId || native && agent === 'codex' && canvasWriterConflictMessage(reason))
         ? selectedNodeIds.filter(id => !attachedNodes.has(id)) : []
-      if (queued) holdQueued('发送未完成，请核对聊天记录后再决定是否重发。', queued.id)
-      if (!finishHandover) pauseChatQueue(projectId, roleId, threadId, cancelled ? '当前回复已停止，点击立刻发送继续。' : '上一条回复出错，队列已暂停。')
+      if (queued) holdQueued(chatText('发送未完成，请核对聊天记录后再决定是否重发。', 'Delivery incomplete. Check chat history before resending.'), queued.id)
+      if (!finishHandover) pauseChatQueue(projectId, roleId, threadId, cancelled ? chatText('当前回复已停止，点击立即发送继续。', 'Reply stopped. Select Send now to continue.') : chatText('上一条回复出错，队列已暂停。', 'The previous reply failed. Queue paused.'))
       update(current => current.map(message => message.id === replyId ? { ...settleCanvasChatActivities(message, cancelled ? 'cancelled' : 'error'), content: cancelled ? message.content : message.content + (message.content ? '\n\n' : '') + reason, status: cancelled ? 'cancelled' : 'error',
         ...(retrySelection.length && { retrySelectedNodeIds: retrySelection }) }
         : replyIds.has(message.id) ? settleCanvasChatActivities(message, cancelled ? 'cancelled' : 'error') : message))

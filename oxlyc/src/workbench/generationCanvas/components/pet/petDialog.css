@@ -52,20 +52,18 @@
   scrollbar-width: thin;
   max-height: inherit;
 }
+[data-pet-chat][data-pet-skill] { --pet-chip-height: 34px; }
 .pet-dialog[data-history="true"] .canvas-assistant__conversation {
   flex: 1 12 auto;
-  min-height: clamp(30px, var(--pet-fit) - 170px, 96px);
+  min-height: clamp(30px, var(--pet-fit) - 170px - var(--pet-chip-height, 0px), 96px);
 }
 .pet-dialog[data-history="true"]:is([data-pet-attachment], :has(.canvas-assistant__queue)) .canvas-assistant__conversation {
-  min-height: clamp(20px, var(--pet-fit) - 260px, 96px);
+  min-height: clamp(20px, var(--pet-fit) - 260px - var(--pet-chip-height, 0px), 96px);
 }
 .pet-dialog:has([data-pet-picker]) .pet-dialog__surface { min-height: min(300px, var(--pet-fit, 300px)); }
 [data-pet-chat] .pet-dialog__surface, [data-pet-picker] {
   background: linear-gradient(145deg, var(--pet-tone), var(--oxlyc-studio-surface) 65%);
   box-shadow: inset 0 1px 0 #ffffff0e;
-}
-[data-pet-chat] .pet-dialog__surface:has(textarea:focus) {
-  border-color: color-mix(in srgb, var(--pet-edge) 68%, var(--oxlyc-studio-accent));
 }
 .pet-dialog[data-history="false"] .canvas-assistant__messages:empty { padding: 0; }
 .pet-dialog[data-history="false"] .canvas-assistant__conversation:has(.canvas-assistant__messages:empty) { flex: none; }
@@ -82,7 +80,7 @@
 .pet-dialog__title > .pet-dialog__name {
   flex: none;
   font-size: 14px;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--workbench-ink);
   padding: 0 10px 0 6px;
   border-right: 1px solid var(--pet-edge);
@@ -115,10 +113,19 @@
 .pet-dialog__title button.pet-dialog__status { width: auto; height: auto; font: inherit; font-size: 11px; }
 .pet-dialog__title button.pet-dialog__status:hover { text-decoration: underline; }
 .pet-dialog__subject { padding: 4px 14px; flex: none; gap: 9px; font-size: 13px; line-height: 1.45; }
+.pet-dialog__subject .pet-dialog__locate {
+  display: flex; align-items: center; gap: inherit; min-width: 0; width: auto; height: auto;
+  margin: 0; padding-right: 7px; border-radius: 9px; color: inherit; font: inherit;
+}
+.pet-dialog__locate-label {
+  display: inline-flex; align-items: center; flex: none; gap: 3px;
+  color: var(--oxlyc-studio-accent); font-size: 12px;
+}
+.pet-dialog__locate:focus-visible { outline: 2px solid var(--oxlyc-studio-accent); outline-offset: 2px; }
 .pet-dialog__node { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pet-dialog__preview {
   width: 40px; height: 40px; flex: none; background: var(--workbench-border); padding: 1px;
-  border-radius: 9px; overflow: hidden;
+  border-radius: 9px; overflow: hidden; outline: 2px solid transparent;
 }
 .pet-dialog__ideas { flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
 .pet-dialog__ideas button {
@@ -136,7 +143,7 @@
   display: flex; gap: 7px; width: auto; height: 32px; min-width: 0; flex: 0 1 auto;
   padding: 4px 7px; border-radius: 9px; font: inherit; color: var(--workbench-ink);
 }
-[data-pet-agent] strong { font-weight: 620; font-size: 14px; overflow: hidden; text-overflow: ellipsis; }
+[data-pet-agent] strong { font-weight: 550; font-size: 14px; overflow: hidden; text-overflow: ellipsis; }
 [data-pet-agent] svg { flex: none; color: var(--workbench-muted); }
 [data-pet-agent] img, .pet-dialog__agents img {
   width: 20px; height: 20px; object-fit: contain; border-radius: 5px; flex: none;
@@ -145,15 +152,63 @@
   content: ''; display: inline-block; margin-right: 5px; width: 5px; height: 5px;
   background: var(--oxlyc-studio-accent); border-radius: 50%; vertical-align: 2px;
 }
-[data-pet-picker] { position: absolute; inset: 0; z-index: 4; height: 100%; display: flex; flex-direction: column; }
-.pet-dialog__agents { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 3px; padding: 1px 10px 10px; overflow-y: auto; scrollbar-width: thin; }
+[data-pet-picker] {
+  position: absolute; inset: 0; z-index: 4; height: 100%; display: flex; flex-direction: column;
+  container-type: inline-size;
+}
+[data-pet-picker] .pet-dialog__title > [role="status"] { margin-left: auto; font-variant-numeric: tabular-nums; }
+[data-pet-picker] .pet-dialog__title > button:first-of-type { margin-left: 0; }
+.pet-dialog__agents {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(39px, 1fr);
+  flex: 1 1 auto; max-height: 279px; gap: 2px 5px; align-content: start;
+  padding: 1px 10px 10px; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain;
+}
 .pet-dialog__agents button {
-  border-radius: 10px; display: flex; gap: 8px; align-items: center; min-width: 0; min-height: 38px;
-  font: inherit; font-size: 13px; color: inherit; padding: 6px 9px; text-align: start;
+  position: relative; display: grid; align-items: center; align-content: center; gap: 1px 7px;
+  grid-template-columns: 20px minmax(0, 1fr); grid-template-areas: "logo name";
+  min-width: 0; min-height: 39px; border-radius: 10px; padding: 3px 8px 3px 10px;
+  font: inherit; font-size: 13px; line-height: 1.2; color: inherit; text-align: start;
   background: transparent; border: none; cursor: pointer;
 }
-.pet-dialog__agents span { overflow-wrap: anywhere; }
-.pet-dialog__agents svg:last-child { margin-left: auto; flex: none; }
+.pet-dialog__agents button[aria-pressed=true]::before {
+  content: ""; position: absolute; left: 0; top: calc(50% - 9px);
+  height: 18px; width: 3px; border-radius: 3px; background: var(--oxlyc-studio-accent);
+}
+.pet-dialog__agents button[data-agent-status] {
+  grid-template-columns: 20px minmax(0, 1fr) 18px;
+  grid-template-areas: "logo name symbol" "logo summary symbol";
+  --agent-color: var(--oxlyc-studio-accent);
+}
+.pet-dialog__agents button[data-agent-status=done] { --agent-color: color-mix(in srgb, var(--workbench-success-ink) 84%, var(--workbench-ink)); }
+.pet-dialog__agents button[data-agent-status=waiting] { --agent-color: color-mix(in srgb, var(--oxlyc-warning) 70%, var(--workbench-ink)); }
+.pet-dialog__agents button[data-agent-status=error] { --agent-color: color-mix(in srgb, var(--oxlyc-danger) 80%, var(--workbench-ink)); }
+.pet-dialog__agents button[data-agent-status=queued] { --agent-color: var(--workbench-muted); }
+.pet-dialog__agents img { grid-area: logo; }
+.pet-dialog__agent-name, .pet-dialog__agent-summary { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pet-dialog__agent-name { grid-area: name; font-weight: 500; }
+.pet-dialog__agent-summary { grid-area: summary; font-size: 11.5px; color: var(--agent-color); }
+.pet-dialog__agent-symbol { grid-area: symbol; display: grid; place-items: center; color: var(--agent-color); }
+@container (max-width: 364px) {
+  .pet-dialog__agents { padding-inline: 6px; column-gap: 2px; }
+  .pet-dialog__agents button { padding-inline: 7px 4px; column-gap: 4px; grid-template-columns: 18px minmax(0, 1fr); }
+  .pet-dialog__agents img { width: 18px; height: 18px; }
+  .pet-dialog__agents button[data-agent-status] {
+    grid-template-columns: 18px 14px minmax(0, 1fr);
+    grid-template-areas: "logo name name" "logo symbol summary";
+  }
+  .pet-dialog__agent-summary { font-size: 11px; }
+  .pet-dialog__agent-symbol svg { height: 14px; width: 14px; }
+}
+@container (max-width: 319px) {
+  .pet-dialog__agent-scope { display: none; }
+  .pet-dialog__agents button[data-agent-status] {
+    grid-template-columns: 18px minmax(0, 1fr);
+    grid-template-areas: "logo name" "symbol summary";
+  }
+}
+@container (max-width: 265px) {
+  .pet-dialog__agents { grid-template-columns: minmax(0, 1fr); grid-auto-rows: 39px; max-height: none; }
+}
 [data-pet-picker] button:focus-visible { outline: 2px solid var(--oxlyc-studio-accent); outline-offset: -2px; }
 .pet-dialog[data-compact=true] .pet-dialog__ideas { display: none; }
 .pet-dialog[data-compact=true] .pet-dialog__surface > .pet-dialog__title { padding-block: 4px 0; }

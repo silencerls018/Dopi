@@ -22,7 +22,11 @@ export function mountPetDialog(panel: HTMLDivElement, actor: HTMLButtonElement, 
   let pinned: { x: number; y: number; manual: boolean } | undefined
   let anchorX = 0, anchorY = 0, radius = 0
   let drag: Drag | undefined
-  const content = () => ({ history: panel.dataset.history === 'true', attachment: panel.hasAttribute('data-pet-attachment') })
+  const content = () => ({
+    history: panel.dataset.history === 'true',
+    attachment: panel.hasAttribute('data-pet-attachment'),
+    skill: panel.hasAttribute('data-pet-skill'),
+  })
   const box = (): DialogBox => ({ x: panel.offsetLeft, y: panel.offsetTop, width: panel.offsetWidth, height: panel.offsetHeight })
   const movePanel = (x: number, y: number, w: number, h: number) => {
     const gap = pinned?.manual ? margin : Math.max(margin, Math.min(68, (host.clientHeight - h) / 2))

@@ -56,7 +56,7 @@ export default function GroupFrame({
   pendingConnection,
   pendingConnectionSide,
   onConnectToGroup,
-}: GroupFrameProps): JSX.Element {
+}: GroupFrameProps): React.JSX.Element {
   const { t } = useTranslation()
   const palette = ['#aaa6eb', '#87b6ae', '#c4a886', '#ad9dc4', '#8faac8', '#c59cae']
   const colorIndex = Array.from(box.group.id).reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 0) % palette.length
@@ -229,7 +229,7 @@ export function GroupFrameList({
   viewport,
   selectionCoveredGroups,
   ...actions
-}: GroupFrameListProps): JSX.Element {
+}: GroupFrameListProps): React.JSX.Element {
   const layer = React.useRef<HTMLDivElement>(null)
   React.useLayoutEffect(() => {
     if (!viewport) return

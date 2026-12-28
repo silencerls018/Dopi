@@ -28,7 +28,8 @@ it('places an explicit empty-shot cue and leaves other shots without a cue untou
   const request = { action:'place' as const,scene:active,drafts:[image] }
   await execute(request)
   const nodes = useGenerationCanvasStore.getState().nodes
-  expect(nodes.find(n => n.id === 'v1')?.prompt).toContain('[素材引用]\n本镜站位（逐镜线稿）：本镜无人入画。适用范围：冰面空镜。')
+  expect(nodes.find(n => n.meta?.blockingForVideoNodeId === 'v1')?.title).toBe('v1 · 站位图')
+  expect(nodes.find(n => n.id === 'v1')?.prompt).toContain('原始提示词\n\n【人物站位参考图｜严禁入镜】\n本镜站位（逐镜线稿）：本镜无人入画。适用范围：冰面空镜。')
   expect(nodes.find(n => n.id === 'v2')?.prompt).toBe('原始提示词')
   expect(await execute(request)).toMatchObject({changed:false})
   expect(() => formatShotBlockingCue({actors:[{name:'甲',color:'BLUE',position:'左'},{name:'乙',color:' blue ',position:'右'}]}))
@@ -103,7 +104,8 @@ it.each(['plain','expanded'])('places video text at the %s reference placeholder
   const sceneSnapshot = () => useProjectCanvasStore.getState().canvases.find(row => row.id === scene.canvasId)!.snapshot
   expect(sceneSnapshot().nodes.find(n=>n.meta?.blockingForVideoNodeId==='v1')?.prompt)
     .toBe('本镜线稿\nNOAH（红色线）在门左，面向队友；ADRIAN（蓝色线）在门右。')
-  expect(sceneSnapshot().nodes.find(n=>n.id==='v1')).toMatchObject({prompt:before.replace(placeholder, formatShotBlockingCue(cue)),
+  const expected=['[素材引用]','@合照（保留）','人工注记','','【人物站位参考图｜严禁入镜】',formatShotBlockingCue(cue),'[运镜]','保持机位'].join('\r\n')
+  expect(sceneSnapshot().nodes.find(n=>n.id==='v1')).toMatchObject({prompt:expected,
     meta:{shotBlockingCueLine:formatShotBlockingCue(cue),...(mode==='expanded' && {shotBlockingDiagramRefs:[diagram]})}})
   expect(useProjectCanvasStore.getState().activeCanvasId).toBe(active)
   switchProjectCanvas(scene.canvasId)
@@ -177,7 +179,8 @@ it('lays out new scene drafts like Tidy without using the active scene viewport 
     key: 'draft-' + i, title: '镜头 ' + i, prompt: '晨光', params: { aspect_ratio: i % 2 ? '16:9' : '9:16' },
   })) }
   try {
-    const first = await execute(request) as { canvasId: string }
+    const first = await execute(request) as { canvasId: string; createdNodeIds: string[]; placed: string[] }
+    expect(first.createdNodeIds).toEqual(first.placed)
     const snapshot = useProjectCanvasStore.getState().canvases.find(c => c.id === first.canvasId)!.snapshot
     const tidy = planTidyCategory(snapshot, { mode: 'flow', categoryId: 'shots', targetAspect: 1.6 })
     expect(snapshot.nodes).toHaveLength(8)
@@ -185,7 +188,7 @@ it('lays out new scene drafts like Tidy without using the active scene viewport 
     expect(new Set(snapshot.nodes.map(n => n.position.y)).size).toBeGreaterThan(1)
     expect(tidy.summary.beforeOverlapCount).toBe(0)
     for (const node of snapshot.nodes) expect(node.position).toEqual(tidy.positions.get(node.id))
-    expect(await execute(request)).toMatchObject({ changed: false, nodeCount: 8 })
+    expect(await execute(request)).toMatchObject({ changed: false, nodeCount: 8, createdNodeIds: [] })
     expect(useProjectCanvasStore.getState().activeCanvasId).toBe(active)
   } finally {
     unregister()
@@ -253,7 +256,7 @@ it('places named groups on one project canvas per episode and reuses a manually 
   for (const episode of ['第1集', '第02集']) {
     const request = { action: 'place' as const, scene: episode, drafts: draftsFor(episode) }
     const first = await execute(request)
-    expect(await execute(request)).toEqual({ ...(first as object), created: false, changed: false })
+    expect(await execute(request)).toEqual({ ...(first as object), created: false, changed: false, createdNodeIds: [] })
   }
   expect(await execute({ action: 'list', scene: '第 1 集' })).toMatchObject({ scene: '第01集', canvasId: manual.id })
   const disk = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8'))
@@ -363,6 +366,27 @@ it('binds a video to a prop created in the same canvas.apply and submits its del
   expect((await readShot()).prompt).toBe(prompt)
   expect(useProjectCanvasStore.getState().activeCanvasId).toBe(other.id)
   expect(useGenerationCanvasStore.getState().nodes[0].result).toEqual(foreignImage)
+})
+
+it('reports only new background canvas.apply IDs and never persists the notification', async () => {
+  const other = createProjectCanvas('1-2')
+  const scope = { projectId, targetCanvasId: active }
+  const read = async () => await handleCapabilityApply('canvas.read-doc', scope) as GenerationCanvasSnapshot
+  const before = await read()
+  const replacement = { ...before, nodes: [...before.nodes.filter(node => node.id !== 'stay'), video('replacement')] }
+  await handleCapabilityApply('canvas.apply', { ...scope, expected: before, snapshot: replacement })
+  const notice = useProjectCanvasStore.getState().transientSceneCreations
+  expect(notice).toEqual([{ canvasId: active, nodeIds: ['replacement'] }])
+  const edited = await read()
+  await handleCapabilityApply('canvas.apply', {
+    ...scope, expected: edited, snapshot: { ...edited, nodes: edited.nodes.slice().reverse() },
+  })
+  expect(useProjectCanvasStore.getState().transientSceneCreations).toBe(notice)
+  expect(useProjectCanvasStore.getState().activeCanvasId).toBe(other.id)
+  expect(useGenerationCanvasStore.getState().transientCreatedNodeIds).toEqual([])
+  const saved = readFileSync(join(dir, 'project.json'), 'utf8')
+  expect(saved).toContain('replacement')
+  expect(saved).not.toMatch(/transientSceneCreation|transientCreatedNodeIds/)
 })
 
 it('applies background edits and generation to the bound scene, including after reopening the project', async () => {

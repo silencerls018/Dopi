@@ -16,6 +16,7 @@
 //   ③ 生图页**没有 @ 引用**（整页 HTML 里一个 '@' 都没有）→ 档案不声明 mentionLabels，
 //      沿用通用英文 kind 口径，不假装上游认 @图N。
 
+import { isRequestedImageRatio } from "../shared/imagePortraitRatios";
 import { claimFreshSixhomeCard, decodeSixhomeHtmlEntities, extractSixhomeCardPrompt } from "./sixhomeTaskIdentity";
 import type { SixhomeClaimedCard } from "./sixhomeTaskIdentity";
 
@@ -196,12 +197,12 @@ export type SixhomeImageSubmitInput = {
  * 生成提交生图的 urlencoded 表单体。
  *
  * 字段与线上 #ciForm 完全一致；两处**按模型收窄**的地方与线上 JS 同口径：
- *   - quality / aspectRatio 取该模型线上真实支持的集合（认不出就取该模型第一档）；
+ *   - quality / aspectRatio 默认取模型第一档，两个用户主动尝试的竖幅直接交给服务端判断；
  *   - detailLevel **只在模型支持时才发**（线上对不支持的模型会把这个下拉整个清空，提交时就不带它）。
  */
 export function buildSixhomeImageSubmitForm(input: SixhomeImageSubmitInput, model = sixhomeImageModelByKey(input.modelKey)): Record<string, string> {
   const quality = model.qualities.includes(input.quality) ? input.quality : model.qualities[0];
-  const aspectRatio = model.aspectRatios.includes(input.aspectRatio)
+  const aspectRatio = model.aspectRatios.includes(input.aspectRatio) || isRequestedImageRatio(input.aspectRatio)
     ? input.aspectRatio
     : model.aspectRatios[0];
   const imageCount = Math.min(4, Math.max(1, Math.round(input.imageCount) || 1));

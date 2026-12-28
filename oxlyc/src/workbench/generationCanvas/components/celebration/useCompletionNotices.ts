@@ -11,7 +11,7 @@ const MAX_BURSTS = 3
 type Notice = { id: string; resultId: string; burst: boolean; source: GenerationCanvasNode }
 
 /** Ephemeral per canvas. No snapshot, undo entry, polling or pet dependency. */
-export function useCompletionNotices(stage: RefObject<HTMLElement>) {
+export function useCompletionNotices(stage: RefObject<HTMLElement | null>) {
   const [notices, setNotices] = useState<Notice[]>([])
   useLayoutEffect(() => {
     const host = stage.current

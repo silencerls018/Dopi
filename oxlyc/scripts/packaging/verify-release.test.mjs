@@ -15,7 +15,26 @@ beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'oxlyc-release-c
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
 const retirementEntry = 'resources/hermes-plugins/oxlyc-project-board/__init__.py';
-async function archive(files, { omitSeedFile, omitRetirement, omitShot, entries } = {}) {
+function agentFixtures(input, omit) {
+  const dependencies = require('../../package.json').dependencies;
+  for (const alias of ['@qoder-ai/qoder-agent-sdk', 'qoder-sdk-legacy', '@tencent-ai/agent-sdk']) {
+    const name = alias === 'qoder-sdk-legacy' ? '@qoder-ai/qoder-agent-sdk' : alias;
+    const version = dependencies[alias].replace('npm:' + name + '@', '');
+    const main = name === '@tencent-ai/agent-sdk' ? 'lib/index.js' : 'dist/index.js';
+    const dir = path.join(input, 'node_modules', alias);
+    fs.mkdirSync(path.dirname(path.join(dir, main)), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name, main, version }));
+    if (alias !== omit) fs.writeFileSync(path.join(dir, main),
+      "if(process.env.PATH || process.env.NODE_PATH) throw Error('Leaked build path');" +
+      "exports.query = exports.startDaemon = exports.qodercliAuth = () => {}; exports.ProcessTransport = { default: {} };");
+  }
+  if (omit !== 'doubao-bridge') {
+    fs.mkdirSync(path.join(input, 'resources/doubao-bridge'), { recursive: true });
+    fs.writeFileSync(path.join(input, 'resources/doubao-bridge/bridge.mjs'),
+      'export function connectionStatus() {} export function probe() {} export function runCanvas() {}');
+  }
+}
+async function archive(files, { omitSeedFile, omitRetirement, omitShot, entries, omitAgent } = {}) {
   const fixture = fs.mkdtempSync(path.join(root, 'archive-'));
   const input = path.join(fixture, 'input');
   const seed = 'resources/writing-skills/cinematic-director';
@@ -37,6 +56,7 @@ async function archive(files, { omitSeedFile, omitRetirement, omitShot, entries 
   }
   fs.mkdirSync(path.dirname(path.join(input, dramaSkill)), { recursive: true });
   fs.copyFileSync(new URL('../../' + dramaSkill, import.meta.url), path.join(input, dramaSkill));
+  agentFixtures(input, omitAgent);
   for (const file of files) {
     const destination = path.join(input, file);
     fs.mkdirSync(path.dirname(destination), { recursive: true });
@@ -89,11 +109,39 @@ it('requires the referenced Vite copy of each archive illustration without its r
   expect(() => verifyReleaseArchive(unused, root)).toThrow('Unreferenced archive artwork');
 });
 
-it.each(['@tencent-ai/agent-sdk/cli', '@tencent-ai/codebuddy-code', '@openai/codex', '@openai/codex-win32-x64', '@minimax-ai/code'])(
+it.each(['@tencent-ai/agent-sdk/cli', '@tencent-ai/codebuddy-code', '@openai/codex', '@openai/codex-win32-x64', '@minimax-ai/code',
+  '@qoder-ai/qoder-agent-sdk/dist/_bundled', 'qoder-sdk-legacy/dist/_bundled', '@qoder-ai/qoder-agent-sdk/dist/_worker'])(
   'excludes the on-demand canvas client %s even when a dependency collector adds it', async name => {
     const output = await archive([`node_modules/${name}/bin/client`]);
     expect(() => verifyReleaseArchive(output, root)).toThrow(name);
   });
+
+it.each(['@qoder-ai/qoder-agent-sdk', 'qoder-sdk-legacy', '@tencent-ai/agent-sdk', 'doubao-bridge'])(
+  'rejects missing packaged %s even when the build machine has it', async omitAgent => {
+    const output = await archive([], { omitAgent });
+    expect(() => verifyReleaseArchive(output, root)).toThrow('Missing agent entry: ' + (omitAgent === 'doubao-bridge' ? 'resources/' : 'node_modules/') + omitAgent);
+  });
+
+it('imports the packaged SDK with empty PATH and disallows fallback into the build tree', async () => {
+  const entries = path.join(root, 'entries');
+  const dependency = path.join(root, 'node_modules/ambient-dependency');
+  const sdk = path.join(entries, 'node_modules/qoder-sdk-legacy/dist');
+  fs.mkdirSync(sdk, { recursive: true });
+  fs.mkdirSync(dependency, { recursive: true });
+  fs.writeFileSync(path.join(dependency, 'index.js'), 'exports.query = () => {};');
+  fs.writeFileSync(path.join(sdk, 'index.js'), "module.exports = require('ambient-dependency');");
+  const output = await archive([], { entries });
+  expect(() => verifyReleaseArchive(output, root)).toThrow('Agent import escaped app.asar: ambient-dependency');
+});
+
+it('detects when an alias was flattened onto a different version during packaging', async () => {
+  const entries = path.join(root, 'entries');
+  const sdk = path.join(entries, 'node_modules/qoder-sdk-legacy');
+  fs.mkdirSync(sdk, { recursive: true });
+  fs.writeFileSync(path.join(sdk, 'package.json'), JSON.stringify({ name: '@qoder-ai/qoder-agent-sdk', version: '0.0.0', main: 'dist/index.js' }));
+  const output = await archive([], { entries });
+  expect(() => verifyReleaseArchive(output, root)).toThrow('Incorrect SDK version for qoder-sdk-legacy');
+});
 
 it('accepts current application output and the separately bundled official gateway', async () => {
   const output = await archive(['dist-electron/main.js', 'dist-electron/ai/hermes/officialGateway.cjs', 'dist/index.html']);

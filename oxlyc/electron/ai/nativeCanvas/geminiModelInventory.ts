@@ -83,6 +83,7 @@ export function createGeminiCanvasModelInventory(dependencies: { resolveEntry?: 
         const opened = new Set([catalog.sessionId]);
         const defaultModel = geminiConfig(catalog, 'model')?.currentValue;
         const models: NativeCanvasModel[] = [];
+        let authenticationFailures = 0;
         for (const model of geminiModelOptions(catalog)) {
           const row: NativeCanvasModel = { id: model.value, name: model.name, isDefault: model.value === defaultModel };
           try {
@@ -98,7 +99,9 @@ export function createGeminiCanvasModelInventory(dependencies: { resolveEntry?: 
             }
           } catch (error) {
             // Keep advertised but rejected choices visible with their actual failure, without hiding the rest.
-            row.unavailableReason = safeAntigravityError(error).message;
+            const failure = safeAntigravityError(error);
+            if (failure.code === 'authentication_error') authenticationFailures++;
+            row.unavailableReason = failure.message;
           }
           models.push(row);
         }
@@ -108,6 +111,8 @@ export function createGeminiCanvasModelInventory(dependencies: { resolveEntry?: 
           finally { clearTimeout(detachTimeout); }
         }
         if (!models.length) throw new Error('Antigravity ACP 未提供模型目录');
+        if (authenticationFailures === models.length) return { installed: true, loggedIn: false, models: [],
+          message: uiText('antigravityIsNotSignedInRunAgyIn') };
         return { installed: true, loggedIn: true, message: '', capabilityNote: '通过本机 Antigravity 连接；模型和推理档位按客户端实际返回显示。', models };
       } catch (error) {
         const failure = safeAntigravityError(error);
@@ -120,7 +125,7 @@ export function createGeminiCanvasModelInventory(dependencies: { resolveEntry?: 
     const request = pending ? pending.value.then(probe, probe) : probe(); pending = { key, value: request };
     try {
       const value = await request;
-      if (value.loggedIn) cached = { key, until: Date.now() + 5 * 60_000, value }; else cached = undefined;
+      if (value.loggedIn && value.models.some(model => !model.unavailableReason)) cached = { key, until: Date.now() + 5 * 60_000, value }; else cached = undefined;
       return structuredClone(value);
     } finally { if (pending?.value === request) pending = undefined; }
   };

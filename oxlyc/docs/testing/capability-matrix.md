@@ -1,6 +1,6 @@
 # oxlyc Product Capability Test Matrix
 
-Capabilities: 19 · uncovered dimensions: 20
+Capabilities: 19 · uncovered dimensions: 18
 
 ## app
 
@@ -34,7 +34,7 @@ Capabilities: 19 · uncovered dimensions: 20
 | node.image | high | 1 | 1 | 1 | 1 | j2-story-styling, j4-reference |
 | node.video | high | 1 | 1 | 1 | 0 | j1-promo, j4-reference |
 | node.audio | high | 1 | 1 | 0 | 0 | j5-edit-export |
-| node.panorama-whiteboard | medium | 0 | 0 | 0 | 0 | — |
+| node.whiteboard | medium | 1 | 1 | 0 | 0 | — |
 
 ## scene3d
 
@@ -106,10 +106,8 @@ Capabilities: 19 · uncovered dimensions: 20
 - node.video:persistence
 - node.audio:failure
 - node.audio:persistence
-- node.panorama-whiteboard:normal
-- node.panorama-whiteboard:boundary
-- node.panorama-whiteboard:failure
-- node.panorama-whiteboard:persistence
+- node.whiteboard:failure
+- node.whiteboard:persistence
 - prompt-library:normal
 - prompt-library:boundary
 - prompt-library:failure

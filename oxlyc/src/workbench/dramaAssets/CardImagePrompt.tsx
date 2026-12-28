@@ -1,3 +1,4 @@
+import { assetText } from './assetText'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { dramaTurnaroundBase, isFinalDramaTurnaround, namedDramaImages } from '../../../electron/shared/drama/imageVersions'
 import { PromptText } from './DramaWritingPreview'
@@ -16,9 +17,9 @@ function promptVersions(name: string, record?: DramaGenerationRecord) {
     const original = record?.writingByImage?.[key]
     const text = original?.prompt?.trim() ? original : record?.editedPrompts?.[key]
     if (!text?.prompt?.trim()) return []
-    const label = role === 'selected' ? base ? '正式三视图' : '定稿图'
-      : key === base ? '定稿底图' : role === 'provisional' ? '暂用图' : '候选图 ' + ++candidates
-    const source = text === original && original ? '生成时用词 · ' + dramaWritingSource(original) : '此版本已保存的用词'
+    const label = role === 'selected' ? base ? assetText('正式三视图') : assetText('定稿图')
+      : key === base ? assetText('定稿底图') : role === 'provisional' ? assetText('暂用图') : assetText('候选图 ') + ++candidates
+    const source = text === original && original ? assetText('生成时用词 · ') + dramaWritingSource(original) : assetText('此版本已保存的用词')
     return [{ image, label, source, text }]
   })
 }
@@ -44,27 +45,27 @@ export function CardImagePrompt({ doc, target, close, onUsePrompt }: {
   const body = current && imagePromptBody(current.text)
   const canReuse = onUsePrompt && body && !record?.turnaroundSources?.[mediaKey] &&
     record?.status !== 'running' && record?.status !== 'recoverable'
-  return <dialog ref={dialog} className="drama-version-editor drama-card-prompt" aria-label={name + ' · 图片提示词'}
+  return <dialog ref={dialog} className="drama-version-editor drama-card-prompt" aria-label={name + assetText(' · 图片提示词')}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); close() }}>
     <header>
       {current && versions.length === 1 && <img src={current.image.url} alt={current.label} />}
-      <div><h2>{name}</h2>{current && <span>{current.label} · {current.source}</span>}</div>
+      <div><h2 title={name}>{name}</h2>{current && <span title={current.label + ' · ' + current.source}>{current.label} · {current.source}</span>}</div>
     </header>
     <div className="drama-version-fields">
-      {versions.length > 1 && <div className="drama-prompt-versions" role="group" aria-label="切换图片版本">
+      {versions.length > 1 && <div className="drama-prompt-versions" role="group" aria-label={assetText('切换图片版本')}>
         {versions.map(({ image, label }) => <button key={image.mediaKey} type="button"
           aria-pressed={image.mediaKey === mediaKey} onClick={() => setMediaKey(image.mediaKey)}>
           <img src={image.url} alt="" loading="lazy" />{label}
         </button>)}
       </div>}
-      {body ? <PromptText key={mediaKey} label="提示词" text={body} /> : <p role="status">此图片版本已更新，请重新查看。</p>}
+      {body ? <PromptText key={mediaKey} label={assetText('提示词')} text={body} /> : <p role="status">{assetText('此图片版本已更新，请重新查看。')}</p>}
     </div>
     <footer>
-      <button type="button" onClick={close}>关闭</button>
+      <button type="button" onClick={close}>{assetText('关闭')}</button>
       {canReuse && <button type="button" className="primary" onClick={() => {
         close()
         onUsePrompt({ assetId, mediaKey, prompt: body })
-      }}>用此词生成</button>}
+      }}>{assetText('用此词生成')}</button>}
     </footer>
   </dialog>
 }

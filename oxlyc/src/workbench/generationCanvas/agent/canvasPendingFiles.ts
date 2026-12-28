@@ -1,3 +1,4 @@
+import { chatText } from '../../../../electron/shared/canvasChatCopy'
 import { PENDING_FILE_REPLY, type PendingAssistantFile } from '../../../../electron/shared/assistantFiles'
 import { deliveredCanvasFile, pendingCanvasFile, type CanvasChatActivity } from '../../../../electron/shared/canvasChat'
 import type { WorkbenchAiMessage } from '../../ai/workbenchAiTypes'
@@ -30,10 +31,10 @@ export function recordSavedCanvasFile(messages: WorkbenchAiMessage[], messageId:
     const canvasActivity = message.canvasActivity.map((step): CanvasChatActivity => {
       if (!matches.includes(step)) return step
       const base = { ...step, pendingFile: undefined, blockedByDopi: undefined }
-      return step === last ? { ...base, label: '保存到项目', status: 'done', message: '文件已保存。', deliveredFile }
-        : { ...base, message: '此步骤未能导出，文件已在后续步骤保存。' }
+      return step === last ? { ...base, label: chatText('保存到项目', 'Save to project'), status: 'done', message: chatText('文件已保存。', 'File saved.'), deliveredFile }
+        : { ...base, message: chatText('此步骤未能导出，文件已在后续步骤保存。', 'This step failed to export. A later step saved the file.') }
     })
     const savedLast = message.content === PENDING_FILE_REPLY && !canvasActivity.some(step => step.pendingFile)
-    return { ...message, canvasActivity, ...(savedLast && { content: '文件已保存。' }) }
+    return { ...message, canvasActivity, ...(savedLast && { content: chatText('文件已保存。', 'File saved.') }) }
   })
 }

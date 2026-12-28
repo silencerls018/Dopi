@@ -6,11 +6,15 @@ import { canvasBreakdownRequest, canvasChoiceAnswer, requestsBreakdownDraft, typ
 import type { CanvasRequestIntent } from '../shared/canvasRequestIntent'
 import { isDramaContinuationReply } from '../shared/dramaContinuation'
 import { isBreakdownSourceReply } from './canvasBreakdownSource'
+import { assetRefresh, type AssetRefresh } from './canvasAssetRefresh'
+import { randomUUID } from 'node:crypto'
 
 // A button reply contains both the assistant's question and the selected answer.
 // Only the latter can express permission to write the library.
 function requestedPublication(message: string): boolean {
   const answer = canvasChoiceAnswer(message).normalize('NFKC')
+  const refresh = assetRefresh(answer)
+  if (refresh && !refresh.rescan && refresh.mode !== 'append') return true
   if (!answer || answer.length > 500 || /[\r\n]/u.test(answer)) return false
   const text = answer.replace(/\s+/gu, '')
   if (/[?？]|请问|如何|为啥|什么|哪里|能否|是否|可否|能不能|可不可以|有没有|了吗|了没|吗|么|查|看看|看下|看一下|核实|告诉我|解释|教程|办法|进度|状态|情况|失败/u.test(text)) return false
@@ -36,6 +40,11 @@ export function checkPublicationChoice(message: string, question: CanvasChatQues
     throw new CanvasOperationRejected('直接拆资产，交齐后自动建卡，无需再问写词或入库。', 'delivery_already_chosen')
   }
   const offers = question.options.filter(option => requestedPublication(option.value))
+  for (const option of question.options) {
+    const mode = assetRefresh(option.value)?.mode
+    if (mode && mode !== 'append' && assetRefresh(option.label)?.mode !== mode)
+      throw new CanvasOperationRejected('替换选项要在按钮上写清「替换全剧资产」或「替换全剧资产，保留原图」。', 'ambiguous_choice')
+  }
   if (!offers.length) return
   if (offers.length === 1 && requestedPublication(message) && question.options.some(option => /画布|节点|分组/u.test(option.label)))
     throw new CanvasOperationRejected('用户已明确选择全剧资产库，无需再问交付位置。请用 status 核对同一任务后按要求入库。', 'delivery_already_chosen')
@@ -43,11 +52,20 @@ export function checkPublicationChoice(message: string, question: CanvasChatQues
     throw new CanvasOperationRejected('入库选项的可见按钮也须明确写出「加入全剧资产库」。', 'ambiguous_choice')
 }
 
-type Followup = { taskId: string; checking?: boolean } | { draftTaskId: string } | { sources: BreakdownSource[]; script?: string; scopeCommand: string }
+type Followup = { taskId: string; checking?: boolean; refresh?: AssetRefresh; revision?: number } | { draftTaskId: string } | { sources: BreakdownSource[]; script?: string; scopeCommand: string }
 
 /** A read for one project-bound task authorizes no other task, revision or turn. */
 export class CanvasDramaPublication {
-  private review?: { taskId: string; revision: number }
+  private review?: { taskId: string; revision: number; libraryRevision?: number }
+  private refresh?: AssetRefresh
+  private sourceRevision?: number
+  private readonly attempt = randomUUID()
+
+  get rescanId() { return this.refresh?.rescan ? this.attempt : undefined }
+  get policy() {
+    return { publicationMode: this.refresh?.mode ?? 'append', missingImages: !!this.refresh?.missing,
+      expectedLibraryRevision: this.refresh?.mode !== 'append' ? this.sourceRevision : undefined }
+  }
   private publishing?: string
   private activeTask?: string
   private draftTaskId?: string
@@ -64,18 +82,27 @@ export class CanvasDramaPublication {
     if (pending && 'sources' in pending && isBreakdownSourceReply(answer, pending.sources))
       return new CanvasDramaPublication({ command: answer, ...pending })
     if (pending && 'taskId' in pending) {
-      if (!pending.checking && isDramaContinuationReply(answer))
-        return new CanvasDramaPublication({ command: answer }, pending.taskId)
+      if (!pending.checking && isDramaContinuationReply(answer)) {
+        const resumed = new CanvasDramaPublication({ command: answer }, pending.taskId)
+        resumed.refresh = pending.refresh
+        resumed.sourceRevision = pending.revision
+        return resumed
+      }
       // Short affirmative replies only carry over a single, just-checked library task.
       const affirmative = /^(?:那就|现在|赶紧|直接|给我|帮我)*建(?:立|好)?[吧呀啊！!。]*(?:[，,][^，,。！？?!]{0,18}就是(?:让|叫)你建(?:立|好)?[啊呀吗么？?。!]*)?$/u
       if (pending.checking && affirmative.test(answer) && !/先别|不要|暂缓|取消|暂停|不是让|不用/u.test(answer))
         return new CanvasDramaPublication({ command: '建立资产库' }, pending.taskId)
     }
-    return new CanvasDramaPublication(canvasBreakdownRequest(message))
+    const turn = new CanvasDramaPublication(canvasBreakdownRequest(message))
+    // A fresh draft may decline prior analysis without authorizing a library change.
+    if (!turn.request && requestsBreakdownDraft(message) && /重新(?:拆|扫描|提取)|重拆|重扫|从头/u.test(answer))
+      turn.refresh = { rescan: true, mode: 'append', missing: false }
+    return turn
   }
 
   constructor(readonly request?: BreakdownRequest, resumeId?: string) {
     this.activeTask = resumeId
+    if (request) this.refresh = assetRefresh(request.scopeCommand ?? request.command)
   }
 
   rememberSources(sources: BreakdownSource[]) {
@@ -126,7 +153,7 @@ export class CanvasDramaPublication {
 
   followup(message: string): Followup | undefined {
     if (this.draftTaskId) return { draftTaskId: this.draftTaskId }
-    if (this.activeTask) return { taskId: this.activeTask }
+    if (this.activeTask) return { taskId: this.activeTask, ...(this.refresh && { refresh: this.refresh, revision: this.sourceRevision }) }
     if (this.sources?.length && this.request) return { sources: this.sources, script: this.request.script,
       scopeCommand: this.request.scopeCommand ?? this.request.command }
     if (this.checkedTasks.size === 1 && this.review && /^(?:你)?(?:已经)?建(?:立|好)?(?:全剧)?资产库(?:了吗|了么|了没|没有)[?？。]*$/u.test(message.trim()))
@@ -145,6 +172,7 @@ export class CanvasDramaPublication {
     if (action === 'start') {
       this.sources = undefined
       this.activeTask ??= id
+      if (this.activeTask === id && typeof result.libraryRevision === 'number') this.sourceRevision ??= result.libraryRevision
     }
     if (this.activeTask !== id) return false
     if (result.status === 'published') {
@@ -170,7 +198,7 @@ export class CanvasDramaPublication {
     if (row.taskId === taskId && (row.status === 'analysis' || row.status === 'published')
       && typeof row.total === 'number' && row.total > 0 && row.completed === row.total
       && typeof row.revision === 'number' && Number.isSafeInteger(row.revision) && row.revision > 0)
-      this.review = { taskId, revision: row.revision }
+      this.review = { taskId, revision: row.revision, ...(typeof row.libraryRevision === 'number' && { libraryRevision: row.libraryRevision }) }
   }
 
   authorize(message: string, params: Record<string, unknown>) {
@@ -183,6 +211,12 @@ export class CanvasDramaPublication {
       throw new CanvasOperationRejected('请先在本轮用 status(taskId) 核对已收齐的分析清单，并用该回执的 taskId 和 revision 入库。', 'review_required')
     if (this.sources || this.activeTask && this.activeTask !== params.taskId || this.publishing && this.publishing !== params.taskId)
       throw new CanvasOperationRejected('本轮已选定另一份拆解清单，不能改为发布其他任务。', 'target_out_of_scope')
+    const refresh = assetRefresh(canvasChoiceAnswer(message))
+    if (refresh?.rescan && this.activeTask !== params.taskId) throw new CanvasOperationRejected('请先用 start 重新扫描，再交付本轮新清单。', 'target_out_of_scope')
+    if (refresh && !refresh.rescan) {
+      this.refresh = refresh
+      this.sourceRevision = this.review.libraryRevision
+    }
     this.publishing = this.review.taskId
   }
 }

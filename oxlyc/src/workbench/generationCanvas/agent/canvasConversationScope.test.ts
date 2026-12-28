@@ -5,6 +5,17 @@ import { conversationScope, missingPrevious, mixedTargets, previousOperation } f
 const text = '把之前画布上的角色节点提示词改成蓝色'
 const input = { text, canvasId: 'now', previousCanvasId: 'earlier', history: [], hasSelection: true }
 
+it('uses a new link instead of continuing an unrelated document chat, while allowing standalone requests', () => {
+  const history = [
+    { id: 'u', role: 'user' as const, content: '请查看这些附件。', canvasRequest: { canvasId: 'now', independent: true as const } },
+    { id: 'a', role: 'assistant' as const, content: '阅读完成', status: 'done' as const },
+  ]
+  const task = { ...input, text: '保留我的草稿', history }
+  expect(conversationScope(task).independent).toBeTruthy()
+  expect(conversationScope({ ...task, linked: true }).independent).toBeUndefined()
+  expect(conversationScope({ ...task, linked: true, text: '独立任务，请写一首诗' }).independent).toBeTruthy()
+})
+
 it.each([text, '请查看上一张画布的节点', '把前一个画布的节点改成暖光', '只改之前的画布，不要改当前画布',
   '修改刚才打开的那个画布上的红裙提示词', '上一张画布里有哪些角色？', 'edit the prompt on the previous canvas'])(
   'binds a request for the prior canvas without moving the current selection: %s', text => {

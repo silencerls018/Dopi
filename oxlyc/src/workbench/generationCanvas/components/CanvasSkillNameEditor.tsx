@@ -1,3 +1,4 @@
+import { chatText } from '../../../../electron/shared/canvasChatCopy'
 import React from 'react'
 import { IconArrowBackUp, IconPencil } from '@tabler/icons-react'
 import type { NativeCanvasSkill } from '../agent/nativeCanvasClient'
@@ -23,7 +24,7 @@ export function CanvasSkillNameEditor({ skill, skills, save, finish }: {
       await save(skill.id, value === skill.name ? '' : value)
       finish(true)
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : '保存失败，请重试')
+      setError(failure instanceof Error ? failure.message : chatText('保存失败，请重试', 'Save failed. Try again.'))
       setSaving(false)
     }
   }
@@ -38,20 +39,18 @@ export function CanvasSkillNameEditor({ skill, skills, save, finish }: {
       if (trimmed && !event.repeat) void submit(trimmed)
     }
   }}>
-    <h3><IconPencil size={16} aria-hidden="true" />重命名 Skill</h3>
-    <label>自定义名称
-      <input ref={input} value={name} maxLength={120} autoComplete="off" readOnly={saving}
-        placeholder="输入方便记忆的名字" onChange={event => { setName(event.target.value); setError('') }} />
+    <h3><IconPencil size={16} aria-hidden="true" />{chatText('重命名 Skill', 'Rename skill')}</h3>
+    <label>{chatText('自定义名称', 'Custom name')}<input ref={input} value={name} maxLength={120} autoComplete="off" readOnly={saving}
+        placeholder={chatText('输入方便记忆的名字', 'Enter a memorable name')} onChange={event => { setName(event.target.value); setError('') }} />
     </label>
-    <p>原名 {skill.name}</p>
-    {duplicate && <p>已有同名 Skill。可以保存，使用时请从列表中选择。</p>}
+    <p>{chatText('原名 ', 'Original name: ')}{skill.name}</p>
+    {duplicate && <p>{chatText('已有同名 Skill。可以保存，使用时请从列表中选择。', 'Another skill has this name. You can save it and choose it from the list.')}</p>}
     {error && <p role="alert">{error}</p>}
     <div>
       {skill.displayName && <button type="button" disabled={saving} onClick={() => void submit('')}>
-        <IconArrowBackUp size={14} aria-hidden="true" />恢复原名
-      </button>}
-      <button type="button" disabled={saving} onClick={() => finish(false)}>取消</button>
-      <button type="button" disabled={saving || !trimmed} onClick={() => void submit(trimmed)}>{saving ? '保存中…' : '保存'}</button>
+        <IconArrowBackUp size={14} aria-hidden="true" />{chatText('恢复原名', 'Restore original name')}</button>}
+      <button type="button" disabled={saving} onClick={() => finish(false)}>{chatText('取消', 'Cancel')}</button>
+      <button type="button" disabled={saving || !trimmed} onClick={() => void submit(trimmed)}>{saving ? chatText('保存中…', 'Saving…') : chatText('保存', 'Save')}</button>
     </div>
   </div>
 }

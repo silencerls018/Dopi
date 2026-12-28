@@ -28,7 +28,7 @@ type SixhomeCardProps = {
   defaultExpanded?: boolean
 }
 
-export function SixhomeCard({ status, onChanged, defaultExpanded = false }: SixhomeCardProps): JSX.Element | null {
+export function SixhomeCard({ status, onChanged, defaultExpanded = false }: SixhomeCardProps): React.JSX.Element | null {
   const { t } = useTranslation()
   const sixhome = getDesktopBridge()?.sixhome
   const [busy, setBusy] = React.useState(false)

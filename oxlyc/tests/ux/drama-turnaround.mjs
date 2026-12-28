@@ -2,8 +2,14 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { verifyDramaImagePreview } from './drama-image-preview.mjs'
 
-export async function verifyDramaTurnaround(app, page, lib, alternativeImage, temp) {
-  await lib.getByRole('button', { name: '查看 林岚', exact: true }).click()
+export async function verifyDramaTurnaround(app, page, lib, alternativeImage, temp, { openSceneEditor, openOverview }) {
+  const confirmed = '林岚（已确认）'
+  const openConfirmed = () => openSceneEditor(lib, '1-1', confirmed)
+  const closeToBoard = async () => {
+    await lib.getByRole('button', { name: '关闭资产详情' }).click()
+    await openOverview(lib)
+  }
+  await openSceneEditor(lib, '1-1', '林岚')
   await lib.getByLabel('资产名称', { exact: true }).fill('林岚（已确认）')
   await lib.getByRole('button', { name: '保存修改', exact: true }).click()
   await lib.getByRole('button', { name: '保存修改', exact: true }).waitFor({ state: 'hidden' })
@@ -18,17 +24,21 @@ export async function verifyDramaTurnaround(app, page, lib, alternativeImage, te
         'base64',
       ),
     })
-  const boardPreview = lib.locator('.drama-art[aria-label="查看 林岚（已确认）"] img')
+  const candidatePreview = lib.locator('.inspector-history .drama-preview-picture').first()
+  const candidateUrl = await candidatePreview.locator('img').getAttribute('src')
+  await verifyDramaImagePreview({ page, lib, projectId: 'drama-ui-test', trigger: candidatePreview, url: candidateUrl, exerciseViewer: true })
+  await closeToBoard()
+  const boardPreview = lib.getByRole('article', { name: confirmed, exact: true }).locator('.drama-art img')
   await boardPreview.waitFor({ state: 'attached' })
   assert.equal(await boardPreview.evaluate(async img => {
     await img.decode()
     return img.parentElement.dataset.preview
   }), 'candidate')
+  assert.equal(await boardPreview.getAttribute('src'), candidateUrl)
+  await openConfirmed()
   assert.equal(await lib.locator('.inspector-selected').count(), 0)
   const candidate = lib.locator('.inspector-history button[aria-pressed]').first()
   assert.equal(await lib.getByRole('button', { name: '生成三视图', exact: true }).count(), 0)
-  const candidateUrl = await boardPreview.getAttribute('src')
-  await verifyDramaImagePreview({ page, lib, projectId: 'drama-ui-test', trigger: lib.locator('.inspector-history .drama-preview-picture').first(), url: candidateUrl, exerciseViewer: true })
   assert.equal(await candidate.getAttribute('aria-pressed'), 'false')
   assert.equal(await lib.locator('.inspector-history').getByRole('button', { name: /暂用|恢复用定稿|使用定稿中/ }).count(), 0)
   assert.equal(await lib.locator('.inspector-history').getByRole('button', { name: /选为定稿$/ }).count(), 1)
@@ -38,14 +48,15 @@ export async function verifyDramaTurnaround(app, page, lib, alternativeImage, te
   assert.equal(await workingImage(), candidateUrl, 'A single candidate remains available by version without a provisional action')
   await candidate.click()
   await page.waitForFunction(() => document.querySelector('.inspector-selected')?.naturalWidth > 0)
+  await closeToBoard()
   assert.equal(await boardPreview.evaluate(img => img.parentElement.dataset.preview), 'selected')
-  await lib.getByRole('button', { name: '关闭资产详情' }).click()
   await verifyDramaImagePreview({ page, lib, projectId: 'drama-ui-test', trigger: boardPreview, url: candidateUrl, closeKey: 'Space' })
-  await verifyTurnaroundCard(app, page, lib, candidateUrl, workingImage, alternativeImage, temp)
+  await openConfirmed()
+  await verifyTurnaroundCard(app, page, lib, candidateUrl, workingImage, alternativeImage, temp, closeToBoard)
   return candidateUrl
 }
 
-async function verifyTurnaroundCard(app, page, lib, portraitUrl, workingImage, alternativeImage, temp) {
+async function verifyTurnaroundCard(app, page, lib, portraitUrl, workingImage, alternativeImage, temp, closeToBoard) {
   const preset = '沿用参考图中的角色和服装，制作正面、侧面和背面的设定图。'
   const prompt = preset + '\n三个人物视图保持相同高度。'
   const outputs = await page.evaluate(async text => {
@@ -67,7 +78,6 @@ async function verifyTurnaroundCard(app, page, lib, portraitUrl, workingImage, a
     fixture.pending = new Promise(resolve => { fixture.finish = resolve })
     globalThis.dramaTurnaroundFixture = fixture
   }, outputs)
-  await lib.getByRole('button', { name: '查看 林岚（已确认）', exact: true }).click()
   const gallery = lib.getByRole('region', { name: '图片与候选' })
   const baseCard = gallery.locator('.drama-image-choice').filter({ has: page.getByText('定稿底图', { exact: true }) })
   const start = baseCard.locator('.drama-choice-actions').getByRole('button', { name: '生成三视图', exact: true })
@@ -173,7 +183,7 @@ async function verifyTurnaroundCard(app, page, lib, portraitUrl, workingImage, a
   assert.deepEqual(repeated[1].extras.referenceImages, [portraitUrl])
   assert.equal(await workingImage(), selectedUrl)
   const savedCount = await lib.locator('.inspector-history .drama-image-choice').count()
-  await lib.getByRole('button', { name: '关闭资产详情' }).click()
+  await closeToBoard()
   await lib.getByRole('button', { name: /^角色\s*\d+/ }).click()
   await lib.getByRole('button', { name: '林岚（已确认） · 图片版本（' + savedCount + '）', exact: true }).click()
   const versions = lib.getByRole('region', { name: '图片版本', exact: true })

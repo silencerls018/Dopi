@@ -11,7 +11,7 @@ import i18n from './i18n'
 
 const oxlycTheme = buildOxlycTheme()
 
-export function OxlycAppProviders({ children }: { children: React.ReactNode }): JSX.Element {
+export function OxlycAppProviders({ children }: { children: React.ReactNode }): React.JSX.Element {
   const { colorScheme } = useOxlycColorScheme()
   React.useEffect(() => window.oxlycDesktop?.app?.onServicesReady?.(() => {
     void import('./config/modelCatalogCache').then(({ notifyModelOptionsRefresh }) => {

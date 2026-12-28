@@ -8,7 +8,7 @@ import './generateActionIcon.css'
 /** Fixed by execution type. Ready buttons idle-loop; hover intensifies motion. */
 export function GenerateActionIcon({ media, enabled = true, size = 22 }: {
   media: 'image' | 'video'; enabled?: boolean; size?: number
-}): JSX.Element {
+}): React.JSX.Element {
   const preference = useWorkDotPreference()
   const { ref, hovered, motionEnabled } = useDotHover(enabled && preference.enabled)
   const clipId = useId()

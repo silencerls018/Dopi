@@ -1,19 +1,18 @@
 import { useTranslation } from 'react-i18next'
-import { CanvasSelectedSkill, CanvasSkillPicker } from './CanvasSkillPicker'
+import { CanvasSelectedSkill, CanvasSkillPicker, type SkillImporter } from './CanvasSkillPicker'
 import type { NativeCanvasSkill } from '../agent/nativeCanvasClient'
-import { reasoningEffortLabel } from '../agent/nativeCanvasReasoning'
 import type { TextApiDefault } from '../../../../electron/catalog/textApiSelectionContract'
 import type { useHermesCanvasModel } from './useHermesCanvasModel'
-import { CanvasModelSettingsPopover } from './CanvasModelSettingsPopover'
-import { CanvasContextWindowControl } from './CanvasContextWindowControl'
+import { NativeCanvasReasoningControl } from './NativeCanvasReasoningControl'
 
-export function HermesCanvasControls({ direct, options, preferred, onChange, onAddFiles, disabled, skills, skillId, importing, onSkillChange, onFocusInput, onDeleteSkill, onRenameSkill, deleting }: {
+export function HermesCanvasControls({ direct, options, preferred, onChange, onAddFiles, disabled, skills, skillId, importing, onSkillChange, onFocusInput, onDeleteSkill, onRenameSkill, deleting, importer }: {
+  importer?: SkillImporter
   direct?: boolean; options: ReturnType<typeof useHermesCanvasModel>; preferred?: TextApiDefault
   onChange: (value: TextApiDefault) => void; onAddFiles: () => void; disabled: boolean
   skills: NativeCanvasSkill[]; skillId: string; importing: boolean
   onSkillChange: (id: string) => void; onFocusInput: () => void
   onDeleteSkill: (id: string) => void; onRenameSkill: (id: string, displayName: string) => Promise<void>; deleting?: string
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const { data, choice, loading } = options
   const value: TextApiDefault | undefined = choice || preferred
@@ -24,24 +23,18 @@ export function HermesCanvasControls({ direct, options, preferred, onChange, onA
   return <div className="canvas-assistant__native-controls">
     <CanvasSelectedSkill skills={skills} skillId={skillId} disabled={skillDisabled} onSkillChange={onSkillChange} />
     <div className="canvas-assistant__native-toolbar">
-      <CanvasSkillPicker skills={skills} skillId={skillId} disabled={skillDisabled} onSkillChange={onSkillChange} onAddFiles={onAddFiles} onFocusInput={onFocusInput} onDeleteSkill={onDeleteSkill} onRenameSkill={onRenameSkill} />
+      <CanvasSkillPicker importer={importer} skills={skills} skillId={skillId} disabled={disabled || !!deleting} onSkillChange={onSkillChange} onAddFiles={onAddFiles} onFocusInput={onFocusInput} onDeleteSkill={onDeleteSkill} onRenameSkill={onRenameSkill} />
       <div className="canvas-assistant__model">
         <select aria-label={direct ? 'Dopi API 对话模型' : 'Hermes 对话模型'} title={selectedModel?.label} value={id(selectedModel)} disabled={disabled || loading || !availableModels.length}
           onChange={event => { const item = data?.choices.find(row => id(row) === event.target.value); if (item?.available) onChange({ vendorKey: item.vendorKey, modelKey: item.modelKey, reasoningEffort: 'default' }) }}>
           {!selectedModel ? <option value="" disabled hidden>{loading ? '读取模型…' : availableModels.length ? '请选择可用模型' : '暂无可用模型'}</option> : null}
           {availableModels.map(row => <option key={id(row)} value={id(row)}>{row.label}</option>)}
         </select>
-        {!direct && <CanvasModelSettingsPopover modelId={id(value)} name={data?.choices.find(row => id(row) === id(value))?.label || t('generationCommon.workspace.chatModel')} disabled={disabled || loading || !choice}>
-        <label className="canvas-assistant__hermes-reasoning">推理强度<select aria-label="Hermes 推理强度" title="本画布下一条消息的推理强度" value={value?.reasoningEffort || data?.reasoning?.selected || 'default'}
-          disabled={disabled || loading || !choice || !!data?.reasoning?.managedByAccount
-            || (data?.reasoning?.state !== 'available' && (!value?.reasoningEffort || !!data?.reasoning?.options.includes(value.reasoningEffort)))}
-          onChange={event => { if (choice) onChange({ ...choice, reasoningEffort: event.target.value }) }}>
-          {data?.reasoning?.managedByAccount ? <option value={value?.reasoningEffort || 'default'}>账号档位 · {reasoningEffortLabel(value?.reasoningEffort || 'default')}</option>
-            : (data?.reasoning?.options || ['default']).map(effort => <option key={effort} value={effort}>推理 · {data?.reasoning?.state === 'unsupported' ? '不支持' : data?.reasoning?.state === 'unknown' ? '未提供档位' : reasoningEffortLabel(effort)}</option>)}
-          {!data?.reasoning?.managedByAccount && value?.reasoningEffort && data?.reasoning && !data.reasoning.options.includes(value.reasoningEffort) ? <option value={value.reasoningEffort}>推理 · 需重选</option> : null}
-        </select></label>
-        <CanvasContextWindowControl note="由 Hermes 按当前 API 的上下文容量管理和压缩；当前连接未提供可选档位。" />
-        </CanvasModelSettingsPopover>}
+        {!direct && choice && data?.reasoning && !data.reasoning.managedByAccount &&
+          <NativeCanvasReasoningControl disabled={disabled || loading} value={value?.reasoningEffort}
+            model={{ id: id(choice), name: selectedModel?.label || t('generationCommon.workspace.chatModel'),
+              reasoningEfforts: data.reasoning.state === 'available' ? data.reasoning.options : ['default'], defaultReasoningEffort: 'default' }}
+            onChange={reasoningEffort => onChange({ ...choice, reasoningEffort: reasoningEffort || 'default' })} />}
       </div>
     </div>
   </div>

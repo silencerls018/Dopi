@@ -1,16 +1,33 @@
 import { canvasDragExceededThreshold, isCanvasInteractiveTarget, isCanvasPointerLockedTarget } from '../canvasPointerGestureModel'
 import type { LightScene } from './preferences'
+import { createPointerMotion } from './pointerMotion'
 
 const BUSY = '[data-dragging], [data-panning], [data-viewport-moving="true"], [data-connecting], [data-space-pan]'
 
 // Only this private target receives pointer input. React Bits never subscribes to the workbench window.
-export function observeLightPointer(stage: HTMLElement, mode: LightScene, enabled: () => boolean, signal: AbortSignal) {
+export function observeLightPointer(
+  stage: HTMLElement,
+  mode: LightScene,
+  enabled: () => boolean,
+  signal: AbortSignal,
+  wake: () => void,
+) {
   const input = new EventTarget()
   const held = new Set<number>()
   let inside = false
   let press: { id: number; x: number; y: number } | undefined
   let delay = 0
   let boosted = false
+  const motion = createPointerMotion((x, y) => {
+    // Threads shifts the entire wave with no separate sensitivity prop.
+    // Keep the true cursor location for local effects such as dots and fluid.
+    if (mode === 'threads') {
+      const rect = stage.getBoundingClientRect()
+      x = x * 0.3 + (rect.left + rect.width / 2) * 0.7
+      y = y * 0.3 + (rect.top + rect.height / 2) * 0.7
+    }
+    input.dispatchEvent(new PointerEvent('pointermove', { clientX: x, clientY: y, pointerType: 'mouse' }))
+  })
 
   function endPress() {
     window.clearTimeout(delay)
@@ -20,8 +37,9 @@ export function observeLightPointer(stage: HTMLElement, mode: LightScene, enable
   }
 
   function leave() {
-    endPress()
     if (!inside) return
+    endPress()
+    motion.clear()
     inside = false
     input.dispatchEvent(new PointerEvent(mode === 'dotGrid' ? 'pointerout' : 'pointerleave'))
   }
@@ -47,7 +65,8 @@ export function observeLightPointer(stage: HTMLElement, mode: LightScene, enable
     if (press) endPress()
     if (held.size || !allowed(e)) return leave()
     inside = true
-    input.dispatchEvent(new PointerEvent('pointermove', e))
+    motion.target(e.clientX, e.clientY, performance.now())
+    if (motion.moving()) wake()
   }
 
   function down(e: PointerEvent) {
@@ -82,7 +101,9 @@ export function observeLightPointer(stage: HTMLElement, mode: LightScene, enable
   return {
     input,
     leave,
-    blocked() {
+    moving: motion.moving,
+    step: motion.step,
+    gestureActive() {
       if (!enabled()) leave()
       if (stage.matches(BUSY)) {
         leave()

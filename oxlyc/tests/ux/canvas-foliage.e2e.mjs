@@ -11,7 +11,11 @@ await runFixture('tests/ux/canvas-foliage.fixture.tsx', 'canvas-foliage', async 
   const scene = page.locator('[data-foliage-scene]')
   const state = () => page.evaluate(() => { const s = interactionTest.canvas.getState(); return { nodes: s.nodes, edges: s.edges, zoom: s.canvasZoom, offset: s.canvasOffset, pending: s.pendingConnectionSourceId } })
   const pose = () => stage.evaluate(el => el.style.translate)
-  const settings = async () => { await page.locator('[data-canvas-appearance-trigger]').click(); await page.locator('[data-foliage-controls]').waitFor() }
+  const settings = async () => {
+    await page.locator('[data-canvas-appearance-trigger]').click()
+    await page.locator('[data-appearance-tab=motion]').click()
+    await page.locator('[data-foliage-controls]').waitFor()
+  }
   const closeSettings = () => page.getByRole('button', { name: '关闭画布设置', exact: true }).click()
   const ready = async () => { await scene.waitFor(); await page.waitForFunction(() => document.querySelector('[data-foliage-scene]')?.dataset.foliageScene === 'ready'); await page.locator('[data-node-id="node-0"]').waitFor() }
   await page.goto(`${base}?zoom=0.8`)

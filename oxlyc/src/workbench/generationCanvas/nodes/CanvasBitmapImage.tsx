@@ -30,7 +30,7 @@ export function CanvasBitmapImage({ src, displayWidth, className, style, alt = '
   const [nearby, setNearby] = React.useState(true)
   const reported = React.useRef({ src: '', width: 0, height: 0 })
   const visibleRef = React.useRef(priority === true)
-  const paintedRef = React.useRef<{ bitmap: ImageBitmap; width: number; height: number; fit: string }>()
+  const paintedRef = React.useRef<{ bitmap: ImageBitmap; width: number; height: number; fit: string }>(undefined)
   const draw = React.useCallback(() => {
     const canvas = canvasRef.current, handle = handleRef.current
     if (!canvas || !handle || !canvas.clientWidth || !canvas.clientHeight) return

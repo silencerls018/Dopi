@@ -117,8 +117,9 @@ try {
   // The real video prompt editor opens the actual @ extension and virtualized picker.
   const video = page.locator('[data-node-id="video-node"]')
   await video.click()
-  const preview = video.locator('.node-inline-composer__prompt-preview')
-  if (await preview.count()) await preview.click()
+  // Selecting the video may already have replaced its read-only preview with the editor.
+  const prompt = video.locator('.node-inline-composer__prompt-preview:visible,[contenteditable=true]:visible').first()
+  await prompt.click()
   const editor = video.locator('[contenteditable="true"]').first()
   await editor.click(); await page.keyboard.press('Control+End');
   await editor.press('@')
@@ -181,7 +182,7 @@ try {
   await page.evaluate(() => { localStorage.setItem('oxlyc-color-scheme', 'light') }); await page.reload()
   await settings(); await page.screenshot({ path: path.join(output, 'settings-light.png') }); await dialog().getByRole('button', { name: '关闭', exact: true }).click()
   await video.click()
-  if (await preview.count()) await preview.click()
+  await prompt.click()
   await editor.click(); await page.keyboard.press('Control+End'); await page.keyboard.type(' @')
   await mentions.waitFor()
   await mentions.locator('[data-picker-scope="current"]').click()

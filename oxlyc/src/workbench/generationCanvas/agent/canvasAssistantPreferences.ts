@@ -1,6 +1,7 @@
 import React from 'react'
 import type { NativeCanvasAgent } from './nativeCanvasClient'
 import { isNativeCanvasAgent, NATIVE_CANVAS_AGENTS } from '../../../../electron/shared/nativeCanvas'
+import { CANVAS_ASSISTANT_ID, canvasNativeAssistantRoleId } from '../../../../electron/shared/canvasAssistant'
 import { isContextTokens } from '../../../../electron/shared/canvasContextWindow'
 
 export type CanvasAssistantRuntimeMode = 'hermes' | 'native' | 'direct'
@@ -89,6 +90,12 @@ function readPreferences(key: string): CanvasAssistantPreferences {
 
 export function readCanvasAssistantPreferences(projectId: string, canvasId: string) {
   return readPreferences(canvasAssistantPreferenceKey(projectId, canvasId))
+}
+
+/** Before the panel mounts, the active store can still point at the previous canvas or Hermes. */
+export function selectedCanvasAssistantRole(projectId: string, canvasId: string) {
+  const { mode, agent } = readCanvasAssistantPreferences(projectId, canvasId)
+  return mode === 'hermes' ? CANVAS_ASSISTANT_ID : canvasNativeAssistantRoleId(canvasId, mode === 'direct' ? 'dopi' : agent)
 }
 
 /** Provider and model preferences belong to this canvas, never to the global account. */

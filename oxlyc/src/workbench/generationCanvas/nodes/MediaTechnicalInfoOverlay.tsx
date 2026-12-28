@@ -65,7 +65,7 @@ function colorDescription(info: DesktopMediaAssetInfo, bitsPerChannel: string): 
   ].filter(Boolean))].join(' · ') || '—'
 }
 
-function InfoRow({ label, value }: { label: string; value: React.ReactNode }): JSX.Element {
+function InfoRow({ label, value }: { label: string; value: React.ReactNode }): React.JSX.Element {
   return (
     <div className="grid grid-cols-[88px_minmax(0,1fr)] items-baseline gap-4">
       <dt className="text-white/60">{label}</dt>
@@ -78,7 +78,7 @@ export function MediaTechnicalInfoOverlay({ url, mediaType, className }: {
   url: string
   mediaType: 'image' | 'video'
   className?: string
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const [state, setState] = React.useState<LoadState>({ status: 'loading' })
 

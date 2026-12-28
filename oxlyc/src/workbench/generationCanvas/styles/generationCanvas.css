@@ -26,6 +26,16 @@
   line-height: 1.65;
 }
 
+/* Reuse the title palette in Flow. Other canvas themes use the media tokens. */
+[data-empty-media='image'] {
+  --empty-media-accent: var(--flow-aqua, color-mix(in srgb, var(--oxlyc-media-accent) 65%, var(--oxlyc-ink)));
+}
+[data-empty-media='video'] {
+  --empty-media-accent: var(--flow-rose, color-mix(in srgb, var(--oxlyc-media-video) 65%, var(--oxlyc-ink)));
+}
+[data-empty-media] {
+  background-color: color-mix(in srgb, var(--empty-media-accent) 7%, var(--oxlyc-studio-surface));
+}
 .generation-node-invitation {
   position: absolute;
   inset: 0;
@@ -35,7 +45,7 @@
   padding: 16px;
   pointer-events: none;
   font-family: var(--oxlyc-font-sans);
-  background: radial-gradient(ellipse at 50% 100%, color-mix(in srgb, var(--oxlyc-studio-accent) 8%, transparent), transparent 75%), var(--oxlyc-studio-surface);
+  background-image: radial-gradient(ellipse at 50% 100%, color-mix(in srgb, var(--empty-media-accent) 8%, transparent), transparent 75%);
 }
 .generation-node-invitation::before {
   content: "";
@@ -56,7 +66,7 @@
   text-align: center;
   text-wrap: balance;
 }
-.generation-node-invitation__mark { margin-bottom: 4px; color: var(--oxlyc-studio-accent); }
+.generation-node-invitation__mark { margin-bottom: 4px; color: var(--empty-media-accent); }
 
 /* At overview scale a blurred shadow per handle and a masked dot pattern per
    placeholder can take longer to repaint than the actual media. Keep the
@@ -73,13 +83,10 @@
     outline-offset: -1px;
   }
   & .generation-node-invitation {
-    background: none;
+    background-image: none;
   }
   & .generation-node-invitation::before {
     content: none;
-  }
-  & .generation-node-invitation__mark {
-    display: none;
   }
 }
 
@@ -114,6 +121,15 @@
   --generation-canvas-color-light-purple: #f0edf6;
   --generation-canvas-color-light-pink: #f5edef;
   --generation-canvas-color-sand: #f2eada;
+  --generation-canvas-color-graphite: #d7dbe1;
+  --generation-canvas-color-sage: #dfe5d1;
+  --generation-canvas-color-jade: #cce6da;
+  --generation-canvas-color-lagoon: #cbe4e9;
+  --generation-canvas-color-ink-blue: #cddbef;
+  --generation-canvas-color-indigo: #d9d7f1;
+  --generation-canvas-color-plum: #e7d3e6;
+  --generation-canvas-color-wine: #eed1d8;
+  --generation-canvas-color-terracotta: #efd7c9;
   --generation-canvas-theme-pattern-color: rgb(71 82 76 / 0.16);
 }
 
@@ -129,6 +145,15 @@
   --generation-canvas-color-light-purple: #251f2d;
   --generation-canvas-color-light-pink: #2b2024;
   --generation-canvas-color-sand: #2b2417;
+  --generation-canvas-color-graphite: #343840;
+  --generation-canvas-color-sage: #343d2b;
+  --generation-canvas-color-jade: #173c32;
+  --generation-canvas-color-lagoon: #143c47;
+  --generation-canvas-color-ink-blue: #1c3150;
+  --generation-canvas-color-indigo: #302c51;
+  --generation-canvas-color-plum: #422b45;
+  --generation-canvas-color-wine: #492530;
+  --generation-canvas-color-terracotta: #4a3029;
   --generation-canvas-theme-pattern-color: rgb(139 151 144 / 0.16);
 }
 
@@ -575,23 +600,6 @@
    只在 data-tidying 期间开——常驻会让拖拽迟滞跟手（手感 bug）。 */
 .generation-canvas-v2__nodes[data-tidying='true'] .generation-canvas-v2-node {
   transition: transform 0.55s cubic-bezier(0.2, 0.7, 0.3, 1);
-}
-
-/* 新落点节点弹入（add/paste/Agent）。用**独立 scale 属性**而非 transform——
-   根节点 transform 已被 translate(定位) 占用，独立 scale 与之组合不冲突（不会把节点弹回原点）。 */
-.generation-canvas-v2-node[data-appear='true'] {
-  animation: generation-canvas-v2-node-in 340ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
-}
-
-@keyframes generation-canvas-v2-node-in {
-  from {
-    opacity: 0;
-    scale: 0.82;
-  }
-  to {
-    opacity: 1;
-    scale: 1;
-  }
 }
 
 .generation-canvas-v2-node[data-focus-flash='true'] .generation-canvas-v2-node__preview {

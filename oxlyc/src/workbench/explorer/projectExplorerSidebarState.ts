@@ -6,6 +6,17 @@ export function collapsedAfterRailSelection(collapsed: boolean, selectingActiveT
   return collapsed || selectingActiveTab
 }
 
+/** 首次展开（含拖入临显）才读素材。收起后只保留当前项目的面板。 */
+export function shouldMountAssetBrowser(input: {
+  panelVisible: boolean
+  assetTabActive: boolean
+  projectId: string | null
+  openedProjectId: string | null
+}): boolean {
+  return (input.panelVisible && input.assetTabActive) ||
+    (input.projectId !== null && input.projectId === input.openedProjectId)
+}
+
 /** 原生输入法候选窗可能制造假的 pointerleave；输入尚未结束时不得收回侧栏。 */
 export function shouldDeferSidebarAutoHide(input: {
   pointerInside: boolean

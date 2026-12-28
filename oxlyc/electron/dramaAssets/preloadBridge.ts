@@ -29,7 +29,9 @@ export function createDramaAssetsBridge(ipcRenderer: IpcRenderer) {
       analyses: (id: string) => ipcRenderer.invoke('oxlyc:drama-assets:analyses', id),
       analysis: (id: string, task: string) => ipcRenderer.invoke('oxlyc:drama-assets:analysis', id, task),
       analysisPrompts: (id: string, task: string, revision: number, raw: Record<string,unknown>) => ipcRenderer.invoke('oxlyc:drama-assets:analysis-prompts', id, task, revision, raw),
-      publishAnalysisCards: (id: string, task: string, revision: number) => ipcRenderer.invoke('oxlyc:drama-assets:publish-analysis-cards', id, task, revision),
+      publishAnalysisCards: (id: string, task: string, revision: number,
+        mode?: import('../shared/drama/publicationMode').AnalysisPublicationMode, expected?: number) =>
+        ipcRenderer.invoke('oxlyc:drama-assets:publish-analysis-cards', id, task, revision, mode, expected),
       prepareAnalysis: (id: string, task: string) => ipcRenderer.invoke('oxlyc:drama-assets:analysis-import', id, task),
       beginDraft: (projectId: string, revision: number) => ipcRenderer.invoke('oxlyc:drama-assets:begin-draft', projectId, revision),
       endDraft: (projectId: string, token: string) => ipcRenderer.invoke('oxlyc:drama-assets:end-draft', projectId, token),

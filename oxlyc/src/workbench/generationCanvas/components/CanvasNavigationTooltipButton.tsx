@@ -18,7 +18,7 @@ export function CanvasNavigationTooltipButton({
   className,
   onClick,
   ...buttonProps
-}: CanvasNavigationTooltipButtonProps): JSX.Element {
+}: CanvasNavigationTooltipButtonProps): React.JSX.Element {
   const handleClick = React.useCallback<React.MouseEventHandler<HTMLButtonElement>>((event) => {
     if (disabled) {
       event.preventDefault()

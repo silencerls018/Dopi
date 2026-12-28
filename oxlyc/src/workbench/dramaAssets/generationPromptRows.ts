@@ -8,6 +8,7 @@ import { imagePromptBody } from './imagePromptBody'
 import { verbatimDirection, type studioDirection } from './studioDirection'
 import type { LibraryDocument } from './librarySession'
 import type { DramaAsset } from './model'
+import { framedWriting } from './assetImageAspect'
 
 type Options = {
   doc: LibraryDocument
@@ -30,12 +31,13 @@ type Options = {
   canSubmitOutfit: boolean
   savedSource: SavedGenerationPromptSource
   statePrompt: boolean
+  aspects?: ReadonlyMap<string, string>
 }
 
 /** Build the editable rows and the text actually submitted from the same sources. */
 export function generationPromptRows({ doc, byId, language, activeDrafts, notes, outfitNotes,
   batchOutfits, batchReferences, direction, studioAsset, editingAssetText, directDrafts, chosenSkill,
-  savedSkillPrompts, savedEdits, selectedIds, plannedSet, canSubmitOutfit, savedSource, statePrompt }: Options) {
+  savedSkillPrompts, savedEdits, selectedIds, plannedSet, canSubmitOutfit, savedSource, statePrompt, aspects }: Options) {
   const assets = doc.library.assets
   const directInputs = (asset: DramaAsset, verbatim: boolean, promptDraft = activeDrafts[asset.id]) => {
     const id = asset.id
@@ -54,7 +56,8 @@ export function generationPromptRows({ doc, byId, language, activeDrafts, notes,
     const { draft, raw, edit } = directInputs(asset, verbatim)
     if (edit) return resolveDramaImageWriting({ ...edit, verbatimPromptFields: true, profile: { mode: 'asset', source: '本次手动编辑', fingerprint: '' } }, language)
     if (draft !== undefined) return { ...raw, verbatimPromptFields: true as const }
-    return withGenerationDesign(doc, asset, directDramaImageWriting(asset, notes[asset.id], batchOutfits[asset.id], assets, undefined, language))
+    return framedWriting(withGenerationDesign(doc, asset, directDramaImageWriting(asset, notes[asset.id], batchOutfits[asset.id], assets, undefined, language)),
+      asset, aspects?.get(asset.id))
   }
   const skillPromptRows = [...savedSkillPrompts].map(([id, saved]) => {
     const draftKey = JSON.stringify(['skill', chosenSkill, id])
@@ -66,7 +69,10 @@ export function generationPromptRows({ doc, byId, language, activeDrafts, notes,
       profile: { mode: 'asset', source: '本次手动编辑', fingerprint: '' },
       editedFrom: saved.profile.mode === 'asset' ? saved.editedFrom : saved.profile } : saved
     const asset = byId.get(id)!
-    const submission = inspectDramaSubmission(() => withGenerationDesign(doc, asset, resolveDramaImageWriting(writing, language)))
+    const submission = inspectDramaSubmission(() => {
+      const result = withGenerationDesign(doc, asset, resolveDramaImageWriting(writing, language))
+      return edit ? result : framedWriting(result, asset, aspects?.get(id), chosenSkill)
+    })
     return { id, name: asset.name, prompt: writing.prompt, negativePrompt: writing.negativePrompt,
       source: dramaWritingSource(saved), sourceKey, draftKey, modified: !!edit,
       submission }
@@ -99,7 +105,8 @@ export function generationPromptRows({ doc, byId, language, activeDrafts, notes,
       !asset.dependencies.length && !includedProps(id, assets).length ? readSavedGenerationPrompt(doc, asset, savedSource, language) : undefined
     // Match the visible language tab on a single card, just as for a saved Skill.
     const submission = inspectDramaSubmission(() => card?.inferred && studioAsset?.id === id
-      ? withGenerationDesign(doc, asset, { ...raw, prompt: imagePromptBody(card), promptLanguage: language, verbatimPromptFields: true })
+      ? framedWriting(withGenerationDesign(doc, asset, { ...raw, prompt: imagePromptBody(card), promptLanguage: language, verbatimPromptFields: true }),
+        asset, aspects?.get(id))
       : directText(asset, true))
     if (card?.bilingual) visibleSubmissions.set(id, submission)
     const prompt = edit?.prompt ?? activeDrafts[id] ?? submission.writing?.prompt ?? raw.prompt

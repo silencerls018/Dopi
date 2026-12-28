@@ -39,7 +39,7 @@ export default function GroupItem({
   onDropGroup,
   onContextMenu,
   onNodeContextMenu,
-}: Props): JSX.Element {
+}: Props): React.JSX.Element {
   const { t } = useTranslation()
   const [expanded, setExpanded] = React.useState(!group.collapsed)
   const [dragOver, setDragOver] = React.useState(false)

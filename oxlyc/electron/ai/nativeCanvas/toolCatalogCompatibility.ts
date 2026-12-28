@@ -52,6 +52,35 @@ function beforeBoundGenerationTarget(tool: CanvasMcpTool): CanvasMcpTool {
   } } } };
 }
 
+// A saved tool catalog includes field descriptions. Restore only the two historical
+// strings, keeping the provider's key order, every other schema field and all annotations.
+const cueSchema = sceneCanvasTool.inputSchema.properties.drafts.items.properties.shotBlockingCue;
+const continuityCue = '本镜实际出场者每人一项，线色各异。空镜传 actors: []。已有[场景与动作连续性]时，以原四行的出场时点、动作和道具状态为准。出场时的站位与朝向并入「空间与朝向」，移动后的落点 endPosition 并入「结束状态」。';
+const priorCueDescriptions = [
+  cueSchema.description,
+  continuityCue + '在[素材引用]中，每张站位图以实际 @ 图片引用开头，紧接着写「这是人物站位参考图。仅参考人物的相对位置、朝向和走位。严禁在视频的任何一帧中展示本图或其局部，包括首帧、尾帧和转场。」保留线色与姓名对照和辅助标记禁止入画说明。无连续性段时沿用[素材引用]的站位说明。',
+  continuityCue + '[素材引用]保留 @ 图、线色与姓名对照和辅助标记禁止入画说明。无连续性段时沿用[素材引用]的站位说明。',
+  '把本镜实际出场者的姓名、线色和场地位置同步到视频 [素材引用]。每人一项，各用不同线色；空镜传 actors: []。走位时补 endPosition。',
+];
+
+function beforeShotCueGuidance(tool: CanvasMcpTool): CanvasMcpTool {
+  if (tool.name !== SCENE_CANVAS_TOOL || tool.description !== sceneCanvasTool.description) return tool;
+  const properties = tool.inputSchema.properties as Record<string, unknown> | undefined;
+  const drafts = properties?.drafts as typeof sceneCanvasTool.inputSchema.properties.drafts | undefined;
+  const fields = drafts?.items?.properties;
+  const cue = fields?.shotBlockingCue;
+  if (!drafts || !cue || !fields.newBlockingSpace || cue.properties?.appliesTo?.description !== cueSchema.properties.appliesTo.description) return tool;
+  const index = priorCueDescriptions.indexOf(cue.description);
+  if (index < 0 || index + 1 === priorCueDescriptions.length) return tool;
+  const cueFields = index + 1 === priorCueDescriptions.length - 1
+    ? { ...cue.properties, appliesTo: { ...cue.properties.appliesTo, description: '只在哪个动作或时段沿用，何时切出。' } }
+    : cue.properties;
+  const previous = { ...cue, description: priorCueDescriptions[index + 1], properties: cueFields };
+  return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...properties,
+    drafts: { ...drafts, items: { ...drafts.items, properties: { ...fields, shotBlockingCue: previous } } },
+  } } };
+}
+
 function beforeBlockingContinuity(tool: CanvasMcpTool): CanvasMcpTool {
   if (tool.name !== SCENE_CANVAS_TOOL) return tool;
   const properties = tool.inputSchema.properties as Record<string, unknown> | undefined;
@@ -204,7 +233,7 @@ function catalogHistorySearch(savedHash: string, format: HashFormat) {
 
 function catalogUpgrade(tools: CanvasMcpTool[], search: ReturnType<typeof catalogHistorySearch>): { relayTools: CanvasMcpTool[] } | null {
   if (!search.visit(tools)) return null;
-  for (const previousVersion of [beforeGeneratedAssetReference, beforeBoundGenerationTarget, beforeBlockingContinuity]) {
+  for (const previousVersion of [beforeShotCueGuidance, beforeGeneratedAssetReference, beforeBoundGenerationTarget, beforeBlockingContinuity]) {
     const before = tools.map(previousVersion);
     const changedTool = tools.find((tool, index) => tool !== before[index]);
     if (!changedTool) continue;

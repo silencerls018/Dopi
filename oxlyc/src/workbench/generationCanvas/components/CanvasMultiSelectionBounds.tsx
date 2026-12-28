@@ -60,16 +60,14 @@ export function CanvasMultiSelectionBounds({
   selectedNodeIds,
   padding,
   disabled,
-  appearing,
   onPointerDown,
 }: {
   bounds: Bounds | null
   selectedNodeIds: string[]
   padding: number
   disabled: boolean
-  appearing?: boolean
   onPointerDown: React.PointerEventHandler<HTMLDivElement>
-}): JSX.Element | null {
+}): React.JSX.Element | null {
   useTranslation()
   const menu = useNodeVisualTagMenu({ nodeIds: selectedNodeIds, disabled })
   const startDrag = useNodeConnectionDrag(selectedNodeIds[0] || '', side =>
@@ -96,7 +94,7 @@ export function CanvasMultiSelectionBounds({
       cancelAnimationFrame(raf)
       window.removeEventListener('resize', align)
     }
-  }, [active, bounds, offset, zoom, appearing])
+  }, [active, bounds, offset, zoom])
   if (!bounds || selectedNodeIds.length <= 1) return null
   return (
     <>

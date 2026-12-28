@@ -12,9 +12,18 @@ import { findVideoCardImage } from '../../../electron/shared/drama/videoCardSubm
 import { useDramaVideoReferences } from './useDramaVideoReferences'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
 
+// Missing cards and disconnected files share the warning treatment, but
+// only files belong to the editor's "clear disconnected" operation.
+function mentionClass(warning: boolean, interactive: boolean) {
+  return cn('inline-flex items-center gap-[0.3em] mx-[0.15em] pr-[0.45em] rounded-oxlyc-sm border overflow-hidden',
+    warning ? 'border-dashed border-oxlyc-warning bg-oxlyc-warning/10' : 'border-oxlyc-line bg-oxlyc-ink-05',
+    interactive ? 'align-[-0.38em] h-[1.7em] cursor-pointer hover:outline hover:outline-2 hover:outline-offset-1 hover:outline-oxlyc-accent'
+      : 'align-middle h-[1.5em] my-[0.12em] max-w-[calc(100%-0.3em)] pl-[0.45em] cursor-default')
+}
+
 // @ 内联引用 chip 的 nodeview 组件:句中一个 18px 缩略图(样张 v4 .atChip)。
 // 单独成文件,让 AssetMentionNode 只导出 Tiptap Node(非组件)——避免 react-refresh/only-export-components 警告。
-export default function AssetMentionChip({ node }: NodeViewProps): JSX.Element {
+export default function AssetMentionChip({ node }: NodeViewProps): React.JSX.Element {
   return <AssetMentionDisplay url={String(node.attrs.url || '')} index={Number(node.attrs.index)}
     kind={node.attrs.kind === 'audio' || node.attrs.kind === 'video' ? node.attrs.kind : 'image'}
     label={typeof node.attrs.label === 'string' ? node.attrs.label : undefined} nodeView />
@@ -36,14 +45,33 @@ type MentionDisplayProps = {
   nodeView?: boolean
 }
 
-export function AssetMentionDisplay(props: MentionDisplayProps): JSX.Element {
+export function AssetMentionDisplay(props: MentionDisplayProps): React.JSX.Element {
   const card = parseDramaCardReference(props.url)
   return card ? <CardMentionDisplay {...props} card={card} /> : <MediaMentionDisplay {...props} />
 }
 
-function CardMentionDisplay({ card, ...props }: MentionDisplayProps & {
-  card: NonNullable<ReturnType<typeof parseDramaCardReference>>
-}) {
+type CardReference = NonNullable<ReturnType<typeof parseDramaCardReference>>
+
+// A separately chosen canvas image can still be resolved at submission.
+// This status describes only the card referenced by the original ID.
+function cardStatus(card: CardReference, projectId: string | null, hasSnapshot: boolean,
+  entry?: { imageVersionId?: string }) {
+  if (!projectId) return
+  if (projectId !== card.projectId) return 'foreignCard'
+  if (!hasSnapshot) return
+  if (card.assetId.includes(':image:') || entry?.imageVersionId === card.assetId) return 'missingVersion'
+  return entry ? 'card' : 'unlinked'
+}
+
+const statusLabels = {
+  unlinked: 'assetLibrary.cardUnlinked',
+  foreignCard: 'assetLibrary.cardUnlinked',
+  missingVersion: 'assetLibrary.cardVersionUnavailable',
+  card: 'assetLibrary.cardWithoutImage',
+} as const
+
+function CardMentionDisplay({ card, ...props }: MentionDisplayProps & { card: CardReference }) {
+  const { t } = useTranslation()
   const projectId = useProjectCanvasStore(state => state.projectId)
   const directory = useDramaVideoReferences(projectId === card.projectId ? projectId : null)
   const image = findVideoCardImage(projectId || '', props.url, directory.cards)
@@ -51,17 +79,28 @@ function CardMentionDisplay({ card, ...props }: MentionDisplayProps & {
   const currentName = entry?.name
   const label = '@' + (currentName || card.name).replace(/^@/, '')
   if (image) return <MediaMentionDisplay {...props} url={image.url} cardLabel={label} />
-  const names = currentName && currentName !== card.name ? currentName + '（原引用为' + card.name + '）' : card.name
-  const hint = names + (card.assetId.includes(':image:') || entry?.imageVersionId === card.assetId
-    ? ' · 请检查所选图片版本，或重新选择参考图。'
-    : ' · 有匹配图片时用作参考。没有图片时，生成视频会保留资产名称。')
+  const state = cardStatus(card, projectId, directory.hasSnapshot, entry)
+  const warning = !!state && state !== 'card'
+  const status = state && t(statusLabels[state])
+  const hint = !state ? undefined : state === 'unlinked' ? t('assetLibrary.cardUnlinkedHint')
+    : t(`generationCommon.composer.magicReferenceIssue.${state}`)
+  const names = currentName && currentName !== card.name
+    ? t('assetLibrary.cardRenamed', { name: currentName, original: card.name }) : label
   const Wrapper = props.nodeView ? NodeViewWrapper : 'span'
   return <Wrapper {...(props.nodeView ? { as: 'span' } : {})}
-    data-asset-mention="" data-drama-card-reference={card.assetId} aria-label={label} title={hint}
-    contentEditable={false}>{label}</Wrapper>
+    data-asset-mention="" data-drama-card-reference={card.assetId} data-card-state={state}
+    className={mentionClass(warning, false)} role="group" aria-label={label} aria-description={hint}
+    title={hint ? names + ' · ' + hint : names} contentEditable={false}>
+    <span className="truncate text-[0.78em] font-medium leading-tight text-oxlyc-ink">{label}</span>
+    {/* Keep status out of the prompt, copied text and asset matching. */}
+    {status && <span aria-hidden="true" data-card-status={status}
+      className={cn('shrink-0 border-l pl-[0.45em] text-[0.78em] leading-tight after:content-[attr(data-card-status)]',
+        warning ? 'border-oxlyc-warning/50 text-[color:color-mix(in_srgb,var(--oxlyc-warning)_64%,var(--oxlyc-ink))]'
+          : 'border-oxlyc-line text-oxlyc-ink-70')} />}
+  </Wrapper>
 }
 
-function MediaMentionDisplay({ url, index, kind, label, cardLabel, nodeView = false }: MentionDisplayProps & { cardLabel?: string }): JSX.Element {
+function MediaMentionDisplay({ url, index, kind, label, cardLabel, nodeView = false }: MentionDisplayProps & { cardLabel?: string }): React.JSX.Element {
   const { t } = useTranslation()
   const disconnected = React.useContext(DisconnectedMentions).includes(url) && !cardLabel
   const Wrapper = nodeView ? NodeViewWrapper : 'span'
@@ -89,8 +128,7 @@ function MediaMentionDisplay({ url, index, kind, label, cardLabel, nodeView = fa
         title={disconnected ? t('assetLibrary.disconnectedMentionHint') : kind === 'image' ? imageName : undefined}
         role={kind === 'image' ? 'button' : undefined}
         tabIndex={kind === 'image' ? 0 : undefined}
-        className={cn('inline-flex align-[-0.38em] h-[1.7em] items-center gap-[0.3em] mx-[0.15em] pr-[0.45em] rounded-oxlyc-sm border overflow-hidden cursor-pointer hover:outline hover:outline-2 hover:outline-offset-1 hover:outline-oxlyc-accent',
-          disconnected ? 'border-dashed border-oxlyc-warning bg-oxlyc-warning/10' : 'border-oxlyc-line bg-oxlyc-ink-05')}
+        className={mentionClass(disconnected, true)}
         contentEditable={false}
         onMouseEnter={preview.onMouseEnter}
         onMouseLeave={preview.onMouseLeave}

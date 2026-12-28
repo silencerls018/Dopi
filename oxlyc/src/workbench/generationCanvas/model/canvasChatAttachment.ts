@@ -68,7 +68,7 @@ function stringMeta(node: GenerationCanvasNode, key: string): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
-/** Converts the current node output into the attachment contract used by Chat AI. */
+/** Converts a requested node output into a file. Port connections use the live node instead. */
 export function buildCanvasChatAttachment(node: GenerationCanvasNode | undefined): CanvasChatAttachment | null {
   if (!node) return null
   if (isScriptDocumentNode(node)) {

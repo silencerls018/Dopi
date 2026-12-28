@@ -19,7 +19,7 @@ function formatAmount(value: number, currency: string, language: string): string
   }
 }
 
-export function ProductionDetails({ details }: Props): JSX.Element {
+export function ProductionDetails({ details }: Props): React.JSX.Element {
   const { t, i18n } = useTranslation()
   const budget = details.budget
   const amount = (value: number) => formatAmount(value, budget.currency, i18n.language)

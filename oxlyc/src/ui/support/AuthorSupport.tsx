@@ -6,7 +6,7 @@ import { AUTHOR_WECHAT, copyAuthorWeChat } from './supportContact'
 export function AuthorSupport({ context = 'error', className = '' }: {
   context?: 'about' | 'error' | 'connection'
   className?: string
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const [copyState, setCopyState] = React.useState<'idle' | 'copied' | 'failed'>('idle')
   return <div data-author-support className={`text-micro leading-relaxed text-oxlyc-ink-60 ${className}`}>

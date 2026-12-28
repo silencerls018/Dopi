@@ -16,8 +16,6 @@ const MODE_LABEL_KEYS: Record<string, string> = {
   text_to_audio: 'text_to_audio',
   image_to_audio: 'image_to_audio',
   transcribe: 'transcribe',
-  text_to_3d: 'text_to_3d',
-  image_to_3d: 'image_to_3d',
 }
 function modeTone(mode: DesktopAdapterModeResult): string {
   if (mode.state === 'verified') return 'bg-workbench-success-soft text-workbench-success'
@@ -42,7 +40,7 @@ export function AdapterVerificationScreen({
   run: DesktopProviderAdapterRun
   onClose: () => void
   onBack: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const progress = adapterRunProgress(run)
   const terminal = isAdapterRunTerminal(run.stage)

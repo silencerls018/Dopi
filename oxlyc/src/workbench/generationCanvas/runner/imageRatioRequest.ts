@@ -1,7 +1,6 @@
 import type { TaskRequestDto } from '../../api/taskApi'
 import { isJsonRecord } from '../../../../electron/jsonUtils'
 import { ASPECT_RATIO_KEYS } from '../../../../electron/shared/canvasMediaGeometry'
-import { isImagePortraitRatio } from '../../../../electron/shared/imagePortraitRatios'
 import { readCachedModelOptions } from '../../../config/modelCatalogCache'
 import { isAspectControl, nodeSelectedModelAddress } from '../nodes/controls/parameterControlModel'
 import { resolveRenderedControls } from '../nodes/nodeModelArchetype'
@@ -13,7 +12,8 @@ export function projectImageRatio(request: TaskRequestDto, meta: Record<string, 
   const guide = extras.imageRatioGuide
   delete extras.imageRatioGuide
   if (request.kind !== 'text_to_image' && request.kind !== 'image_edit') return
-  if (!isJsonRecord(guide) || !isImagePortraitRatio(guide.ratio)) return
+  // Older projects also stored guides for 1:2 and 9:21. Their saved values now travel as-is.
+  if (!isJsonRecord(guide) || guide.ratio !== '6:11') return
   const { key, ratio, auto } = guide
   if (typeof key !== 'string' || extras[key] !== ratio || typeof auto !== 'string' || !/^(auto|adaptive)$/i.test(auto)) return
 
@@ -37,7 +37,7 @@ export function projectImageRatio(request: TaskRequestDto, meta: Record<string, 
   for (const alias of [key, ...ASPECT_RATIO_KEYS]) if (wire[alias] === ratio) wire[alias] = auto
   if (isJsonRecord(wire.archetypeInput) && wire.archetypeInput[key] === ratio)
     wire.archetypeInput = { ...wire.archetypeInput, [key]: auto }
-  const example = ratio === '6:11' && !controls.some(item => item.key === 'resolution')
+  const example = !controls.some(item => item.key === 'resolution')
     ? '（例如宽 768 像素、高 1408 像素）' : ''
   request.prompt = `${request.prompt ?? ''}\n\n请直接输出宽高比严格为 ${ratio} 的竖图${example}，以图片本身的像素宽高为准，不要靠补边实现比例。`
   request.extras = wire

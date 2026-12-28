@@ -40,14 +40,14 @@ it('只在结构化版本替换明确标注的配色，保留识别特征、模�
   expect(studioRecipe(doc, asset).full).toContain('原样直出')
 })
 
-it('自动匹配已写词的导演 Skill，切换状态和排序不串词', () => {
+it('按来源匹配已写词的导演 Skill，不按名称套入内置结构，切换状态和排序不串词', () => {
   const { doc, asset } = script()
   asset.writingProfile = { mode: 'external', source: 'cinematic-director', fingerprint: 'v1', promptSkillId: 'director' }
   asset.sourcePrompt = asset.prompt
   asset.statePrompts = [{ label: '常态', prompt: asset.prompt }, { label: '淋雨', prompt: 'rain' }]
   const first = studioRecipe(doc, asset)
   expect(first.skill).toBe('director')
-  expect(first.item.structured).toBe(true)
+  expect(first.item.structured).toBe(false)
   const wet = studioRecipe(doc, asset, 1)
   expect(wet.full).toBe('rain')
   asset.states = [{ label: '常态', scenes: ['1-1'] }, { label: '淋雨', scenes: ['1-2'] }]
@@ -71,6 +71,54 @@ const lead = '单幅真人电影剧照，画面中只出现一次该角色。'
 const englishLead = 'A single live-action film still. The character appears only once in the frame. '
 const portrait = 'film still. Epic gothic dark fantasy adventure. "A towering giant wearing a rawhide cloak."'
 const builtin = { mode: 'builtin' as const, source: 'prompt-skill', fingerprint: '', promptSkillId: '' }
+
+it('总表和自选 Skill 各归原作者，切换项目默认和旧的直接生图选项不会重复列出原文', () => {
+  const { doc, asset } = script()
+  asset.sourcePrompt = asset.prompt
+  for (const profile of [builtin, { mode: 'external' as const, source: '角色定妆', fingerprint: 'v1', promptSkillId: 'user:portrait' }]) {
+    asset.importedWritingProfile = profile
+    for (const choice of [undefined, chooseStudioText(undefined, '', existing.value)]) {
+      asset.studio = choice
+      const before = JSON.stringify(doc)
+      const result = studioRecipe(doc, asset, 0, 'another')
+      expect(result.full).toBe(asset.prompt)
+      expect(result.skill).toBe(profile.promptSkillId)
+      expect([...result.saved.sources.keys()]).toEqual([profile.promptSkillId])
+      expect(result.originalKind).toBeUndefined()
+      expect(JSON.stringify(doc)).toBe(before)
+    }
+  }
+})
+
+it('手填内容、无来源的导入稿和独立编辑都可切回，不能冒充默认 Skill 已写词', () => {
+  const { doc, asset } = script('Manual copy.')
+  const manual = studioRecipe(doc, asset, 0, 'custom')
+  expect(manual.originalKind).toBe('manual')
+  expect(manual.saved.sources.size).toBe(0)
+  expect(manual.item.text).toBe(asset.prompt)
+  asset.studio = chooseStudioText(undefined, '', 'custom')
+  const empty = studioRecipe(doc, asset)
+  expect(empty.full).toBe('')
+  expect(empty.originalKind).toBe('manual')
+  expect(empty.saved.sources.size).toBe(0)
+  asset.studio = chooseStudioText(asset.studio, '', 'custom', { ...empty.item, text: 'Customized.' })
+  expect(studioRecipe(doc, asset).full).toBe('Customized.')
+  asset.studio = chooseStudioText(asset.studio, '', existing.value)
+  const restored = studioRecipe(doc, asset)
+  expect(restored.full).toBe('Manual copy.')
+  expect([...restored.saved.sources.keys()]).toEqual(['custom'])
+  asset.sourcePrompt = asset.prompt
+  expect(studioRecipe(doc, asset).originalKind).toBe('unknown')
+  expect(studioRecipe({ ...doc, importedBreakdown: true }, asset).originalKind).toBe('imported')
+  asset.writingProfile = builtin
+  asset.studio = chooseStudioText(asset.studio, '', existing.value, { ...manual.item, text: 'My edit.' })
+  const edited = studioRecipe(doc, asset)
+  expect(edited.full).toBe('My edit.')
+  expect(edited.originalKind).toBe('manual')
+  expect([...edited.saved.sources.keys()].sort()).toEqual(['', 'custom'])
+  asset.studio = chooseStudioText(asset.studio, '', '')
+  expect(studioRecipe(doc, asset).full).toBe('Manual copy.')
+})
 
 it('按英文正文修复内置构图和按钮产生的纯色副本，编辑、主体、完整提示词和生图一致，原稿不动', () => {
   const raw = lead + portrait + ' --ar 16:9'

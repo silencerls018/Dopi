@@ -1,3 +1,4 @@
+import { chatText } from '../../../../electron/shared/canvasChatCopy'
 import React from 'react'
 import type { NativeCanvasModels } from '../../../../electron/shared/nativeCanvas'
 import { isCanvasPathDialogOpen, onCanvasClientPath } from '../../settings/canvasClientPathEvents'
@@ -20,9 +21,9 @@ export function useDoubaoCanvasAccountSwitch(options: {
   const [view, setView] = React.useState(idle)
   const verified = React.useRef<AccountState>(idle)
   const sequence = React.useRef(0)
-  const requested = React.useRef<{ queueId?: string }>()
+  const requested = React.useRef<{ queueId?: string }>(undefined)
   const away = React.useRef(false)
-  const checkedQueueId = React.useRef<string>()
+  const checkedQueueId = React.useRef<string>(undefined)
   const running = React.useRef(false)
 
   const publish = React.useCallback((state: AccountState) => {
@@ -61,9 +62,9 @@ export function useDoubaoCanvasAccountSwitch(options: {
           if (account !== before) {
             await latest.current.restoreChats(account, current)
             if (!current()) continue
-            if (!latest.current.onVerified(account)) throw new Error('暂时无法恢复豆包账号的对话。')
+            if (!latest.current.onVerified(account)) throw new Error(chatText('暂时无法恢复豆包账号的对话。', 'Could not restore chats for this Doubao account.'))
           }
-          publish({ scope, checking: false, account, message: before && before !== account ? '已切换到当前豆包账号的对话。' : undefined })
+          publish({ scope, checking: false, account, message: before && before !== account ? chatText('已切换到当前豆包账号的对话。', 'Switched to chats for the current Doubao account.') : undefined })
         } catch (error) {
           if (current()) publish({ scope, checking: false, retry: true, message: error instanceof Error ? error.message : String(error) })
         }
@@ -145,5 +146,27 @@ export function useDoubaoCanvasAccountSwitch(options: {
     if (away.current && (!queueId || queueId !== state.queueId)) return undefined
     return latest.current.enabled && latest.current.scope === state.scope ? state.account : undefined
   }, [])
-  return { ...(options.enabled && options.scope === view.scope ? view : idle), currentAccount, refresh }
+  // Switching assistants within one focused window may leave a Doubao job
+  // running. Its summary can use the last verified identity for display only.
+  // Never use it for navigation, sending, or accessing the account.
+  React.useLayoutEffect(() => {
+    if (options.enabled || !view.account) return
+    const forget = () => setView(idle)
+    if (options.scope !== view.scope || view.queueId || document.hidden || !document.hasFocus()) {
+      forget()
+      return
+    }
+    const unsubscribe = onCanvasClientPath((client, _path, changed) => {
+      if (client === 'doubao' && changed) forget()
+    })
+    window.addEventListener('blur', forget)
+    document.addEventListener('visibilitychange', forget)
+    return () => {
+      unsubscribe()
+      window.removeEventListener('blur', forget)
+      document.removeEventListener('visibilitychange', forget)
+    }
+  }, [options.enabled, options.scope, view])
+  const pickerAccount = options.scope === view.scope && !view.queueId ? view.account : undefined
+  return { ...(options.enabled && options.scope === view.scope ? view : idle), currentAccount, refresh, pickerAccount }
 }

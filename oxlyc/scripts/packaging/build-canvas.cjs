@@ -18,7 +18,8 @@ function run(script, args) {
 function copy(relative, target = relative, filter) {
   const source = path.join(root, relative);
   if (!fs.existsSync(source)) throw new Error(`Missing required packaged resource: ${relative}`);
-  fs.cpSync(source, path.join(stage, target), { recursive: true, filter });
+  // Use Node's JS walker even for unfiltered directories on non-ASCII Windows paths.
+  fs.cpSync(source, path.join(stage, target), { recursive: true, filter: filter ?? (() => true) });
 }
 function walk(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => {
@@ -84,7 +85,10 @@ async function main() {
   fs.writeFileSync(path.join(stage, 'resources/THIRD-PARTY-NOTICES.txt'), notices.join('\n\n--------------------\n\n'));
   const launcher = fs.readFileSync(path.join(__dirname, 'canvas-launch.cjs'), 'utf8');
   fs.writeFileSync(path.join(stage, 'canvas-launch.cjs'), (await esbuild.transform(launcher, { minify: true, legalComments: 'none', format: 'cjs' })).code);
-  const dependencies = await require('./canvas-runtime-deps.cjs').copyRuntimeDependencies(root, stage);
+  await require('../runtime/prepare-node-runtime.cjs').prepare();
+  const { copyRuntimeDependencies, stageCanvasAgentRuntime } = require('./canvas-runtime-deps.cjs');
+  const runtime = stageCanvasAgentRuntime(root, stage);
+  const dependencies = await copyRuntimeDependencies(root, stage);
   fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify({
     name: 'oxlyc-canvas', productName: 'Dopi Canvas', version: pkg.version,
     description: 'Standalone node canvas', author: 'Dopi', license: 'UNLICENSED',
@@ -105,7 +109,10 @@ async function main() {
       electronVersion: fromRoot('electron/package.json').version,
       electronDist: path.dirname(fromRoot('electron')),
       npmRebuild: false, asar: true, compression: 'normal', forceCodeSigning: false,
-      beforePack: require('./platform-binaries.cjs').configurePtyTarget,
+      beforePack: context => {
+        require('./platform-binaries.cjs').configurePtyTarget(context);
+        require('./agent-runtime.cjs').configureAgentSdkFilters(context);
+      },
       afterPack: context => {
         const resources = path.join(context.appOutDir, 'resources');
         const modules = path.join(resources, 'app.asar.unpacked/node_modules');
@@ -113,11 +120,15 @@ async function main() {
         const { target } = auditPackagedMedia(modules, context.electronPlatformName, context.arch);
         auditPackagedPty(modules, target);
         require('./verify-release.cjs').verifyWritingSkillSeed(path.join(resources, 'app.asar'));
+        require('./agent-runtime.cjs').verifyAgentRuntime(path.join(resources, 'app.asar'));
+        require('./windows-runtime.cjs').verifyWindowsRuntimeChecks(stage, resources);
+        require('./release-privacy.cjs').assertReleasePrivacy(resources);
       },
       files: ['dist/**', 'dist-electron/**', 'canvas-launch.cjs', 'resources/**', 'build/icon.*', 'package.json',
-        '!**/*.map', '!**/*.ts', '!**/*.tsx', '!**/*.test.*', '!**/.env*', '!**/__pycache__/**', ...runtimeFilters],
-      asarUnpack: pkg.build.asarUnpack,
+        '!**/*.map', '!**/*.ts', '!**/*.tsx', '!**/*.test.*', '!**/.env*', '!**/__pycache__/**', ...runtimeFilters, runtime.files],
+      asarUnpack: runtime.asarUnpack,
       extraResources: [
+        runtime.node,
         { from: path.join(root, 'resources/depth-video-tool/v1'), to: 'depth-video-tool/v1', filter: ['**/*'] },
         { from: path.join(root, '.generated/hermes-desktop'), to: 'hermes-desktop', filter: ['index.html', 'oxlyc-build.json', 'oxlyc-boot-theme.js', 'apple-touch-icon.png', 'assets/**', 'emojibase/**', 'webapp/**', '!**/*.map'] },
       ],

@@ -1,4 +1,5 @@
 import { getDesktopBridge } from '../../../desktop/bridge'
+import { chatText } from '../../../../electron/shared/canvasChatCopy'
 import type { NativeCanvasAgent, NativeCanvasApprovalRequest, NativeCanvasResult, NativeCanvasSkill } from '../../../../electron/shared/nativeCanvas'
 import type { NativeCanvasSteer } from '../../../../electron/shared/nativeCanvas'
 import type { CanvasChatActivity } from '../../../../electron/shared/canvasChat'
@@ -10,7 +11,7 @@ export type { NativeCanvasAgent, NativeCanvasSkill }
 export type NativeCanvasApproval = NativeCanvasApprovalRequest & { confirm: (approved: boolean) => Promise<void> }
 function bridge() {
   const api = getDesktopBridge()?.nativeCanvas
-  if (!api) throw new Error('本机智能体需要新版桌面客户端，请重启 Dopi 后重试')
+  if (!api) throw new Error(chatText('本机智能体需要新版桌面客户端，请重启 Dopi 后重试', 'Local agents require a newer desktop app. Restart Dopi and retry.'))
   return api
 }
 export const listNativeCanvasModels = (agent: NativeCanvasAgent = 'codex', force = false) => bridge().models(agent, force)
@@ -22,7 +23,7 @@ export const importNativeCanvasSkill = (kind: 'file' | 'directory') => bridge().
 export const deleteNativeCanvasSkill = (id: string) => bridge().deleteSkill(id)
 export const renameNativeCanvasSkill = (id: string, displayName: string) => {
   const api = bridge()
-  if (!api.renameSkill) throw new Error('重命名 Skill 需要新版桌面客户端，请更新并重启 DOPI')
+  if (!api.renameSkill) throw new Error(chatText('重命名 Skill 需要新版桌面客户端，请更新并重启 DOPI', 'Update and restart Dopi to rename skills.'))
   return api.renameSkill(id, displayName)
 }
 
@@ -59,11 +60,11 @@ export function sendNativeCanvasMessage(input: {
   onSkillLoaded?: (skillId: string) => void
 }): Promise<NativeCanvasResult> {
   if (!Array.isArray(input.skillIds) || input.skillIds.length > 1 && !isDramaDraftSkillPair(input.skillIds, input.threadId, input.draftToken))
-    return Promise.reject(new Error('每条消息只能选择一个 Skill'))
+    return Promise.reject(new Error(chatText('每条消息只能选择一个 Skill', 'Choose one skill per message.')))
   const skillIds = [...input.skillIds]
   const attachments = input.attachments?.map(item => ({ ...item, ...(item.source ? { source: { ...item.source } } : {}) }))
   const api = bridge()
-  if (input.directApi && !api.directApi) return Promise.reject(new Error('当前版本不支持 Dopi API 直连，请更新后重试。'))
+  if (input.directApi && !api.directApi) return Promise.reject(new Error(chatText('当前版本不支持 Dopi API 直连，请更新后重试。', 'Update Dopi to use a direct API connection.')))
   const requestId = crypto.randomUUID()
   return new Promise((resolve, reject) => {
     let text = '', settled = false, cancelled = false
@@ -93,7 +94,7 @@ export function sendNativeCanvasMessage(input: {
       else if (event.type === 'runtime-status') input.onStatus?.(event.label)
       else if (event.type === 'steer-availability') {
         if (event.available && api.steer) input.onSteerReady?.(async (id, message) => {
-          if (settled || cancelled) throw new Error('本轮已结束')
+          if (settled || cancelled) throw new Error(chatText('本轮已结束', 'This turn has ended.'))
           if (event.mode === 'interrupt') await api.steer(requestId, id, message, 'interrupt')
           else await api.steer(requestId, id, message)
         }, event.mode)

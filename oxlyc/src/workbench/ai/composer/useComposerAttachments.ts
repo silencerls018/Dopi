@@ -32,7 +32,7 @@ export type UseComposerAttachments = {
   accept: string
   isDragging: boolean
   openFilePicker: () => void
-  inputRef: React.RefObject<HTMLInputElement>
+  inputRef: React.RefObject<HTMLInputElement | null>
   onInputChange: (event: React.ChangeEvent<HTMLInputElement>) => void
   addFiles: (files: FileList | File[] | null | undefined, source?: ComposerAttachment['source'], onStored?: OnAttachmentStored) => void
   addReadyAttachment: (attachment: Pick<ComposerAttachment, 'fileName' | 'contentType' | 'url' | 'source'> & { sizeBytes?: number }) => void

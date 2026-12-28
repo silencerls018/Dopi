@@ -14,7 +14,7 @@ export const IconActionButton = forwardRef<HTMLButtonElement, IconActionButtonPr
   loading = false,
   variant = 'subtle',
   ...props
-}, ref): JSX.Element {
+}, ref): React.JSX.Element {
   const rootClassName = cn(
     'tc-icon-action-button',
     'inline-flex items-center justify-center',
@@ -54,7 +54,7 @@ export function DesignButton({
   radius = 'sm',
   variant = 'light',
   ...props
-}: DesignButtonProps): JSX.Element {
+}: DesignButtonProps): React.JSX.Element {
   const rootClassName = cn(
     'tc-design-button',
     'inline-flex items-center justify-center gap-1.5',
@@ -110,7 +110,7 @@ export function ActionCard({
   className,
   type = 'button',
   ...props
-}: ActionCardProps): JSX.Element {
+}: ActionCardProps): React.JSX.Element {
   const isPrimary = variant === 'primary'
   return (
     <button
@@ -206,7 +206,7 @@ export function WorkbenchButton({
   variant = 'default',
   size = 'md',
   ...props
-}: WorkbenchButtonProps): JSX.Element {
+}: WorkbenchButtonProps): React.JSX.Element {
   const rootClassName = cn(
     'tc-workbench-button',
     // whitespace-nowrap:按钮文字永不逐字折行(根因治本)——窄容器里被挤压时宁可溢出/由

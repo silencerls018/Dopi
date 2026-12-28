@@ -11,7 +11,7 @@ export function AudioTrimTimeline({ duration, start, end, disabled, onChange, on
   onMark: (time: number, other?: number) => void
   onListen: (time: number) => void; onScrub: (time?: number) => void; onToggle: () => void
   onChange: (range: [number, number]) => void; children: React.ReactNode
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const track = React.useRef<HTMLDivElement>(null)
   const drag = React.useRef<{ pointerId: number; bound: Bound; offset: number; x: number } | null>(null)

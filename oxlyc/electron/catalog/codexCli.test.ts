@@ -19,9 +19,14 @@ describe("Codex CLI image bridge", () => {
   it("Windows 下用 cmd.exe 包装 codex.cmd，避免 spawn EINVAL", () => {
     const invocation = buildCodexSpawnInvocation("codex.cmd", ["--version"], "win32");
     expect(invocation.command).toBe("cmd.exe");
+    expect(invocation.windowsVerbatimArguments).toBe(true);
     expect(invocation.args.slice(0, 3)).toEqual(["/d", "/s", "/c"]);
     expect(invocation.args[3]).toContain("\"codex.cmd\"");
     expect(invocation.args[3]).toContain("\"--version\"");
+  });
+
+  it("Windows 下不把需要命令解释器展开的路径传给批处理", () => {
+    expect(() => buildCodexSpawnInvocation("C:/%TEMP%/codex.cmd", ["login"], "win32")).toThrow("启动路径");
   });
 
   it("非 cmd/bat 可执行文件保持直接 spawn", () => {

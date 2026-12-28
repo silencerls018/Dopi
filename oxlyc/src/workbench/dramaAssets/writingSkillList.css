@@ -88,7 +88,3 @@
   font-size: 12px;
 }
 .drama-workspace .drama-skill-import button:enabled:hover { background: var(--oxlyc-paper); }
-.drama-quick-writing > .drama-project-skill {
-  max-height: calc(100vh - 100px);
-  overflow-y: auto;
-}

@@ -80,6 +80,18 @@
 
 保存客户端自定义审批策略时，曾有两项配置测试发现重连改变了原有字段顺序。现已在原位置替换值。三客户端接入配置与受信启动验证共 56 项通过，包含配置片段与实际写入内容一致的断言。
 
+## 画布 MCP 设置页验收
+
+本轮使用独立构建和临时用户目录，未修改真实客户端配置。该构建的完整目录有 23 个工具，只查看并仅列常用画布工具时有 5 个。数量是本次观测值，测试按实际发现的目录和允许的操作判断。
+
+| 验收范围 | 结果和边界 |
+|---|---|
+| 配置与协议 | 9 个测试文件共 108 项通过。包括客户端策略、配置合并、启动验证、stdio、协议和设置入口相关测试。 |
+| 设置页 | 中英文卡片和设置页两套浏览器脚本通过。覆盖新手指南、完整权限默认值、剪贴板拒绝、未保存的选择、配置损坏、超时和重新读取。使用模拟桌面桥。 |
+| 桌面与外部连接 | 在真实 Electron 设置页一键接入临时 Codex 配置。验证备份、其他服务保留、旧限制重连和撤销。官方 JS SDK 在临时项目中两次读取实时选区，只读写入被拒绝。完整连接成功添加文本节点，按 ID 读回标题和正文，并核对画布同步。 |
+| 客户端边界 | 未登录第三方客户端逐一验证真实会话，未发起付费生成，未测试分发安装包。 |
+| 独立性能回归 | 「模型与服务」冷启动测试在本机默认图形加速下超过 150 毫秒帧间隔门槛。临时去掉接入面板的对照构建也超标。浏览器跟踪记录到两次超过 150 毫秒的 GPU 任务。软件渲染对照通过，最大帧间隔约 33 毫秒。保留原测试门槛与产品设置，硬件加速下的表现仍待复查。 |
+
 ## 复测入口
 
 在 `oxlyc` 目录使用仓库现有开发环境。测试额外依赖不随产品安装。请在独立临时目录准备可选 SDK v2 和计数器，使用现有可信的 Hermes 测试运行时，不要把测试切到真实账号或付费生成。
@@ -90,10 +102,13 @@ pnpm run check:filesize
 pnpm run build
 pnpm run test:packaging
 node tests/ux/mcp-policy.e2e.mjs
+node tests/ux/canvas-mcp-settings.e2e.mjs
 node tests/ux/mcp-skills-integration.e2e.mjs
 node tests/ux/mcp-agent-workflow.e2e.mjs
 ```
 
+- `canvas-mcp-settings.e2e.mjs` 使用内存桌面桥和剪贴板，检查六个入口、完整权限默认值、只查看、复制失败、配置无法解析、超时重试、撤销及窄屏布局。`canvasMcpClients.test.ts` 检查模板选择和助手间权限隔离。
+- 在独立目录构建 `dist` 和 `dist-electron`，将 `OXLYC_E2E_BUILD_ROOT` 设为该目录的绝对路径，运行 `node tests/ux/canvas-mcp-settings-desktop.e2e.mjs`。脚本使用临时用户目录和项目，检查真实 Electron、主进程、桥接、配置备份和恢复，以及官方 JS SDK 的工具发现、实时选区、权限控制和文本节点回读。无需登录第三方账号，不测试真实模型。
 - `DOPI_TEST_SDK_DIR` 指向独立安装了 `@modelcontextprotocol/client@2.6.0` 和 `js-tiktoken@1.0.21` 的目录。工作流可选 `--modern`、`--canvas`、`--tokens`。测试旧端时另将 `DOPI_TEST_ELECTRON_MAIN` 指向保存的旧版入口并传 `--baseline`，仅给当前程序加开关不能复现旧目录。
 - `DOPI_MCP_CLIENT_V2_ROOT` 指向该测试依赖目录，用于双版 HTTP 测试。`OXLYC_TEST_MCP_PYTHON` 指向包含 Hermes 和 Python MCP 的测试解释器。`OXLYC_CAPABILITY_DIR` 使用独立临时目录。未提供这些可选条件时，部分套件不会执行。
 - 单独复测三条内置连接可运行 `pnpm exec vitest run electron/capabilityCore/mcpAssistantCompatibility.test.ts --reporter=verbose`。未设置 `OXLYC_TEST_MCP_PYTHON` 时只跑原生连接。测试时将 `PYTHONDONTWRITEBYTECODE` 设为 `1`。全部测试环境变量仅用于测试进程。

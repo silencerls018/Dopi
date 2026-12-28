@@ -99,7 +99,6 @@ export function applyCanvasVideoSettings(
   const fallback = videoSecondsValue(stored) ?? (previousControl && previous[previousControl.key] !== undefined ? previousSeconds : null)
     ?? videoSecondsValue(alias?.[1]) ?? previousSeconds
   if (fallback === null) return next
-  if (isParameterControl(control) && control.type === 'number') return { ...next, [control.key]: fallback }
   const setting = markdownDurationSetting(controls, fallback)
-  return setting?.seconds === fallback ? { ...next, ...setting.patch } : next
+  return setting ? { ...next, ...setting.patch } : next
 }

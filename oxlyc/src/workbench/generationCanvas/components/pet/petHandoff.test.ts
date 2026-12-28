@@ -1,5 +1,28 @@
 import { describe, expect, it } from 'vitest'
-import { createPetHandoff, PET_HANDOFF_EVENT, type PetHandoffDetail } from './petHandoff'
+import { createPetHandoff, menuThrowOrigin, PET_HANDOFF_EVENT, type PetHandoffDetail } from './petHandoff'
+
+describe('a menu toss across the canvas', () => {
+  const box = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height, right: left + width, bottom: top + height }) as DOMRect
+  const board = box(100, 50, 1800, 1200)
+  it.each([98, 196, 294])('launches at the visible node centre with the pet at size %i', size => {
+    const card = box(750, 410, 400, 260)
+    for (const x of [110, 1560]) {
+      const origin = menuThrowOrigin(card, box(x, 880, size, size), board)!
+      expect(x + size * origin.x).toBeCloseTo(950)
+      expect(880 + size * origin.y).toBeCloseTo(540)
+      expect(origin.side).toBe(x === 110 ? 1 : -1)
+      expect(origin.toss!.lift * size).toBeLessThanOrEqual(155)
+    }
+  })
+  it('starts in view for a clipped node and skips an invisible source', () => {
+    const actor = box(1600, 50, 98, 98)
+    const from = menuThrowOrigin(box(-100, -20, 300, 100), actor, board)!
+    expect(from.x * 98 + 1600).toBeCloseTo(150)
+    expect(from.toss?.lift).toBe(0)
+    expect(menuThrowOrigin(box(-500, 50, 100, 100), actor, board)).toBeUndefined()
+  })
+})
 
 function setup(accept = true, wireSide?: PetHandoffDetail['wireSide']) {
   const phases: string[] = []

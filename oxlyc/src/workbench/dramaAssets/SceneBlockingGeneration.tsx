@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import { blockingIssue } from './blockingIssue'
 import { useEffect, useState } from 'react'
 import { describeFrame, type BlockingShotUsage } from '../../../electron/shared/blockingShot'
 import type { GenerationCanvasNode } from '../generationCanvas/model/generationCanvasTypes'
@@ -8,9 +10,6 @@ import { isFirstBlockingDescription, type SceneBlockingRecord, type SceneBlockin
 import { mintSpendGrant } from '../api/taskApi'
 import { useBlockingImageModel } from './BlockingImageModelPicker'
 
-const partNames = { A: '开场站位', B: '走位后' }
-const imageNames = { A: '开场图', B: '走位后图' }
-const alt = { A: 'A · 起始站位已存图', B: 'B · 调度后已存图' }
 type Draft = Pick<SceneBlockingRecord, 'movement' | 'A' | 'B'>
 type Props = {
   projectId: string; sceneId: string; draft: Draft; snapshot: SceneBlockingSnapshot; dirty: boolean
@@ -23,6 +22,10 @@ type Props = {
 }
 
 export function SceneBlockingGeneration({ projectId, sceneId, draft, snapshot, dirty, preparing, prepareError, act, save, onDrawing, reload, onPrompt, onDescription, onAssignFrame, shots, usageByShot }: Props) {
+  const { t } = useTranslation()
+  const partNames = { A: t('runtime.sceneBlocking.openingPositions'), B: t('runtime.sceneBlocking.afterMove') }
+  const imageNames = { A: t('runtime.sceneBlocking.openingImage'), B: t('runtime.sceneBlocking.afterMoveImage') }
+  const alt = { A: t('runtime.sceneBlocking.savedA'), B: t('runtime.sceneBlocking.savedB') }
   const api = getDesktopBridge()?.blockingGeneration
   const [job, setJob] = useState<BlockingGenerationJob>()
   const [jobError, setJobError] = useState('')
@@ -62,25 +65,25 @@ export function SceneBlockingGeneration({ projectId, sceneId, draft, snapshot, d
   const recoverable = job?.status === 'recoverable'
   const missingScript = prepareError === missingBlockingScript
   const issue = jobError || (!missingScript && prepareError) || ((!running && job?.error) || '')
-  const status = preparing || job?.status === 'preparing' ? '正在根据本场剧本准备绘图提示词…'
-    : running ? (job?.slot ? '正在生成' + partNames[job.slot] + '图…' : '站位图已排队…')
-    : recoverable ? '上次任务的结果待取回。' : !missing.length ? '本场站位图已保存。'
-    : !api ? '当前桌面端未连接生图服务，可手动调整或导入图片。' : ''
+  const status = preparing || job?.status === 'preparing' ? t('runtime.sceneBlocking.preparingDrawing')
+    : running ? (job?.slot ? t('runtime.sceneBlocking.drawingPart', { part: partNames[job.slot] }) : t('runtime.sceneBlocking.diagramQueued'))
+    : recoverable ? t('runtime.sceneBlocking.previousReady') : !missing.length ? t('runtime.sceneBlocking.diagramsSaved')
+    : !api ? t('runtime.sceneBlocking.offline') : ''
   async function previewReplacement(slot: Slot, mediaKey: string) {
     const target: NonNullable<BlockingGenerationRequest['replace']> = { slot, mediaKey }
     setPreviewIssue(''); setUseNewPrompt(true)
     if (api?.previewLocalDraft && draft[slot].promptOrigin === 'local') {
       try {
         const preview = await api.previewLocalDraft({ projectId, sceneId })
-        if (preview.revision !== snapshot.record?.revision) throw new Error('本场已有更新，请重新打开。')
+        if (preview.revision !== snapshot.record?.revision) throw new Error(t('runtime.sceneBlocking.reopen'))
         const frame = preview[slot]
         if (frame && (frame.prompt !== draft[slot].prompt || frame.description !== draft[slot].description)) {
           const colors = Object.fromEntries((preview.roleIds || []).flatMap(id => preview.colors?.[id] ? [[id, preview.colors[id]]] : []))
           target.draft = { ...frame, revision: preview.revision, colors }
         }
       } catch (error) {
-        const detail = (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/u, '')
-        setPreviewIssue('未能更新提示词，可用原提示词重绘。' + detail)
+        const detail = blockingIssue(error instanceof Error ? error.message : String(error))
+        setPreviewIssue(t('runtime.sceneBlocking.promptUpdateFailed') + ' ' + detail)
       }
     }
     setReplace(target)
@@ -98,9 +101,9 @@ export function SceneBlockingGeneration({ projectId, sceneId, draft, snapshot, d
     setJob(await api.start({ projectId, sceneId, vendor: model.vendor, modelKey: model.value, modelInputs, slots: targets, grantId, ...(selection && { replace: selection }) }))
     setReplace(undefined)
   }
-  return <section className="blocking-generation" aria-label="生成本场站位图">
-    {missingScript ? <p role="status">未找到本场剧本。可以直接填写绘图提示词，或切换到「手动排位与导入」。</p> :
-      !preparing && <p>本场的镜头可以共用同一套人物位置。{slots.length === 2 ? '先画开场，再参考开场图画出人物移动后的位置。' : '人物位置有变化时，可在「手动排位与导入」中添加走位。'}</p>}
+  return <section className="blocking-generation" aria-label={t('runtime.sceneBlocking.generateDiagrams')}>
+    {missingScript ? <p role="status">{t('runtime.sceneBlocking.missingScript')}</p> :
+      !preparing && <p>{t('runtime.sceneBlocking.sharePositions')}{slots.length === 2 ? t('runtime.sceneBlocking.generatePair') : t('runtime.sceneBlocking.addMovementHelp')}</p>}
     <div className="blocking-frame-list">
       {slots.map(part => {
         const frame = draft[part]
@@ -113,64 +116,65 @@ export function SceneBlockingGeneration({ projectId, sceneId, draft, snapshot, d
           const points = usageByShot.get(shot.id)?.endpoints
           if (!points) return []
           const sides = (['start', 'end'] as const).filter(side => !points[side].unavailable && points[side].slot === part)
-          return sides.length ? [{ id: shot.id, name: (shot.title || shot.id) + ' · ' + sides.map(side => side === 'start' ? '开场' : '结尾').join('和') }] : []
+          return sides.length ? [{ id: shot.id, name: (shot.title || shot.id) + ' · ' + sides.map(side => side === 'start' ? t('runtime.sceneBlocking.opening') : t('runtime.sceneBlocking.ending')).join(t('runtime.sceneBlocking.join')) }] : []
         })
         return <section key={part} className="blocking-frame" aria-label={partNames[part]}>
-          <div className="blocking-frame-heading"><h3>{partNames[part]}</h3><small>{inProgress ? '生成中' : ready[part] ? '已保存' : frame.prompt.trim() ? '待生成' : ''}</small></div>
+          <div className="blocking-frame-heading"><h3>{partNames[part]}</h3><small>{inProgress ? t('runtime.sceneBlocking.running') : ready[part] ? t('runtime.sceneBlocking.saved') : frame.prompt.trim() ? t('runtime.sceneBlocking.pending') : ''}</small></div>
           {image && (ready[part] || dirty || snapshot.sourceIssue) && <img alt={alt[part]} src={image.url} />}
           {description && !dirty && !snapshot.sourceIssue && <button type="button" className="blocking-use-frame"
-            disabled={running || preparing} onClick={() => onAssignFrame(part)}>将站位文字用于镜头</button>}
+            disabled={running || preparing} onClick={() => onAssignFrame(part)}>{t('runtime.sceneBlocking.applyToShots')}</button>}
           {!!assigned.length && <details className="blocking-frame-usage">
-            <summary>用于 {assigned.length} 个视频节点</summary>
+            <summary>{t('runtime.sceneBlocking.usedBy', { count: assigned.length })}</summary>
             <ul>{assigned.map(({ id, name }) => <li key={id}>{name}</li>)}</ul>
           </details>}
           {!needsDescription && description && (description.length <= 110 ? <p className="blocking-frame-description">{description}</p> :
             <details className="blocking-description"><summary>{description.slice(0, 86)}…</summary><p>{description}</p></details>)}
           <details className="blocking-prompt" open={!preparing && !ready[part] && !prior?.prompt.trim()}>
-            <summary>{partNames[part]}图的提示词</summary>
-            {frame.promptOrigin === 'local' && frame.prompt === snapshot.record?.[part].prompt && <small>根据本场剧本和站位资料整理，可直接修改。</small>}
-            <textarea aria-label={partNames[part] + '绘图提示词'} rows={5} maxLength={100000} value={frame.prompt}
+            <summary>{t('runtime.sceneBlocking.imagePromptTitle', { part: partNames[part] })}</summary>
+            {frame.promptOrigin === 'local' && frame.prompt === snapshot.record?.[part].prompt && <small>{t('runtime.sceneBlocking.promptSource')}</small>}
+            <textarea aria-label={t('runtime.sceneBlocking.imagePrompt', { part: partNames[part] })} rows={5} maxLength={100000} value={frame.prompt}
               disabled={preparing || running || recoverable}
-              placeholder={preparing ? '正在准备本场提示词…' : '例如：餐厅里，小林站在门口面向圆桌，阿远坐在桌子右侧。'}
+              placeholder={preparing ? t('runtime.sceneBlocking.preparingPrompt') : t('runtime.sceneBlocking.drawingExample')}
               onChange={e => onPrompt(part, e.target.value)} />
             {frame.prompt.trim() && blockingLineArtPrompt(frame.prompt) !== frame.prompt && <details className="blocking-request-preview">
-              <summary>查看实际出图提示词（全图线稿）</summary>
+              <summary>{t('runtime.sceneBlocking.actualPrompt')}</summary>
               <p>{blockingLineArtPrompt(frame.prompt)}</p>
             </details>}
           </details>
-          {needsDescription && !preparing && <label>视频站位说明{!ready[part] && '（选填）'}
-            <textarea rows={2} aria-label={partNames[part] + '视频站位说明'} maxLength={16000} value={frame.description}
-              disabled={running || recoverable} placeholder="写下人物的位置和朝向，保存后可用于视频镜头。"
+          {needsDescription && !preparing && <label>{t('runtime.sceneBlocking.videoNotes')}{!ready[part] && t('runtime.sceneBlocking.optional')}
+            <textarea rows={2} aria-label={t('runtime.sceneBlocking.blockingNotes', { part: partNames[part] })} maxLength={16000} value={frame.description}
+              disabled={running || recoverable} placeholder={t('runtime.sceneBlocking.directions')}
               onChange={e => onDescription(part, e.target.value)} />
           </label>}
           {ready[part] && image && !!frame.prompt.trim() && api && !dirty && !running && !recoverable && !replacement &&
-            <button type="button" className="blocking-replace" onClick={() => void act(() => previewReplacement(part, image.mediaKey))}>重新生成{imageNames[part]}</button>}
+            <button type="button" className="blocking-replace" onClick={() => void act(() => previewReplacement(part, image.mediaKey))}>{t('runtime.sceneBlocking.regenerate', { image: imageNames[part] })}</button>}
         </section>
       })}
     </div>
-    {issue && <div className="blocking-generation-issue"><p role="alert">{issue}</p>
-      {jobError && <button type="button" onClick={() => setListVersion(value => value + 1)}>重新查询任务</button>}
-      {prepareError && !hasPrompts && <button type="button" onClick={reload}>重新准备提示词</button>}
+    {issue && <div className="blocking-generation-issue"><p role="alert">{blockingIssue(issue)}</p>
+      {jobError && <button type="button" onClick={() => setListVersion(value => value + 1)}>{t('runtime.sceneBlocking.checkAgain')}</button>}
+      {prepareError && !hasPrompts && <button type="button" onClick={reload}>{t('runtime.sceneBlocking.prepareAgain')}</button>}
     </div>}
-    {status && <p role="status">{status}{running && ' 关闭窗口后可回来查看。'}</p>}
-    {missingScript && !hasPrompts && <button type="button" className="blocking-retry" onClick={reload}>重新读取剧本</button>}
+    {status && <p role="status">{status}{running && ' ' + t('runtime.sceneBlocking.returnLater')}</p>}
+    {missingScript && !hasPrompts && <button type="button" className="blocking-retry" onClick={reload}>{t('runtime.sceneBlocking.reloadScript')}</button>}
     {replacement && !running && !recoverable && <>
       {previewIssue && <p role="status">{previewIssue}</p>}
       {replacement.draft && <div className="blocking-replace-prompt">
-        <label><input type="checkbox" checked={useNewPrompt} onChange={event => setUseNewPrompt(event.target.checked)} />使用按本场剧本更新的提示词</label>
-        <details><summary>查看更新后的提示词</summary><p>{blockingLineArtPrompt(replacement.draft.prompt)}</p></details>
+        <label><input type="checkbox" checked={useNewPrompt} onChange={event => setUseNewPrompt(event.target.checked)} />{t('runtime.sceneBlocking.useUpdatedPrompt')}</label>
+        <details><summary>{t('runtime.sceneBlocking.viewUpdatedPrompt')}</summary><p>{blockingLineArtPrompt(replacement.draft.prompt)}</p></details>
       </div>}
-      <small>{replacement.slot === 'A' && dependsOnA ? '开场图更新后，需要用新图补生成走位后图。' : '新图生成成功后会替换这张图。'}</small>
+      <small>{replacement.slot === 'A' && dependsOnA ? t('runtime.sceneBlocking.refreshBoth') : t('runtime.sceneBlocking.replaceOnSuccess')}</small>
     </>}
     {(missing.length > 0 || recoverable || running || replacement) && <div className="blocking-draw-controls">
       {!recoverable && !running && api && picker}
       <div className="blocking-draw-actions">
-      {replacement && !running && !recoverable && <button type="button" onClick={() => setReplace(undefined)}>取消重绘</button>}
+      {replacement && !running && !recoverable && <button type="button" onClick={() => setReplace(undefined)}>{t('runtime.sceneBlocking.cancelRedraw')}</button>}
       <button type="button" className="blocking-draw" onClick={() => void act(submit)}
         disabled={!api || !loaded || running || preparing || !!snapshot.sourceIssue || (!recoverable && (!model || !replacement && (!hasPrompts || !!prepareError && !dirty)))}>
-        {recoverable ? '取回上次生成结果' : running ? '生成中…' : preparing ? '正在准备…'
-          : replacement ? '确认重新生成' + imageNames[replacement.slot] + '（1 张）'
-          : missing.length < slots.length ? '补生成' + partNames[missing[0]] + '图（1 张）' : '生成本场站位图（' + missing.length + ' 张）'}
+        {recoverable ? t('runtime.sceneBlocking.retrievePrevious') : running ? t('runtime.sceneBlocking.runningEllipsis') : preparing ? t('runtime.sceneBlocking.preparingEllipsis')
+          : replacement ? t('runtime.sceneBlocking.confirmRegenerate', { image: imageNames[replacement.slot] })
+          : missing.length < slots.length ? t('runtime.sceneBlocking.generateMissing', { part: partNames[missing[0]] })
+          : t('runtime.sceneBlocking.generateCount', { count: missing.length })}
       </button>
       </div>
     </div>}

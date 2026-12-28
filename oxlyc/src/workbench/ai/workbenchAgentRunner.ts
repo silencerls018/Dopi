@@ -111,6 +111,7 @@ export type RunWorkbenchAgentInput = {
   onCancelReady?: (cancel: (waitForRelease?: boolean) => void | Promise<void>) => void
   onAccepted?: () => void
   onSteerReady?: (steer: ((messageId: string, text: string) => Promise<void>) | null) => void
+  onSteerPending?: (messageIds: string[]) => void
 }
 
 export async function runWorkbenchAgent(input: RunWorkbenchAgentInput): Promise<AgentsChatResponseDto> {
@@ -160,18 +161,34 @@ export async function runWorkbenchAgent(input: RunWorkbenchAgentInput): Promise<
   }
 
   let activeSession: AgentChatV2Session | null = null
+  let ready = false
+  const publishSteer = () => {
+    const session = activeSession
+    input.onSteerReady?.(session && ready ? async (id, text) => {
+      if (!ready || activeSession !== session) throw new Error('当前任务已结束')
+      const receipt = await session.steer(text, id)
+      if (!receipt.ok) throw new Error(receipt.error || 'Hermes 未确认补充消息')
+    } : null)
+  }
   const handlers = {
     onContent: input.onContent,
     onSession: (session: AgentChatV2Session) => {
       activeSession = session
       input.onAccepted?.()
-      input.onSteerReady?.(async (_id, text) => {
-        const receipt = await session.steer(text)
-        if (!receipt.ok) throw new Error(receipt.error || 'Hermes 未确认补充消息')
-      })
+      if (ready) publishSteer()
       input.onCancelReady?.(session.cancel)
     },
     onEvent: (event: { event: string; data: Record<string, unknown> | Record<string, never> }) => {
+      if (event.event === 'steer-ready') {
+        ready = event.data.ready === true
+        publishSteer()
+        return
+      }
+      if (event.event === 'steer-pending') {
+        if (Array.isArray(event.data.messageIds)) input.onSteerPending?.(event.data.messageIds)
+        return
+      }
+      if (ready && ['result', 'done', 'error'].includes(event.event)) { ready = false; publishSteer() }
       if (event.event === 'canvas-activity') { input.onCanvasActivity?.(event.data.activity as CanvasChatActivity); return }
       if (event.event === 'runtime-status') { input.onStatus?.(String(event.data.label || '')); return }
       if (event.event !== 'tool-call') return

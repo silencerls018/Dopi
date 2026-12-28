@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { Zip, ZipPassThrough, strToU8 } from 'fflate'
 import { sniffMediaContentType } from '../assets/sniffMediaContentType'
+import { sceneClipText } from './sceneClipText'
 import { sceneTakeKey, type SceneVideoExportRequest } from '../shared/sceneVideoExport'
 import type { GenerationNodeResult } from '../shared/generationResult'
 
@@ -14,21 +15,21 @@ type Canvas = { id: string; name: string; snapshot: { nodes: SavedNode[] } }
 export type SceneClip = { title: string; nodeId: string; shotIndex?: number; shotIds: string[]; result: VideoResult }
 export type SceneArchive = { projectId: string; canvasId: string; name: string; clips: SceneClip[] }
 const MAX_ZIP_BYTES = 0xffffffff - 1024 * 1024
-const safeName = (value: string) => value.replace(invalidFilenameCharacters, '_').trim().slice(0, 64).replace(/[. ]+$/, '') || '镜头'
+const safeName = (value: string) => value.replace(invalidFilenameCharacters, '_').trim().slice(0, 64).replace(/[. ]+$/, '') || sceneClipText().shot
 
 export function resolveSceneArchive(payload: unknown, request: SceneVideoExportRequest): SceneArchive {
   const saved = payload as { generationCanvases?: Canvas[]; generationCanvas?: Canvas['snapshot']; activeGenerationCanvasId?: string } | null
   const scene = saved?.generationCanvases?.length ? saved.generationCanvases.find(row => row.id === request.canvasId)
     : saved?.generationCanvas && (saved.activeGenerationCanvasId || 'canvas-1-1') === request.canvasId
       ? { id: request.canvasId, name: '1-1', snapshot: saved.generationCanvas } : null
-  if (!scene || !Array.isArray(scene.snapshot?.nodes)) throw new Error('找不到已保存的场次。')
+  if (!scene || !Array.isArray(scene.snapshot?.nodes)) throw new Error(sceneClipText().sceneMissing)
   const seen = new Set<string>()
   const clips = request.clips.map(({ nodeId, resultId }) => {
     const node = scene.snapshot.nodes.find(node => node.id === nodeId)
     const result = [node?.result, ...(node?.history || [])].find(row => row && sceneTakeKey(row) === resultId && row.type === 'video' && row.url)
-    if (!node || !result || seen.has(nodeId)) throw new Error('所选视频版本已变化，请重新选择。')
+    if (!node || !result || seen.has(nodeId)) throw new Error(sceneClipText().takeChanged)
     seen.add(nodeId)
-    return { nodeId, title: node.title || '视频镜头', shotIndex: node.shotIndex,
+    return { nodeId, title: node.title || sceneClipText().videoShot, shotIndex: node.shotIndex,
       shotIds: Array.isArray(node.meta?.directorPromptShotIds) ? node.meta.directorPromptShotIds.filter((id): id is string => typeof id === 'string') : [], result }
   })
   return { projectId: request.projectId, canvasId: scene.id, name: scene.name, clips }
@@ -42,7 +43,7 @@ export async function writeSceneClipArchive(filename: string, scene: SceneArchiv
   const zip = new Zip((error, data) => {
     if (error) throw error
     archiveSize += data.length
-    if (archiveSize > MAX_ZIP_BYTES) throw new Error('所选片段超过 ZIP 格式的 4 GB 容量，请分批导出。')
+    if (archiveSize > MAX_ZIP_BYTES) throw new Error(sceneClipText().tooLarge)
     chunks.push(data)
   })
   const flush = async () => {
@@ -59,7 +60,7 @@ export async function writeSceneClipArchive(filename: string, scene: SceneArchiv
         const type = sniffMediaContentType(header.subarray(0, 1024))
         const ext = ({ 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'video/x-m4v': 'm4v',
           'video/mpeg': 'mpeg', 'video/ogg': 'ogv', 'video/x-msvideo': 'avi' } as Record<string, string>)[type || '']
-        if (!ext) throw new Error(clip.title + ' 没有可识别的视频文件。')
+        if (!ext) throw new Error(sceneClipText().invalidVideo(clip.title))
         clipName = String(index + 1).padStart(3, '0') + '-' + safeName(clip.title) + '.' + ext
         entry = new ZipPassThrough(clipName)
         zip.add(entry)

@@ -14,6 +14,7 @@ import { Stack, Group, Text, PasswordInput, ActionIcon, Anchor, Select, Collapse
 import { IconPlus, IconTrash, IconCheck, IconX, IconChevronDown, IconChevronRight, IconAlertTriangle, IconListCheck, IconCloudDownload } from '@tabler/icons-react'
 import { DesignButton, DesignModal, DesignTextInput, DesignSegmentedControl } from '../../design'
 import { ModelPickerScreen } from './ModelPickerScreen'
+import { isRetiredModelKind } from './modelChipGrouping'
 import { AdapterVerificationScreen } from './AdapterVerificationScreen'
 import { getDesktopBridge } from '../../desktop/bridge'
 import type { DesktopProviderAdapterRun } from '../../desktop/bridge'
@@ -41,7 +42,7 @@ export function OnboardingWizard({ opened, onClose, onCommitted, initialPreset }
   onCommitted?: (model: unknown) => void
   /** 打开时预选的预设（如面板「接入你的中转站」卡传 'newapi'，直接进中转拉取流，Issue #8）。 */
   initialPreset?: string
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const kindOptions = React.useMemo(
     () => KIND_ORDER.map((value) => ({ value, label: t(`modelSetup.kinds.${value}`) })),
@@ -255,7 +256,8 @@ export function OnboardingWizard({ opened, onClose, onCommitted, initialPreset }
         headers: buildHeadersObject(),
       })
       if (res.ok && res.models && res.models.length > 0) {
-        const ids = Array.from(new Set(res.models.map(s => s.trim()).filter(Boolean)))
+        const retired = new Set(res.metadata?.filter(m => isRetiredModelKind(m.category)).map(m => m.id))
+        const ids = Array.from(new Set(res.models.map(s => s.trim()).filter(id => id && !retired.has(id))))
         let guessed: Record<string, ModelKind> = {}
         if (bridge?.onboarding?.guessKinds) {
           try { guessed = (await bridge.onboarding.guessKinds({ ids })).kinds || {} } catch { /* 退回 text */ }

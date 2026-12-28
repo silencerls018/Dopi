@@ -1,4 +1,12 @@
 export const zhAssetLibrary = {
+  fileBusy: {
+    rename: '文件正在使用，无法改名',
+    renameBy: '{{app}}正在使用此文件，无法改名',
+    move: '文件正在使用，无法移动',
+    moveBy: '{{app}}正在使用此文件，无法移动',
+    jianying: '剪映',
+    explorer: '文件资源管理器',
+  },
   arrival: { split: '刚提取', upload: '刚导入', saved: '刚保存' },
   cleanup: {
     music: '去音乐', noise: '去噪音', reverb: '去混响', voice: '一键净化', voiceDetail: '去音乐 + 降噪',
@@ -52,6 +60,11 @@ export const zhAssetLibrary = {
   removeNamed: '移除{{name}}',
   referenceImageIndexed: '图片{{index}}',
   disconnectedMention: '已断开',
+  cardUnlinked: '未关联资产卡',
+  cardUnlinkedHint: '本项目中找不到这张资产卡。可重新 @ 选择，或保留名称。画布中另选的参考图不受影响。',
+  cardWithoutImage: '未配图',
+  cardVersionUnavailable: '版本不可用',
+  cardRenamed: '{{name}}（原引用为{{original}}）',
   disconnectedMentionHint: '生成时会忽略此素材。重新连接原素材可恢复引用。',
   disconnectedMentionSummary: '生成时将忽略 {{total}} 处已断开的引用',
   clearDisconnectedMentions: '清除已断开的引用',
@@ -253,6 +266,14 @@ type TranslationShape<T> = {
 }
 
 export const enAssetLibrary = {
+  fileBusy: {
+    rename: 'Can’t rename. File in use.',
+    renameBy: 'Can’t rename. In use by {{app}}.',
+    move: 'Can’t move. File in use.',
+    moveBy: 'Can’t move. In use by {{app}}.',
+    jianying: 'Jianying Pro',
+    explorer: 'File Explorer',
+  },
   arrival: { split: 'Just extracted', upload: 'Just imported', saved: 'Just saved' },
   cleanup: {
     music: 'Remove music', noise: 'Reduce noise', reverb: 'De-reverb', voice: 'Clean voice', voiceDetail: 'Music + noise removal',
@@ -306,6 +327,11 @@ export const enAssetLibrary = {
   removeNamed: 'Remove {{name}}',
   referenceImageIndexed: 'Image {{index}}',
   disconnectedMention: 'Disconnected',
+  cardUnlinked: 'Card not linked',
+  cardUnlinkedHint: 'This card was not found in this project. Use @ to select a card or keep the name. Images chosen separately on the canvas are unaffected.',
+  cardWithoutImage: 'No card image',
+  cardVersionUnavailable: 'Version unavailable',
+  cardRenamed: '{{name}} (originally {{original}})',
   disconnectedMentionHint: 'This file will be skipped. Reconnect it to restore the reference.',
   disconnectedMentionSummary: 'Disconnected mentions skipped during generation: {{total}}',
   clearDisconnectedMentions: 'Clear disconnected mentions',

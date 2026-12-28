@@ -3,6 +3,7 @@ import type { DramaLibraryRequest } from '../../../electron/shared/dramaAnalysis
 import { includedProps, isProductionAsset } from '../../../electron/shared/drama/productionRules'
 import { reviewedWritingProfile } from '../../../electron/shared/drama/assetPromptReview'
 import { afterPromptAdoption } from './assetPromptSources'
+import { assetText } from './assetText'
 import { getDesktopBridge } from '../../desktop/bridge'
 import { readCanvasAssistantPreferences } from '../generationCanvas/agent/canvasAssistantPreferences'
 import { useProjectCanvasStore } from '../project/projectCanvasStore'
@@ -11,7 +12,7 @@ import { assetNeedsWriting, type DramaAsset, type DramaAssetCategory, type Drama
 import type { RawProject } from './originalBreakdownMerge'
 import { followAnalysis, followProject } from './PromptSkillPicker'
 import { applyPromptChangesToLibrary, applyPromptChangesToRaw, generateAssetPromptChanges, type WritingRules } from './promptRewrite'
-import { PromptReviewCheckpoint, promptReviewBasis, restorePromptReview, type PromptReview } from './promptReviewCheckpoint'
+import { boardPromptReview, PromptReviewCheckpoint, promptReviewBasis, restorePromptReview, type PromptReview } from './promptReviewCheckpoint'
 
 export type WritingDraft = {
   taskId: string; raw: RawProject; library: DramaLibrary; skillId?: string; promptSkillId?: string; writing?: WritingRules
@@ -20,13 +21,15 @@ export type WritingDraft = {
 export type RewriteProps = {
   session: LibrarySession; doc: LibraryDocument | null; draft?: WritingDraft; onClose: () => void
   enabled?: boolean; initialScene?: string; initialCategory?: DramaAssetCategory | 'all'
+  /** Explicit overview selection. An empty selection never falls back to a saved project batch. */
+  initialIds?: string[]
   refreshRequest?: DramaLibraryRequest
 }
 
 const emptyReview: PromptReview = { basis: '', category: 'all', scene: '', selection: followProject, wanted: [], accepted: [], changed: [] }
 
 /** The board, the pre-import draft and assistant handoffs share the same durable preview. */
-export function usePromptRewrite({ session, doc, draft, onClose, enabled = true, initialScene, initialCategory, refreshRequest }: RewriteProps) {
+export function usePromptRewrite({ session, doc, draft, onClose, enabled = true, initialScene, initialCategory, initialIds, refreshRequest }: RewriteProps) {
   const api = getDesktopBridge()?.dramaAssets
   const projectId = session.projectId
   const [projectDefault, setProjectDefault] = useState('')
@@ -34,9 +37,16 @@ export function usePromptRewrite({ session, doc, draft, onClose, enabled = true,
   const [ready, setReady] = useState(false)
   const [importing, setImporting] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
+  const [busy, setBusy] = useState(false)
+  // An assistant handoff may arrive while the local batch is still writing.
+  // Defer both the refresh and its new selection until this batch has saved.
+  const [loaded, setLoaded] = useState<Pick<RewriteProps, 'refreshRequest' | 'initialIds'>>({})
+  const reloadRequest = busy ? loaded.refreshRequest : refreshRequest
   const library = enabled ? draft?.library || doc?.library : undefined
-  const reviewInput = useRef({ library, isDraft: !!draft, initialCategory, initialScene })
-  reviewInput.current = { library, isDraft: !!draft, initialCategory, initialScene }
+  const selectionIds = enabled && !draft ? (busy ? loaded.initialIds : initialIds) : undefined
+  const selectionKey = JSON.stringify(selectionIds)
+  const reviewInput = useRef({ library, isDraft: !!draft, initialCategory, initialScene, selectionIds })
+  reviewInput.current = { library, isDraft: !!draft, initialCategory, initialScene, selectionIds }
   const scope = draft?.taskId ?? 'library'
   const source = draft ? draft.taskId : doc?.skillSource?.script || doc?.importedScript || ''
   const [review, setReview] = useState(emptyReview)
@@ -47,9 +57,6 @@ export function usePromptRewrite({ session, doc, draft, onClose, enabled = true,
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const [closeIssue, setCloseIssue] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [reloadRequest, setReloadRequest] = useState(refreshRequest)
-  useEffect(() => { if (!busy) setReloadRequest(refreshRequest) }, [busy, refreshRequest])
   const controller = useRef<AbortController | null>(null)
   const publish = (next: PromptReview) => { current.current = next; setReview(next) }
   const persist = async (change: Partial<PromptReview>) => {
@@ -71,8 +78,10 @@ export function usePromptRewrite({ session, doc, draft, onClose, enabled = true,
       return
     }
     let live = true
-    const { library, isDraft, initialCategory, initialScene } = reviewInput.current
+    const { library, isDraft, initialCategory, initialScene, selectionIds } = reviewInput.current
     setReady(false)
+    publish(emptyReview)
+    setError('')
     if (!library) return
     const pending = store.current?.flush()
     store.current = undefined
@@ -87,20 +96,23 @@ export function usePromptRewrite({ session, doc, draft, onClose, enabled = true,
       const initial: PromptReview = { ...emptyReview, basis, category: initialCategory || 'all', scene: initialScene || '',
         selection: draftSkill ?? followProject, wanted: isDraft ? library.assets.filter(a => !a.archived && assetNeedsWriting(a)).map(a => a.id) : [] }
       const result = restorePromptReview(snapshot.value, initial, library)
+      const next = isDraft ? result.review : boardPromptReview(result.review, library, selectionIds)
+      if (!next) {
+        setError(assetText('上一批还有其他资产的候选提示词。请先返回资产档案，打开「查看候选提示词」处理上一批。'))
+        return
+      }
       store.current = new PromptReviewCheckpoint(snapshot, (revision, value) => api.saveWritingPreview(projectId, scope, revision, value))
-      // Old selections could include props now incorporated into the scene. Never
-      // start invisible jobs. Preserve existing candidates for explicit review.
-      const allowed = new Set(library.assets.filter(isProductionAsset).map(asset => asset.id))
-      for (const change of result.review.changed) allowed.add(change.asset.id)
-      publish(isDraft ? result.review : { ...result.review, wanted: result.review.wanted.filter(id => allowed.has(id)) })
+      setLoaded({ refreshRequest: reloadRequest, initialIds: selectionIds })
+      publish(next)
       setStatus('')
       setError(result.outdated ? `${result.outdated} 项资产已更新，请按最新内容重新写词。` : priorError || '')
       setReady(true)
     })().catch(e => { if (live) setError(String(e)) })
     return () => { live = false; controller.current?.abort() }
-  }, [api, projectId, enabled, scope, source, library?.title, draftSkill, reloadRequest])
+  }, [api, projectId, enabled, scope, source, library?.title, draftSkill, reloadRequest, selectionKey])
 
-  const all = library?.assets.filter(a => !a.archived) || []
+  const selected = selectionIds && new Set(selectionIds)
+  const all = library?.assets.filter(a => selected ? selected.has(a.id) && isProductionAsset(a) : !a.archived) || []
   const withChanges = new Set(changed.map(c => c.asset.id))
   const assetsById = new Map(all.map(a => [a.id, a]))
   const remaining = review.wanted.flatMap(id => {
@@ -111,11 +123,16 @@ export function usePromptRewrite({ session, doc, draft, onClose, enabled = true,
   const choose = (items: string[], include: boolean) => {
     if (locked) return
     const next = new Set(current.current.wanted)
-    for (const id of items) { if (include) next.add(id); else next.delete(id) }
+    for (const id of items) {
+      if (!include) next.delete(id)
+      else if (assetsById.has(id)) next.add(id)
+    }
     edit({ wanted: [...next], started: false, writing: undefined })
   }
   const chooseMissing = (visible: DramaAsset[]) => {
-    edit({ wanted: visible.filter(assetNeedsWriting).map(asset => asset.id), started: false, writing: undefined })
+    if (locked) return
+    const wanted = visible.filter(asset => assetsById.has(asset.id) && assetNeedsWriting(asset)).map(asset => asset.id)
+    edit({ wanted, started: false, writing: undefined })
   }
   const reset = () => {
     setError(''); setStatus('')
@@ -221,7 +238,7 @@ export function usePromptRewrite({ session, doc, draft, onClose, enabled = true,
       (selection === followAnalysis ? review.writing?.profile.source : undefined),
     onImportingChange: setImporting, onSelectionUnavailable: setUnavailable,
   }
-  return { review, accepted, wanted, all, remaining, pickerProps, locked, ready, busy,
+  return { review, accepted, wanted, all, remaining, pickerProps, locked, ready, busy, scoped: !!selected,
     canWrite: ready && !!remaining.length && !busy && !importing && (!!changed.length || !unavailable),
     reviewing: !!controller.current || !!changed.length, writing: !!controller.current,
     edit, choose, chooseMissing, reset, write, apply, validateDraft, stop: () => controller.current?.abort(),

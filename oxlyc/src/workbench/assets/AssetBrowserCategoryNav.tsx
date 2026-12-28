@@ -33,7 +33,7 @@ export function AssetBrowserCategoryNav({
   canvasOnly?: boolean
   onScopeChange?: (canvasOnly: boolean) => void
   canvasName?: string
-}): JSX.Element {
+}): React.JSX.Element {
   const { t } = useTranslation()
   const activeRoot = assetBrowserRootTab(tab)
   const children = assetBrowserChildTabs(tab).filter((item) => item !== 'project')

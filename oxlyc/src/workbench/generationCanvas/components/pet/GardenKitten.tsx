@@ -7,7 +7,7 @@ import './gardenKitten.css'
 
 type Props = {
   host: HTMLElement
-  actor: React.RefObject<HTMLButtonElement>
+  actor: React.RefObject<HTMLButtonElement | null>
   puppy: React.MutableRefObject<PuppyEvents | undefined>
   scene: React.MutableRefObject<ReturnType<typeof startKittenLife> | undefined>
 }

@@ -7,7 +7,7 @@ type AutoGrowTextareaProps = Omit<React.TextareaHTMLAttributes<HTMLTextAreaEleme
 }
 
 // 随内容自增高的 textarea：min-h 由 className 决定（如 min-h-14=56），到 maxHeight 封顶后内部滚动。
-export function AutoGrowTextarea({ maxHeight = 160, className, value, onChange, placeholder, ...rest }: AutoGrowTextareaProps): JSX.Element {
+export function AutoGrowTextarea({ maxHeight = 160, className, value, onChange, placeholder, ...rest }: AutoGrowTextareaProps): React.JSX.Element {
   const ref = React.useRef<HTMLTextAreaElement>(null)
 
   const resize = React.useCallback(() => {

@@ -98,12 +98,11 @@ function verificationRequest(model: Model, mode: AdapterModeDraft): TaskRequest 
 function allowedContentTypes(kind: Model["kind"]): string[] {
   if (kind === "video") return ["video/"];
   if (kind === "audio") return ["audio/"];
-  if (kind === "model3d") return ["model/", "application/octet-stream", "application/gltf", "application/json"];
   return ["image/"];
 }
 
 function dataUrlMatches(url: string, kind: Model["kind"]): boolean {
-  const prefix = kind === "video" ? "data:video/" : kind === "audio" ? "data:audio/" : kind === "model3d" ? "data:model/" : "data:image/";
+  const prefix = kind === "video" ? "data:video/" : kind === "audio" ? "data:audio/" : "data:image/";
   return url.toLowerCase().startsWith(prefix);
 }
 
@@ -111,6 +110,7 @@ export async function verifyAdapterMode(
   input: { vendor: Vendor; model: Model; apiKey: string; mode: AdapterModeDraft; onProgress?: (receipt: AdapterVerificationReceipt) => void },
   dependencies: AdapterVerifierDependencies = {},
 ): Promise<AdapterVerificationResult> {
+  if (input.model.kind === "model3d") throw new Error("不支持此模型类型。");
   const execute = dependencies.execute || executeProfileOperation;
   const normalize = dependencies.normalize || buildProfileTaskResult;
   const fetchAsset = dependencies.fetchAsset || hardenedFetch;

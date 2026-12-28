@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import {
   provisionFilmCrewProfiles,
+  provisionStartupCrewProfiles,
   readToolkitSkills,
   readToolkitAlwaysLoad,
   ROLE_WORKFLOW_LEARNING_SKILL,
@@ -64,6 +65,16 @@ const PROFILE_BY_DEPT: Record<string, string> = {
 }
 
 describe('filmCrewProvision 工具包供给（完全照搬，不改内容）', () => {
+  it('allows cancellation between departments and completes on the next launch', async () => {
+    const controller = new AbortController()
+    const pending = provisionStartupCrewProfiles(controller.signal, options())
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    const signal = new AbortController().signal
+    expect(await provisionStartupCrewProfiles(signal, options())).toBe(true)
+    expect(provisionFilmCrewProfiles(options())).toBe(5)
+  })
+
   it.each([false, true])('retires legacy art references with backups, including native profiles (existing=%s)', existing => {
     if (existing) expect(provisionFilmCrewProfiles(options())).toBe(5)
     const home = hermesProfileHome('production-designer', homeDir)

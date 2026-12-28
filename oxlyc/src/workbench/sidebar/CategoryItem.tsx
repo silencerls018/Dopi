@@ -37,7 +37,7 @@ export default function CategoryItem({
   onDelete,
   onDropNode,
   onContextMenu,
-}: Props): JSX.Element {
+}: Props): React.JSX.Element {
   const { t } = useTranslation()
   const builtinCategoryIds = new Set(['shots', 'cast', 'scene', 'prop', 'audio'])
   const displayName = builtinCategoryIds.has(category.id)

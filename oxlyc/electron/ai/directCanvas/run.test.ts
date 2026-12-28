@@ -385,6 +385,33 @@ it('continues a 57-scene breakdown across the normal step and payload limits wit
   expect(api.bodies.every(body => body.includes('拆全剧资产') && body.length < 40_000)).toBe(true)
 }, 30_000)
 
+it('writes all 57 routed scene drafts with catalog lookups and bounded tool history', async () => {
+  const targets = Array.from({ length: 57 }, (_, index) => ({ code: '1-' + (index + 1), id: 'canvas-' + index }))
+  const replies = targets.flatMap(({ code }, index) => [
+    tools([args('oxlyc_video_asset_catalog', { scene: code })]),
+    tools([args('oxlyc_scene_canvas', { action: 'place', scene: code, drafts: [
+      { key: 'shot-' + index, kind: 'video', title: code + ' 片头', prompt: '走进树林'.repeat(2400) },
+    ] })]),
+  ])
+  const api = await endpoint([...replies, reply([{ content: '全剧草稿已写入' }])])
+  let completed = 0
+  api.call.mockImplementation(async (_, request) => {
+    const { name } = request as { name: string }
+    if (name === 'oxlyc_video_asset_catalog') return result({ assets: ['青年猎手'] })
+    const { id, code } = targets[completed++]
+    const placed = [code + '-shot']
+    return result({ scene: code, canvasId: id, created: false, changed: true, placed, createdNodeIds: placed })
+  })
+  expect((await api.start({ message: '全剧分场写视频提示词', scriptRouting: { kind: 'video', targets } })).text)
+    .toBe('全剧草稿已写入')
+  expect(completed).toBe(57)
+  expect(api.call).toHaveBeenCalledTimes(114)
+  expect(api.bodies.every(body => body.includes('全剧分场写视频提示词') && body.length < 40_000)).toBe(true)
+  expect(api.bodies.at(-1)).toContain('scenesWithNewDrafts')
+  expect(api.bodies.at(-1)).toContain('1-57')
+  expect(api.bodies.at(-1)).not.toContain('shot-0')
+}, 30_000)
+
 it('fails closed for a missing or disabled selection, never defaulting to another model', async () => {
   const api = await endpoint([])
   await expect(api.start({ modelKey: 'unknown' })).rejects.toThrow('不可用')

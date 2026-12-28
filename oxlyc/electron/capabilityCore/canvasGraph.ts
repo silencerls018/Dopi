@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import { planCanvasInsertion } from '../shared/canvasWorkflowLayout'
 import { CANVAS_COLUMN_GAP, NODE_RENDER_SAFETY, storedFootprint } from '../shared/canvasInsertionGeometry'
-import { canvasNodeKinds } from '../shared/canvasControl'
+import { creatableCanvasNodeKinds } from '../shared/canvasControl'
 import { isCanvasEdgeMode, nextEdgeOrderForTarget } from '../shared/canvasEdgeOrder'
 import { removeCanvasNodes } from '../shared/removeCanvasNodes'
 import { releaseDeletedVideoBindings } from '../shared/magicReferenceBindings'
@@ -257,7 +257,7 @@ export function createCanvasDraft(spec: NodeSpec): CanvasNode {
   if ([spec.x, spec.y].some(value => value !== undefined && !Number.isFinite(value))) throw new Error('节点坐标必须是有限数字')
   const id = genId('node')
   const kind = (spec.kind && spec.kind.trim()) || 'text'
-  if (!canvasNodeKinds.some(value => value === kind)) throw new Error(`未知画布节点类型：${kind}`)
+  if (!creatableCanvasNodeKinds.some(value => value === kind)) throw new Error(`未知画布节点类型：${kind}`)
   // 把「推荐模型 + 生成参数 + 其它元数据」合并进 node.meta（renderer 的 plannedNodeMeta 自铺同源）。
   const meta: Record<string, unknown> = { ...(spec.meta || {}) }
   if (spec.modelKey) meta.modelKey = spec.modelKey

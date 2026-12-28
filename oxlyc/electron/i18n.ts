@@ -97,7 +97,7 @@ const translations = {
     "bot.defaultDescription": "独立完成当前项目工作，不参与剧组协作。",
   },
   en: {
-    "workspace.selectTitle": "Choose an Dopi project folder",
+    "workspace.selectTitle": "Choose a Dopi project folder",
     "workspace.selectParentTitle": "Choose where to save the project",
     "workspace.selectParentButton": "Select folder",
     "workspace.exportPackage": "Save project archive",
@@ -119,7 +119,7 @@ const translations = {
     "workspace.openExisting": "Open local version",
     "workspace.openButton": "Open folder",
     "workspace.invalidFolder": "No valid folder was selected",
-    "workspace.protectedFolder": "“{{path}}” is your home folder or a protected system folder and cannot be used as an Dopi project folder. Choose or create an empty folder instead.",
+    "workspace.protectedFolder": "“{{path}}” is your home folder or a protected system folder and cannot be used as a Dopi project folder. Choose or create an empty folder instead.",
     "workspace.initializeTitle": "Initialize this Dopi project folder?",
     "workspace.initializeDetail": "Dopi will create .oxlyc/ here and save generated images and videos in assets/ and exports/.\n\n{{path}}",
     "common.cancel": "Cancel",
@@ -200,11 +200,9 @@ export function setDesktopLocale(value: unknown): void {
 }
 
 export function desktopT(key: DesktopTranslationKey, values: Record<string, string | number> = {}): string {
-  let text: string = translations[currentLocale][key];
-  for (const [name, value] of Object.entries(values)) {
-    text = text.replaceAll(`{{${name}}}`, String(value));
-  }
-  return text;
+  const text: string = translations[currentLocale][key];
+  return text.replace(/\{\{(\w+)\}\}/g, (token, name: string) =>
+    Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : token);
 }
 
 // i18n 相关 IPC 一处收口（避免主进程巨壳继续膨胀，R9）：

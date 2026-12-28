@@ -8,7 +8,7 @@ const layerSelector = '.generation-canvas-v2__canvas'
 
 // The assistant lives outside the graph and has no persisted edge. Scope the
 // temporary endpoint to this stage so it never enters undo or project data.
-export function useWireSource(stageRef: RefObject<HTMLDivElement>) {
+export function useWireSource(stageRef: RefObject<HTMLDivElement | null>) {
   const [source, setSource] = useState<string>()
   useLayoutEffect(() => {
     const stage = stageRef.current

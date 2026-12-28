@@ -14,100 +14,30 @@
   min-width: 0;
 }
 .drama-view-actions { margin-inline-start: auto; }
-.drama-all-approved { color: var(--oxlyc-ink-60); font-size: 13px; }
-.drama-views :is(.drama-view-tools, .drama-view-actions) > button,
-.drama-production-tools > summary,
-.drama-production-menu > button {
+.drama-workspace .drama-views :is(.drama-segments, .drama-view-actions) > button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 36px;
-  padding: 4px 8px;
+  min-height: 32px;
+  padding: 4px 12px;
   font-size: 13px;
   line-height: 1.4;
   white-space: nowrap;
 }
-.drama-views .drama-view-tools > button,
-.drama-views .drama-view-actions > button:not(.primary),
-.drama-production-menu > button,
-.drama-production-tools > summary {
-  border: 1px solid transparent;
-  background: transparent;
+.drama-views .drama-view-actions > button {
+  border: 1px solid var(--oxlyc-line);
+  background: var(--oxlyc-paper);
   color: var(--oxlyc-ink-80);
 }
-.drama-view-tools > button[hidden] { display: none; }
-.drama-production-tools > summary {
-  border-radius: 8px;
-  cursor: pointer;
-}
-.drama-production-tools > summary::-webkit-details-marker { display: none; }
-.drama-production-tools[open] > summary,
-.drama-production-tools > summary:hover,
-.drama-views .drama-view-tools > button:enabled:hover,
-.drama-views .drama-view-actions > button:not(.primary):enabled:hover {
-  background: var(--oxlyc-ink-05);
-  color: var(--oxlyc-ink);
-}
-.drama-view-actions > button.drama-generate-missing {
-  padding-inline: 12px;
-  border-radius: 8px;
-}
-.drama-views:has(.drama-preview-notice, .drama-analysis-trigger span) .drama-generate-missing:enabled,
-.drama-workspace:has(.pending-writing-notice) .drama-generate-missing:enabled {
-  color: var(--oxlyc-accent);
+.drama-views .drama-view-actions > button:enabled:hover {
   background: var(--oxlyc-accent-soft);
+  color: var(--oxlyc-accent);
+}
+.drama-views .drama-segments button[aria-pressed=true] {
+  color: var(--oxlyc-accent);
   border-color: var(--drama-keyline);
-  box-shadow: none;
-}
-.drama-views .drama-view-actions .drama-generate-missing:enabled:hover {
-  background: var(--oxlyc-accent);
-  color: var(--oxlyc-bg);
-  filter: brightness(1.06);
-}
-.drama-production-menu {
-  position: absolute;
-  inset-inline-end: var(--drama-gutter);
-  inset-block-start: calc(100% - 4px);
-  z-index: 2;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
-  padding: 8px;
-  width: min(248px, 100cqi);
-  max-height: min(var(--tools-space, 52vh), 400px);
-  overflow: auto;
-  overscroll-behavior: contain;
-  border: 1px solid var(--oxlyc-line);
-  border-radius: var(--oxlyc-radius);
-  background: var(--oxlyc-paper);
-  box-shadow: var(--drama-shadow);
-}
-.drama-production-menu:has(.drama-quick-writing[open]) { width: min(352px, 100cqi); }
-.drama-production-menu:has(.drama-quick-writing[open]) > :not(.drama-quick-writing) { display: none; }
-.drama-production-menu .drama-quick-writing[open] > summary::after {
-  content: '';
-  width: 8px;
-  height: 8px;
-  margin-inline-start: auto;
-  border-inline-start: 1px solid currentColor;
-  border-top: 1px solid currentColor;
-  transform: rotate(45deg);
-}
-.drama-production-menu > button, .drama-production-menu .drama-quick-writing > summary {
-  justify-content: flex-start;
-  width: 100%;
-  gap: 8px;
-}
-.drama-production-menu > select { max-width: 100%; font-size: 13px; }
-.drama-production-menu .drama-quick-writing > .drama-project-skill {
-  position: static;
-  max-height: none;
-  width: 100%;
-  padding: 8px;
-  border: 0;
-  box-shadow: none;
-  overflow: visible;
+  background: var(--oxlyc-accent-soft);
 }
 .drama-preview-notice strong, .drama-preview-status {
   max-width: 16ch;
@@ -150,14 +80,14 @@
 .drama-workspace .drama-preview-notice button:enabled:hover { border-color: currentColor; }
 .drama-views .drama-preview-notice select { max-width: 128px; font-size: 13px; }
 @container library-actions (max-width: 980px) {
-  .drama-views :is(.drama-view-tools, .drama-view-actions) > button, .drama-production-tools > summary {
+  .drama-views :is(.drama-view-tools, .drama-view-actions) > button {
     gap: 4px;
     padding-inline: 8px;
   }
-  .drama-view-tools > button svg, .drama-production-tools > summary svg:first-child { display: none; }
+  .drama-view-tools > button svg { display: none; }
 }
 @container library-actions (max-width: 760px) {
-  .drama-views :is(.drama-view-tools, .drama-view-actions) > button, .drama-production-tools > summary,
+  .drama-views :is(.drama-view-tools, .drama-view-actions) > button,
   .drama-workspace .drama-preview-notice button {
     min-height: 32px;
     padding-inline: 4px;
@@ -168,6 +98,13 @@
   .drama-view-tools .drama-preview-status { max-width: 9ch; }
 }
 
+@container library-actions (max-width: 560px) {
+  .drama-workspace .drama-views :is(.drama-segments, .drama-view-actions) > button {
+    padding-inline: 8px;
+    gap: 4px;
+  }
+  .drama-views .drama-segments svg { display: none; }
+}
 .drama-filters {
   container: asset-filters / inline-size;
   flex: none;

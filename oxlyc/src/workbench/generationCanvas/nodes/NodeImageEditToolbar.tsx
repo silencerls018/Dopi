@@ -33,7 +33,7 @@ type Props = {
   onSceneTurnaround?: () => void
 }
 
-export default function NodeImageEditToolbar({ node, editGrid, imageOpBusy, onGridSplit, onCrop, onTransform, onRemoveBackground, removeBackgroundBusy = false, visible = true, onOpenProvenance, onMakeup, onSceneTurnaround }: Props): JSX.Element {
+export default function NodeImageEditToolbar({ node, editGrid, imageOpBusy, onGridSplit, onCrop, onTransform, onRemoveBackground, removeBackgroundBusy = false, visible = true, onOpenProvenance, onMakeup, onSceneTurnaround }: Props): React.JSX.Element {
   const { t } = useTranslation()
   const { downloading, download } = useResultDownload(node)
   const [whiteboardOpen, setWhiteboardOpen] = React.useState(false)

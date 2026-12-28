@@ -13,7 +13,7 @@ export function MusicApiKeyField({ headingId, title, label, configured, value, o
   value: string | undefined
   onChange: (value: string | undefined) => void
   children: ReactNode
-}): JSX.Element {
+}): React.JSX.Element {
   useTranslation()
   const [showHelp, setShowHelp] = useState(false)
   const helpId = useId()

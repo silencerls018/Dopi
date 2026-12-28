@@ -27,11 +27,13 @@ export function useLibtvConnection() {
         const connected = Boolean(local.value?.loggedIn && !local.value.needsUpdate)
         // Retain the existing model gate without synchronous IPC or repeated credential writes.
         const catalog = bridge?.modelCatalog
-        if (local.value && local.value.connectionState !== 'unavailable' && catalog?.settingsSnapshot) {
+        if (local.value && local.value.connectionState !== 'unavailable' && (catalog?.listVendorsAsync || catalog?.settingsSnapshot)) {
           try {
-            const snapshot = await catalog.settingsSnapshot()
+            const vendors = catalog.listVendorsAsync
+              ? await catalog.listVendorsAsync()
+              : (await catalog.settingsSnapshot!()).vendors
             if (!alive.current || refreshAgain.current) return
-            const vendor = snapshot.vendors.find(item => (item as Record<string, unknown>)?.key === 'libtv-live') as Record<string, unknown> | undefined
+            const vendor = vendors.find(item => (item as Record<string, unknown>)?.key === 'libtv-live') as Record<string, unknown> | undefined
             if (Boolean(vendor?.hasApiKey) !== connected) {
               if (connected) await catalog.upsertVendorApiKeyAsync?.('libtv-live', { apiKey: 'libtv-session', enabled: true })
               else await catalog.clearVendorApiKeyAsync?.('libtv-live')

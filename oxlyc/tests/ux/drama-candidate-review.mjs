@@ -27,10 +27,15 @@ export async function verifyCandidateReview({ page, lib, exampleJson }) {
     if (!saved.ok) throw Error('Unable to seed candidate images')
     return asset.id
   }, projectId)
-  const openReview = async () => {
+  const selection = lib.getByRole('region', { name: '批量制作' })
+  const approve = selection.getByRole('button', { name: '集中定稿', exact: true })
+  const openReview = async (wholeProject = false) => {
     await openLibrary()
-    await lib.getByRole('button', { name: '资产列表', exact: true }).click()
-    await lib.getByRole('button', { name: '集中挑选定稿图', exact: true }).click()
+    await lib.getByRole('button', { name: '批量制作', exact: true }).click()
+    assert.ok(await approve.isDisabled())
+    if (wholeProject) await selection.getByRole('button', { name: '全选筛选结果' }).click()
+    else await lib.locator(`[id="drama-card-${id}"]`).getByRole('checkbox').check()
+    await approve.click()
   }
   const review = lib.getByRole('region', { name: '集中挑选定稿图' })
   await page.reload()
@@ -64,10 +69,10 @@ export async function verifyCandidateReview({ page, lib, exampleJson }) {
     if (!(await api.write(project, revision, doc)).ok) throw Error('Unable to seed archived review draft')
   }, { project: projectId, id, picked })
   await page.reload()
-  await openReview()
+  await openReview(true)
   await review.getByRole('button', { name: '清除失效选图' }).click()
   await review.getByText('0 项可挑选', { exact: true }).waitFor()
   assert.equal((await read()).candidateReviewChoices[id], undefined)
   await review.getByRole('button', { name: '关闭' }).click()
-  assert.equal(await lib.getByRole('button', { name: '集中挑选定稿图' }).count(), 0)
+  assert.ok(await approve.isDisabled(), 'No approval action should be available after clearing the last invalid choice')
 }

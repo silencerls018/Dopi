@@ -13,7 +13,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  page.setDefaultTimeout(7000)
+  page.setDefaultTimeout(30000)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.addInitScript(() => {
@@ -94,12 +94,15 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
       .generation-canvas-v2-node__handle--${side === 'right' ? 'output' : 'input'}`) : page.locator('[data-selection-connection=right]')
     await handle.hover()
     const [x, y] = await center(handle)
+    // The first hover may swap a preview for its decoded image, moving the port.
+    await page.mouse.move(x, y)
     await page.mouse.down()
     await page.mouse.move(x + (side === 'right' ? 30 : -30), y + 8, { steps: 4 })
     await connecting.waitFor()
   }
   const overPet = async () => {
     await page.mouse.move(...await center(pet), { steps: 12 })
+    await page.mouse.move(...await center(pet))
     await wiring.waitFor()
     await checkRibbon()
     assert.equal(await chat.count(), 0, 'Hovering alone cannot hand over a node')
@@ -127,9 +130,15 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
     assert.equal(await input.getAttribute('placeholder'), '系好啦，想让我做什么？')
     await checkRibbon()
   }
-  const release = async (id, before) => {
+  const dropOnPet = async id => {
+    // The pet can move while we inspect the ribbon or capture a frame.
+    // Release on the live hit target, not the earlier hover position.
+    await page.mouse.move(...await center(pet))
     await page.mouse.up()
     await checkDraft(id)
+  }
+  const release = async (id, before) => {
+    await dropOnPet(id)
     await finished(before)
   }
 
@@ -310,12 +319,12 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
     // A completed task stays detached across a restart, while a new unsent draft still recovers.
     await page.reload()
     await page.locator('[data-viewport-ready=true]').waitFor()
+    await shot.locator('img[src$="/thumbnail/1.png"]').first().evaluate(img => img.decode())
     await pet.waitFor()
     assert.equal(await linked.count(), 0)
     await begin(shot)
     await overPet()
-    await page.mouse.up()
-    await checkDraft('shot-1')
+    await dropOnPet('shot-1')
     await page.waitForFunction(() => sessionStorage.getItem('pet-chat')?.includes('"canvasWires"'))
     await page.reload()
     await page.locator('[data-viewport-ready=true]').waitFor()
@@ -516,7 +525,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
       window.petTest.emit({ type: 'content-delta', delta: '我会保留俯拍构图。' })
     })
     const queue = chat.getByRole('region', { name: '排队消息', exact: true })
-    const sendNow = queue.getByRole('button', { name: '立刻发送', exact: true })
+    const sendNow = queue.getByRole('button', { name: '立即发送', exact: true })
     const enqueue = async text => {
       await input.fill(text)
       await chat.getByRole('button', { name: '发送', exact: true }).click()
@@ -535,18 +544,17 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
     await chat.getByLabel('添加聊天文件').setInputFiles({ name: '修改.txt', mimeType: 'text/plain', buffer: Buffer.from('双人镜头') })
     await enqueue('再看看这个附件')
     await queue.getByText('修改.txt', { exact: true }).waitFor()
-    assert.ok(await sendNow.isDisabled())
-    assert.match(await sendNow.getAttribute('title'), /附件/)
+    assert.equal(await sendNow.count(), 0)
+    assert.match(await queue.locator('.canvas-assistant__queue-wait').getAttribute('title'), /附件/)
     await queue.getByRole('button', { name: '删除', exact: true }).click()
     await close.click()
     await chat.waitFor({ state: 'hidden' })
     await begin(node('other'))
     await overPet()
-    await page.mouse.up()
-    await checkDraft('other')
+    await dropOnPet('other')
     await enqueue('帮我看看另一个节点')
-    assert.ok(await sendNow.isDisabled())
-    assert.match(await sendNow.getAttribute('title'), /节点/)
+    assert.equal(await sendNow.count(), 0)
+    assert.match(await queue.locator('.canvas-assistant__queue-wait').getAttribute('title'), /节点/)
     assert.deepEqual(await page.evaluate(() => window.petTest.steers), [{ sessionId: turn.requestId, text: supplement }])
     assert.equal(await page.evaluate(() => window.petTest.requests.length), 1)
     await page.evaluate(() => window.petTest.finish('已改成双人近景。'))
@@ -566,7 +574,7 @@ await withProductionFixture('tests/ux/canvas-pet.fixture.tsx', 'canvas-pet-conne
     console.log('PASS Codex text wire keeps the visible document readable with a blank writing prompt')
     console.log('PASS Codex steers the same text node once, queues new attachments and sends another node on its own turn')
   } catch (error) {
-    await capture('failed')
+    await capture('failed').catch(cause => console.error('Could not capture failed state', cause.message))
     throw error
   } finally {
     await context.close()

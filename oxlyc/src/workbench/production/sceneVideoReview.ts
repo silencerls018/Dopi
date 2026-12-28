@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import i18n from '../../i18n'
 import type { ProductionRun } from '../../../electron/productionRun/productionRunTypes'
 import { sceneTakeKey } from '../../../electron/shared/sceneVideoExport'
 import type { GenerationNodeResult, GenerationCanvasNode } from '../generationCanvas/model/generationCanvasTypes'
@@ -15,14 +16,14 @@ export const closeSceneVideoReview = () => useSceneVideoReview.setState({ reques
 export function openSceneVideoReview(request: SceneVideoReviewRequest): void {
   const state = useProjectCanvasStore.getState()
   if (state.projectId !== request.projectId || !state.canvases.some(scene => scene.id === request.canvasId)) {
-    throw new Error('该场次已不在当前项目中，请重新打开。')
+    throw new Error(i18n.t('runtime.sceneProduction.missingScene'))
   }
   useSceneVideoReview.setState({ request, choice: null })
 }
 
 export function openProductionSceneReview(run: ProductionRun, mode: SceneVideoReviewRequest['mode']) {
   const state = useProjectCanvasStore.getState()
-  if (run.projectId !== state.projectId) throw new Error('请打开这次制作所属的项目后再审片。')
+  if (run.projectId !== state.projectId) throw new Error(i18n.t('runtime.sceneProduction.openProject'))
   const scenes = state.canvases.map(scene => ({ id: scene.id,
     nodes: scene.id === state.activeCanvasId ? useGenerationCanvasStore.getState().nodes : scene.snapshot.nodes }))
   const owners = productionSceneOwners(run, scenes)

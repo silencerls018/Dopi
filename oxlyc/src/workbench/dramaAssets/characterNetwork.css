@@ -1,0 +1,55 @@
+.dr-graph-viewport {
+  position: relative;
+  flex: 1;
+  min-height: clamp(340px, 58cqi, 620px);
+  border: 1px solid var(--oxlyc-line);
+  border-radius: var(--oxlyc-radius);
+  background-color: var(--oxlyc-bg);
+  background-image: var(--drama-dot-grid);
+  background-size: 24px 24px;
+}
+.dr-graph-scroll { position: absolute; inset: 0; display: flex; overflow: auto; border-radius: inherit; }
+.dr-graph-scroll > svg { flex: none; margin: auto; }
+.dr-graph-zoom {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 1;
+  display: flex;
+  padding: 3px;
+  background: var(--oxlyc-paper);
+  border: 1px solid var(--oxlyc-line);
+  border-radius: var(--oxlyc-radius);
+  box-shadow: var(--oxlyc-shadow-md);
+}
+.drama-workspace .dr-graph-zoom button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+}
+.drama-workspace .dr-graph-zoom button:enabled:hover { background: var(--oxlyc-accent-soft); color: var(--oxlyc-accent); }
+.drama-workspace .dr-graph-zoom button:focus-visible { outline-offset: -2px; }
+.dr-graph-node { cursor: grab; touch-action: none; }
+.dr-graph-node:active { cursor: grabbing; }
+.dr-graph-card { fill: var(--oxlyc-paper); stroke: var(--oxlyc-ink-40); stroke-width: 1.5; }
+.dr-graph-node:hover .dr-graph-card { stroke: var(--oxlyc-accent); }
+.dr-graph-node text { user-select: none; font: 600 13px var(--oxlyc-font-sans), sans-serif; fill: var(--oxlyc-ink); pointer-events: none; }
+.dr-graph-thumbnail { fill: var(--oxlyc-ink-05); stroke: var(--oxlyc-line); }
+.dr-graph-empty-photo { color: var(--oxlyc-ink-40); pointer-events: none; }
+.dr-graph-node .dr-graph-status { font-size: 11px; font-weight: 450; fill: var(--oxlyc-ink-60); }
+.dr-graph-node.selected .dr-graph-card { fill: var(--oxlyc-accent-soft); stroke: var(--oxlyc-accent); stroke-width: 2; }
+.dr-graph-node.selected .dr-graph-status { fill: var(--oxlyc-ink-80); }
+.dr-graph-node:focus-visible .dr-graph-card { stroke: var(--oxlyc-accent); stroke-width: 3; }
+.dr-graph-edge { cursor: pointer; }
+.dr-character-graph .dr-graph-node:focus, .dr-character-graph .dr-graph-edge:focus { outline: none; }
+.dr-graph-hit { fill: none; stroke: transparent; stroke-width: 15; pointer-events: stroke; }
+.dr-graph-line { fill: none; stroke: color-mix(in srgb, var(--oxlyc-media-accent) 78%, var(--oxlyc-paper)); pointer-events: none; }
+.dr-graph-edge:is(:hover, .selected, :focus-visible) .dr-graph-line { stroke: var(--oxlyc-media-accent); stroke-width: 3; }
+.dr-graph-edge text { fill: var(--oxlyc-ink); font-size: 12px; paint-order: stroke; stroke: var(--oxlyc-bg); stroke-width: 4px; }
+.dr-graph-edge:is(:hover, .selected, :focus-visible) text { fill: var(--oxlyc-media-accent); }
+.dr-graph-edge:not(:hover, :focus-visible) .dr-graph-label-on-focus { display: none; }
+.dr-graph-edge.is-muted:not(:hover, :focus-visible) .dr-graph-line { opacity: .42; }

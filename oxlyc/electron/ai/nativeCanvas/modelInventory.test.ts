@@ -84,13 +84,13 @@ describe('native canvas public model reasoning inventory', () => {
     for (const other of ['codex', 'workbuddy', 'qoder', 'gemini', 'doubao', 'doubaocli', 'trae', 'minimax', 'traedesktop', 'zcode'] as const) if (other !== agent) expect(fixture[other]).not.toHaveBeenCalled();
     expect(fixture.refresh).not.toHaveBeenCalled(); expect(fixture.metadata).not.toHaveBeenCalled();
   });
-  it('maps Codex supported effort records and preserves the canvas medium intent on refresh and cached reads', async () => {
+  it('respects the actual Codex model default on refresh and cached reads', async () => {
     const codex = { ...status, modelOptions: [{ id: 'codex-model', name: 'Codex', isDefault: true,
       supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'medium' }, { reasoningEffort: 'high' }], defaultReasoningEffort: 'high' }] };
     fixture.refresh.mockResolvedValue({ ok: true, status: codex }); fixture.codex.mockResolvedValue(codex);
     const inventory = createNativeCanvasModelInventory();
     for (const force of [true, false]) expect((await inventory(force)).models[0]).toEqual({ id: 'codex-model', name: 'Codex', isDefault: true,
-      reasoningEfforts: ['low', 'medium', 'high'], defaultReasoningEffort: 'medium' });
+      reasoningEfforts: ['low', 'medium', 'high'], defaultReasoningEffort: 'high' });
     expect(fixture.refresh).toHaveBeenCalledOnce();
   });
   it('expires Codex models even when login status keeps returning the old catalog', async () => {
@@ -113,6 +113,7 @@ describe('native canvas public model reasoning inventory', () => {
   it('uses actual WorkBuddy model capabilities and resolves auto from the initialized account default', async () => {
     fixture.workbuddy.mockResolvedValue({ ...status, model: 'auto', modelOptions: [{ id: 'auto', name: 'Default' }, { id: 'hy4free', name: 'Hy4' }, { id: 'glm', name: 'GLM' }, { id: 'unknown', name: 'Unknown' }] });
     fixture.metadata.mockResolvedValue({ defaultModelId: 'glm', models: [
+      { id: 'unknown', supportsReasoning: false, reasoning: { supportedEfforts: ['high'] } },
       { id: 'hy4free', reasoning: { supportedEfforts: ['high'], defaultEffort: 'high' } },
       { id: 'glm', reasoning: { supportedEfforts: ['low', 'high', 'max'], defaultEffort: 'max' }, maxInputTokens: 300_000,
         contextWindow: { supportedLengths: [300_000, 600_000, 1_000_000], defaultLength: 300_000 } },

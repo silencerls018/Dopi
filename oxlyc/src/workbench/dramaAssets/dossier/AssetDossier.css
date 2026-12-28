@@ -1,11 +1,15 @@
 .drama-dossier {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-content: start;
   container: dossier / size;
   flex: 1;
   min-width: 0;
   min-height: min(190px, 42vh);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
   background: var(--oxlyc-bg);
   color: var(--oxlyc-ink);
 }
@@ -21,9 +25,11 @@
   grid-row: 1 / -1;
   min-height: 0;
   min-width: 0;
-  overscroll-behavior: contain;
 }
 .dd-side {
+  position: sticky;
+  top: 0;
+  height: 100cqh;
   display: flex;
   flex-direction: column;
   width: clamp(238px, 20cqi, 300px);
@@ -31,7 +37,6 @@
   padding: 16px 14px 10px;
   background: var(--oxlyc-paper);
   border-inline-end: 1px solid var(--oxlyc-line);
-  overflow-y: auto;
 }
 .dd-types {
   display: grid;
@@ -62,9 +67,8 @@
 .dd-compact { display: none; }
 .dd-rail {
   flex: 1;
-  min-height: 80px;
+  min-height: 0;
   overflow-y: auto;
-  overscroll-behavior: contain;
   border-block: 1px solid var(--oxlyc-line);
   padding: 8px 0;
 }
@@ -128,7 +132,6 @@
   container: dossier-detail / inline-size;
   padding-inline: var(--dd-pad);
   padding-bottom: 20px;
-  overflow-y: auto;
 }
 .drama-dossier-content { width: 100%; min-width: 0; }
 .dd-header {
@@ -171,11 +174,11 @@
   color: var(--oxlyc-ink-70);
   min-height: 32px;
 }
-.dd-header .dd-manage { margin-inline-start: auto; }
+.dd-header .dd-manage { flex: none; margin-inline-start: auto; }
 .drama-dossier button.dd-back { padding: 6px; }
 .dd-variants { padding-block: 14px; gap: 10px 19px; }
 .dd-ages { width: 100%; }
-.dd-choices { max-width: 100%; min-width: 0; gap: 7px; }
+.dd-choices { max-width: 100%; min-width: 0; gap: 8px; }
 .dd-choice-name {
   display: inline-flex;
   align-items: center;
@@ -194,7 +197,8 @@
   color: var(--oxlyc-ink-70);
 }
 .dd-choice span:last-child {
-  max-width: 20em;
+  max-width: clamp(10em, 17cqi, 20em);
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -231,6 +235,25 @@
   white-space: nowrap;
 }
 .dd-link-line > :is(button, span) span { color: var(--oxlyc-accent); margin-inline-start: 8px; }
+.dd-people[data-expanded='false'] { flex-wrap: nowrap; }
+.dd-people .dd-peer { min-width: 0; }
+.drama-dossier .dd-graph-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 0;
+  min-width: 6em;
+  color: var(--oxlyc-accent);
+  background: transparent;
+  border-color: transparent;
+  font-weight: 600;
+}
+.dd-people :is(.dd-graph-link, .dd-more-people, strong) { flex: none; }
+.dd-more-people[data-short='true'] { display: none; }
+@container dossier-detail (width <= 540px) {
+  .dd-people[data-expanded='false'] .dd-peer ~ .dd-peer { display: none; }
+  .dd-people .dd-more-people { display: block; }
+}
 .dd-continuity { min-width: 0; }
 .dd-continuity summary { cursor: pointer; color: var(--oxlyc-ink-70); }
 .dd-continuity > div {
@@ -258,8 +281,11 @@
 @container dossier (width <= 1270px) {
   .drama-dossier-detail { --dd-pad: 20px; }
 }
-@container dossier (width <= 930px) or (height <= 350px) {
+/* Keep enough room for both studio columns before switching to a side directory. */
+@container dossier (width <= 1080px) or (height <= 380px) {
   .dd-side {
+    position: static;
+    height: auto;
     grid-column: 1/-1;
     grid-row: 1;
     display: flex;
@@ -271,7 +297,6 @@
     gap: 6px;
     border: 0;
     border-bottom: 1px solid var(--oxlyc-line);
-    max-height: 46cqh;
   }
   .dd-types { flex: 1 1 210px; }
   .dd-side .dd-search, .dd-side select { flex: 1 1 126px; width: 0; }

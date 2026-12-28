@@ -105,6 +105,8 @@ export function useDramaVideoReferences(projectId?: string | null) {
   const state = React.useSyncExternalStore(subscribe, () => cache.read(key), () => cache.read(key))
   return { assets: state.data?.assets ?? empty, cards: state.data?.cards ?? emptyCards, loading: !!key && (state.loading || (!state.data && !state.error)),
     removed: state.data?.removed ?? emptyRemoved,
+    // Display the last successful result during a background refresh, never infer absence from an initial load or a failed read.
+    hasSnapshot: !!state.data && !state.error,
     checked: !key || (!!state.data && !state.error && !state.loading) }
 }
 

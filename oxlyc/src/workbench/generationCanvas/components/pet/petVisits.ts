@@ -62,7 +62,7 @@ export function planVisit(field: Garden, feet: PetPoint, occasion: Occasion, tar
     if (!element) return false
     if (targetId) return targetId === element.dataset.nodeId
     return element.dataset.nodeId !== skipId && element.dataset.selected !== 'true' &&
-      (element.dataset.mediaLayer || ['text', 'audio', 'scene3d', 'model3d', 'whiteboard'].includes(element.dataset.kind ?? ''))
+      (element.dataset.mediaLayer || ['text', 'audio', 'scene3d', 'whiteboard'].includes(element.dataset.kind ?? ''))
   })
   const gap = (b: PetRect) => Math.hypot(Math.max(b.left - feet.x, 0, feet.x - b.right),
     Math.max(b.top - feet.y, 0, feet.y - field.size - b.bottom))

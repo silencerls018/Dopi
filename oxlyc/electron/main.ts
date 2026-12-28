@@ -6,7 +6,7 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { createActiveProjectInitialization } from "./activeProjectInitialization";
-import { createDesktopServiceStartup } from './desktopServiceStartup';
+import { createDesktopServiceStartup, waitForStartupStep } from './desktopServiceStartup';
 import { listenForProjectArchives } from './window/projectArchiveLaunch';
 import { setDesktopStartupReadiness } from './desktopStartupReadiness';
 import { contentSecurityPolicyForUrl } from "./contentSecurityPolicy";
@@ -14,6 +14,7 @@ import { registerSyncIpc } from "./syncIpc";
 import { projectDirById } from "./projects/repository";
 import { createProjectWorkspaceIpc } from "./workspace/projectWorkspaceIpc";
 import { registerAssetsIpc } from "./assets/assetsIpc";
+import { importRemoteAsset, listProjectAssetsAsync } from "./assets/projectAssetStore";
 import { registerDramaLibraryIpc } from "./dramaAssets/libraryIpc";
 import { registerSceneBlockingIpc } from "./sceneBlocking/ipc";
 import { registerBlockingBatchIpc } from "./sceneBlocking/batch";
@@ -38,7 +39,6 @@ import { hermesRuntimeManager } from "./ai/hermes/runtimeManager";
 import {
   ensureRoleProfile as ensureRoleProfileSync,
   ensureAllRoleProfiles,
-  configureA2aForRoleProfiles,
   syncGeneralApiRuntimeToMainProfile,
   syncApiRuntimeToProfile,
   syncCrewApiRuntimes,
@@ -57,7 +57,7 @@ import { stopDoubaoAgentBackendOnQuit } from './ai/doubaoAgent/service';
 import { registerNativeMediaIpc } from './ai/nativeMedia/service';
 import { stopAntigravityAgentBackendOnQuit } from './ai/antigravityAgent/service';
 import { listProjectRoleProfiles } from "./roles/roleProfileStore";
-import { provisionFilmCrewProfiles } from "./roles/filmCrewProvision";
+import { provisionStartupCrewProfiles } from "./roles/filmCrewProvision";
 import { registerTextStreamIpc } from "./ai/textStreamIpc";
 import { registerCreationAgentIpc } from "./ai/creationAgent/ipc";
 import { registerConversationsIpc } from "./conversations/conversationsIpc";
@@ -97,7 +97,7 @@ import { registerSimpaiIpc, stopSimpaiOnExit } from "./simpai/simpaiIpc";
 import { registerCustomCallIpc } from "./catalog/customCallIpc";
 import { listSkillsForRenderer } from "./skills/skillIpc";
 import { deleteUserSkill, exportSkillPackageByName, importSkillPackageToUserDir } from "./skills/skillPackage";
-import { registerBotIpc } from "./bots/botIpc";
+import { createBotProfileStartup, registerBotIpc } from "./bots/botIpc";
 import { ensureBotProfile } from "./bots/botProfileStore";
 import { initializeMusicKeys } from "./music/musicSettings";
 import { initializeLibtvMcpKeys } from "./catalog/libtvMcpStore";
@@ -210,58 +210,37 @@ const lowMemoryMode = process.env.OXLYC_LOW_MEMORY_MODE === "1";
 const capabilityCoreDisabled =
   process.env.OXLYC_DISABLE_CAPABILITY_CORE === "1" ||
   (lowMemoryMode && process.env.OXLYC_KEEP_CAPABILITY_CORE !== "1");
-let runtimeModulePromise: Promise<typeof import("./runtime")> | null = null;
 let capabilityCoreModule: typeof import("./capabilityCore/appIntegration") | null = null;
-let capabilityCoreModulePromise: Promise<typeof import("./capabilityCore/appIntegration")> | null = null;
 let activeCapabilityProjectId = "";
 let closeBotWebappPanes: (() => void) | undefined;
 let openingProjectBot: Promise<void> | undefined;
 const startupAbort = new AbortController();
+const botProfiles = createBotProfileStartup(startupAbort.signal);
 let lastCapabilityProjectId = "";
 let capabilityPortCache: number | null = null;
 
 function loadRuntimeModule(): Promise<typeof import("./runtime")> {
-  runtimeModulePromise ??= import("./runtime");
-  return runtimeModulePromise;
-}
-
-async function loadCapabilityCoreModule(): Promise<typeof import("./capabilityCore/appIntegration")> {
-  if (capabilityCoreModule) return capabilityCoreModule;
-  capabilityCoreModulePromise ??= import("./capabilityCore/appIntegration").then((module) => {
-    capabilityCoreModule = module;
-    return module;
-  });
-  return capabilityCoreModulePromise;
+  // The module loader caches successful loads. Do not keep a transient failure forever.
+  return import("./runtime");
 }
 
 const initializeActiveProjectRoles = createActiveProjectInitialization(async (projectId) => {
   if (!portableHermesPrepared()) return false;
-  let succeeded = true;
-  // 项目打开/切换时全量同步：补齐每个角色 Profile 的推理提供方，清掉残留 A2A，
-  // 供给 Film Crew Kanban。幂等且失败静默：任何一步失败都不阻断项目打开。
-  if (projectId) {
-    try {
-      await ensureAllRoleProfiles(projectId);
-    } catch {
-      succeeded = false;
-      // 角色 Profile 同步失败不阻断项目打开；后续仍可触发。
-    }
-    // 项目打开/切换时从 Oxlyc 剧组母版恢复 Hermes 岗位内容。
-    // 以后修改受管岗位 Skill 时必须同时更新母版与 Hermes 运行版。
-    try {
-      provisionFilmCrewProfiles();
-    } catch {
-      succeeded = false;
-      // 工具包供给失败不阻断项目打开。
-    }
-    try {
-      await configureA2aForRoleProfiles(projectId);
-    } catch {
-      succeeded = false;
-      // A2A 残留清理失败不阻断项目打开。
-    }
+  let succeeded: boolean;
+  // Migrations are shared by all projects. The per-project sync also configures A2A.
+  const current = () => !startupAbort.signal.aborted && projectId === activeCapabilityProjectId;
+  try {
+    succeeded = await provisionStartupCrew();
+  } catch {
+    succeeded = false;
   }
-  return succeeded;
+  if (!current()) return false;
+  try {
+    await ensureAllRoleProfiles(projectId, { continueOpening: current });
+  } catch {
+    return false;
+  }
+  return succeeded && current();
 });
 
 function setActiveCapabilityProject(projectId: string): void {
@@ -269,12 +248,8 @@ function setActiveCapabilityProject(projectId: string): void {
   if (activeCapabilityProjectId) lastCapabilityProjectId = activeCapabilityProjectId;
   if (capabilityCoreModule) capabilityCoreModule.setOpenProjectId(activeCapabilityProjectId);
   void import("./tasks/activeProjectFallback").then((m) => m.rememberActiveProjectForTasks(activeCapabilityProjectId));
-  // Autosave rebinds the renderer's save target. Preserve identity reporting,
-  // but do not mistake the same ID for another project-open event.
-  // Explicit API/collaboration settings refreshes bypass this gate.
-  void desktopServices.ensureReady().then(() => {
-    return initializeActiveProjectRoles(activeCapabilityProjectId);
-  }).catch(() => undefined);
+  // Opening a canvas must not accelerate background services. onReady reads the latest ID.
+  if (desktopServices.isReady()) void initializeActiveProjectRoles(activeCapabilityProjectId);
 }
 
 function getActiveCapabilityPort(): number | null {
@@ -282,7 +257,9 @@ function getActiveCapabilityPort(): number | null {
 }
 
 async function startDesktopCapabilityCore(): Promise<void> {
-  const core = await loadCapabilityCoreModule();
+  const core = await import("./capabilityCore/appIntegration");
+  if (startupAbort.signal.aborted) return;
+  capabilityCoreModule = core;
   core.setOpenProjectId(activeCapabilityProjectId);
   await core.startCapabilityCore(
     async (payload) => {
@@ -311,7 +288,17 @@ function onceRuntimePrepared(task: () => unknown) {
     complete = true;
   };
 }
-const provisionStartupCrew = onceRuntimePrepared(() => provisionFilmCrewProfiles());
+let crewProvision: Promise<boolean> | undefined;
+function provisionStartupCrew(): Promise<boolean> {
+  if (!portableHermesPrepared()) return Promise.resolve(false);
+  if (!crewProvision) {
+    const task = provisionStartupCrewProfiles(startupAbort.signal);
+    crewProvision = task;
+    const retry = () => { if (crewProvision === task) crewProvision = undefined; };
+    void task.then(complete => { if (!complete) retry(); }, retry);
+  }
+  return crewProvision;
+}
 const syncStartupModel = onceRuntimePrepared(() => syncGeneralApiRuntimeToMainProfile());
 
 function notifyStartupServicesReady(): void {
@@ -322,6 +309,7 @@ function notifyStartupServicesReady(): void {
 
 const desktopServices = createDesktopServiceStartup({
   stages: [
+    [{ name: 'bot-profiles', start: botProfiles.ensureReady }],
     [{ name: 'crew-profiles', start: provisionStartupCrew }],
     [{ name: 'native-text-compatibility', start: async () => {
       const warnings = await startEnabledNativeTextBridges();
@@ -341,20 +329,20 @@ const desktopServices = createDesktopServiceStartup({
     // Even if a user starts downloading during boot, this work is detached.
     void warmExistingPortableHermes().then(async () => {
       if (!portableHermesPrepared()) return;
-      provisionStartupCrew();
+      await provisionStartupCrew();
       syncStartupModel();
       await initializeActiveProjectRoles(activeCapabilityProjectId);
       // Interactive consumers can always start the main gateway on demand. Give a
       // project being opened at launch first use of the Python runtime and disk.
       const options = { signal: startupAbort.signal, ref: false };
       await delay(5000, undefined, options);
-      if (openingProjectBot) await Promise.race([openingProjectBot, delay(60_000, undefined, options)]);
+      if (openingProjectBot) await waitForStartupStep(openingProjectBot, 60_000, startupAbort.signal);
       startupAbort.signal.throwIfAborted();
       return hermesRuntimeManager.start();
     }).catch(error => { if (!startupAbort.signal.aborted) console.error('[oxlyc:startup] Agent:', error); });
   },
 });
-setDesktopStartupReadiness(desktopServices.ensureReady);
+setDesktopStartupReadiness(desktopServices.ensureReady, botProfiles.ensureReady);
 
 if (devRemoteDebuggingPort) {
   app.commandLine.appendSwitch("remote-debugging-port", devRemoteDebuggingPort);
@@ -403,7 +391,7 @@ async function syncActiveRoleApiProfiles(): Promise<void> {
 let botCatalog: BotCatalogOverlay | undefined;
 let hermesApiRuntimeReloadTimer: NodeJS.Timeout | undefined;
 function scheduleHermesApiRuntimeReload(): void {
-  if (!portableHermesPrepared()) return;
+  if (startupAbort.signal.aborted || !portableHermesPrepared()) return;
   if (hermesApiRuntimeReloadTimer) clearTimeout(hermesApiRuntimeReloadTimer);
   // A single frontend save may upsert vendor, key and model in succession.
   // Debounce those writes into one sidecar restart so the new profile .env is
@@ -481,14 +469,8 @@ async function registerIpc(): Promise<void> {
     const { testModelCatalogMapping } = await import("./catalog/catalogCommit");
     return testModelCatalogMapping(id, payload);
   });
-  ipcMain.handle("oxlyc:assets:import-remote-url", async (_event, payload) => {
-    const { importRemoteAsset } = await loadRuntimeModule();
-    return importRemoteAsset(payload);
-  });
-  ipcMain.handle("oxlyc:assets:list", async (_event, payload) => {
-    const { listProjectAssetsAsync } = await loadRuntimeModule();
-    return listProjectAssetsAsync(payload);
-  });
+  ipcMain.handle("oxlyc:assets:import-remote-url", (_event, payload) => importRemoteAsset(payload));
+  ipcMain.handle("oxlyc:assets:list", (_event, payload) => listProjectAssetsAsync(payload));
   registerAssetsIpc();
   registerSettingsIpc({
     onCollaborationChanged: () => {
@@ -640,19 +622,21 @@ if (hasSingleInstanceLock)
   app
     .whenReady()
     .then(async () => {
+      const proxyReady = applyProxyAtBoot().catch(error => console.error('[oxlyc:desktop] proxy boot failed:', error));
       await Promise.all([initializeCatalogKeys(true), initializeMusicKeys(), initializeLibtvMcpKeys(), initializeUpdreamIdentity(true)]);
       botCatalog = new BotCatalogOverlay();
       hermesRuntimeManager.projectEnvironment = home => botCatalog?.environment(home) || {};
       initializePortableHermesRuntime(async () => {
-        provisionFilmCrewProfiles();
+        // A runtime repair or update can replace profile defaults. A completed
+        // warmup for the prior runtime cannot stand in for this explicit refresh.
+        await crewProvision?.catch(() => false);
+        crewProvision = undefined;
+        await provisionStartupCrew();
         syncGeneralApiRuntimeToMainProfile();
         await initializeActiveProjectRoles(activeCapabilityProjectId);
         notifyStartupServicesReady();
       });
       setDesktopLocale(app.getLocale());
-      // Prepare the editable starter on first desktop launch, including before any project exists.
-      // The picker can retry or select a new folder if this profile is temporarily read-only.
-      try { getWritingDirectory(); } catch (error) { console.warn('[writing-skills] Could not initialize the user directory', error); }
       registerLocalProtocol();
       ipcMain.handle('oxlyc:hermes:renderer-url', async () => {
         await ensurePortableHermesPrepared();
@@ -689,22 +673,26 @@ if (hasSingleInstanceLock)
         console.error("[oxlyc:desktop] ensureBuiltinModelSeeds failed:", error);
       }
       // Resolve the global route before any account probe/native process starts.
-      await applyProxyAtBoot().catch(error => console.error('[oxlyc:desktop] proxy boot failed:', error));
+      await proxyReady;
+      if (startupAbort.signal.aborted) return;
       await registerIpc();
       const mainWindow = await createWindow();
       app.once("will-quit", observeMainLoopDelays(powerMonitor));
       releaseArchiveOpens?.();
       // Let Chromium present the shell before account probes/profile I/O. Hidden
       // windows may not run rAF, so the bounded fallback also permits background use.
-      await Promise.race([
+      await waitForStartupStep(
         mainWindow.webContents.executeJavaScript('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))').catch(() => undefined),
-        new Promise<void>(resolve => setTimeout(resolve, 1000)),
-      ]);
+        1000, startupAbort.signal,
+      );
+      if (startupAbort.signal.aborted) return;
       if (process.env.OXLYC_STARTUP_DIAGNOSTICS === '1') console.log('[oxlyc:startup] window ready; background services released');
       desktopServices.windowReady(lowMemoryMode ? 3000 : 750);
       void import("./catalog/relayNativeWireUpgrade").then((m) => m.scheduleRelayNativeWireUpgrade()).catch(() => {});
-      setTimeout(
+      const background = setTimeout(
         () => {
+          // Opening the picker sooner provisions its directory on demand.
+          try { getWritingDirectory(); } catch (error) { console.warn('[writing-skills] Could not initialize the user directory', error); }
           // 全局截图热键：默认关，只有用户在设置里开过才会真注册（见 screenshot/screenshotHotkey.ts）。
           void import("./screenshot/screenshotHotkey")
             .then(({ applyScreenshotHotkey }) => applyScreenshotHotkey())
@@ -717,6 +705,7 @@ if (hasSingleInstanceLock)
         lowMemoryMode ? 15000 : 3000,
       );
 
+      startupAbort.signal.addEventListener("abort", () => clearTimeout(background), { once: true });
       app.on("activate", () => {
         if (BrowserWindow.getAllWindows().length === 0) {
           void createWindow().catch((error) => {
@@ -726,6 +715,7 @@ if (hasSingleInstanceLock)
       });
     })
     .catch((error) => {
+      if (startupAbort.signal.aborted && error === startupAbort.signal.reason) return;
       logCrash("startup", error);
       app.quit();
     });
@@ -736,8 +726,20 @@ app.on("window-all-closed", () => {
 });
 
 // 退出时停止当前桌面服务和所属后台任务。
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
+  // Electron normally exits before pending filesystem operations settle.
+  // During a fresh install, drain cancelled writes and discard only their stage.
+  const startupSkills = botProfiles.pending;
+  if (startupSkills) {
+    event.preventDefault();
+    if (!startupAbort.signal.aborted) {
+      startupAbort.abort();
+      void startupSkills.then(() => app.quit(), () => app.quit());
+    }
+    return;
+  }
   startupAbort.abort();
+  clearTimeout(hermesApiRuntimeReloadTimer);
   closeBotWebappPanes?.();
   stopNativeCanvasWork();
   closePortableHermesRuntime();

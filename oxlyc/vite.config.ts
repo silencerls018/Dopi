@@ -4,6 +4,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
+import { localePackPlugin } from './scripts/localePackPlugin';
+import { createIconChunks } from './scripts/rendererIconChunks';
 
 const CONFIG_DIR = fileURLToPath(new URL('.', import.meta.url));
 
@@ -84,9 +86,6 @@ function createManualChunks(id: string): string | undefined {
   ) {
     return 'ui-vendor';
   }
-  if (normalizedId.includes('/node_modules/@photo-sphere-viewer/core/')) {
-    return 'panorama-vendor';
-  }
   if (
     normalizedId.includes('/node_modules/prosemirror-') ||
     normalizedId.includes('/node_modules/orderedmap/') ||
@@ -111,14 +110,6 @@ function createManualChunks(id: string): string | undefined {
     return 'markdown-vendor';
   }
   if (normalizedId.includes('/node_modules/three/')) return 'three-vendor';
-  if (
-    normalizedId.includes('/node_modules/@react-three/') ||
-    normalizedId.includes('/node_modules/three-stdlib/') ||
-    normalizedId.includes('/node_modules/tunnel-rat/') ||
-    normalizedId.includes('/node_modules/suspend-react/')
-  ) {
-    return 'r3f-vendor';
-  }
   if (normalizedId.includes('/src/ui/stats/')) return 'app-stats';
   if (normalizedId.includes('/src/api/')) return 'app-api';
   return undefined;
@@ -129,10 +120,8 @@ const DEFERRED_MODULE_PRELOAD_PATTERNS: RegExp[] = [
   /^BaseGenerationNode-/,
   /^BatchPlanOverlay-/,
   /^CanvasAssistantPanel-/,
-  /^Model3DViewer-/,
   /^NodeGenerationComposer-/,
   /^OnboardingFloatingPanel-/,
-  /^PanoramaViewer-/,
   /^PromptLibraryPanel-/,
   /^SkillLibraryPanel-/,
   /^TextDocumentNode-/,
@@ -140,9 +129,7 @@ const DEFERRED_MODULE_PRELOAD_PATTERNS: RegExp[] = [
   /^applyCanvasToolCall-/,
   /^demoProject-/,
   /^generationRunController-/,
-  /^panorama-vendor-/,
   /^prosemirror-vendor-/,
-  /^r3f-vendor-/,
   /^three-vendor-/,
   /^tiptap-vendor-/,
 ]
@@ -155,6 +142,7 @@ function shouldDeferModulePreload(dep: string): boolean {
 
 export default defineConfig(({ command, mode }) => {
   loadEnv(mode, process.cwd(), 'VITE_');
+  const iconChunks = createIconChunks();
 
   if (command === 'build' && mode !== 'production') {
     throw new Error(
@@ -168,7 +156,7 @@ export default defineConfig(({ command, mode }) => {
     base: './',
     cacheDir: resolve(CONFIG_DIR, '.tmp/vite'),
     customLogger: createOxlycLogger(),
-    plugins: [oxlycStaticAssetPlugin(), react()],
+    plugins: [localePackPlugin(), oxlycStaticAssetPlugin(), react()],
     resolve: {
       dedupe: ['react', 'react-dom', 'scheduler', 'use-sync-external-store', 'three'],
       alias: [
@@ -244,10 +232,6 @@ export default defineConfig(({ command, mode }) => {
         '@mantine/core',
         '@mantine/modals',
         '@mantine/notifications',
-        '@react-three/drei',
-        '@react-three/fiber',
-        '@react-three/fiber > react-reconciler',
-        '@react-three/fiber > react-reconciler/constants',
         '@tanstack/react-virtual',
         '@tiptap/core',
         '@tiptap/extension-placeholder',
@@ -259,7 +243,6 @@ export default defineConfig(({ command, mode }) => {
         'i18next',
         'react-i18next',
         'react-markdown',
-        '@photo-sphere-viewer/core',
         'tailwind-merge',
         'swr',
         'swr/subscription',
@@ -285,7 +268,7 @@ export default defineConfig(({ command, mode }) => {
       },
       rollupOptions: {
         output: {
-          manualChunks: createManualChunks,
+          manualChunks: (id, graph) => iconChunks(id, graph) ?? createManualChunks(id),
         },
       },
     },
